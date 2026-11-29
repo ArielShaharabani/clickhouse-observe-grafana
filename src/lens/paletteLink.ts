@@ -4,46 +4,63 @@
  * command palette has no such rule. From a dashboard page this opens the panel being edited
  * (`editPanel` / `viewPanel` in the URL) or, when none is, Visualize's "Open panel" picker on that
  * dashboard. Visualize reads the saved dashboard, so unsaved edits are not included.
+ *
+ * The picker request is handed over in session storage plus an event (not the URL), so it works
+ * whether Visualize is already open or not and is used exactly once.
  */
 import { PLUGIN_BASE_URL } from '../constants';
-import { IMPORT_PARAM, isDashboardUid, isTimeParam } from './panelSource';
+import { importPanelPath, isDashboardUid, isTimeParam } from './panelSource';
 
-/** Visualize URL parameter: open the "Open panel" picker on this dashboard. */
-export const OPEN_PANEL_PARAM = 'openPanel';
+const PICKER_KEY = 'poortuna-clickhouse-observe:open-panel';
+export const OPEN_PANEL_EVENT = 'clickhouse-observe:open-panel';
 
-export function paletteVisualizePath(href: string, now = Date.now()): string {
+export interface PaletteTarget {
+  path: string;
+  /** Open the "Open panel" picker on this dashboard ('' = none chosen). */
+  picker?: string;
+}
+
+export function paletteTarget(href: string, now = Date.now()): PaletteTarget {
+  const visualize = `${PLUGIN_BASE_URL}/visualize`;
   let url: URL;
   try {
     url = new URL(href);
   } catch {
-    return `${PLUGIN_BASE_URL}/visualize`;
+    return { path: visualize, picker: '' };
   }
   const m = /\/d\/([^/?#]+)/.exec(url.pathname);
   const uid = m ? decodeURIComponent(m[1]) : '';
   if (!isDashboardUid(uid)) {
-    return `${PLUGIN_BASE_URL}/visualize?${OPEN_PANEL_PARAM}=`;
+    return { path: visualize, picker: '' };
   }
-  const sp = new URLSearchParams();
   const from = url.searchParams.get('from');
   const to = url.searchParams.get('to');
-  const time = isTimeParam(from) && isTimeParam(to);
+  const timeRange = isTimeParam(from) && isTimeParam(to) ? { from: from!, to: to! } : undefined;
   // `panel-3` (scenes keys) or `3`.
   const raw = url.searchParams.get('editPanel') ?? url.searchParams.get('viewPanel') ?? '';
   const panel = /^(?:panel-)?(\d{1,10})$/.exec(raw)?.[1];
-  if (panel) {
-    sp.set('dash', uid);
-    sp.set('panel', panel);
-    sp.set(IMPORT_PARAM, now.toString(36));
-  } else {
-    sp.set(OPEN_PANEL_PARAM, uid);
+  const path = panel ? importPanelPath({ dashboard: { uid }, id: Number(panel), timeRange }, now) : undefined;
+  if (path) {
+    return { path };
   }
-  if (time) {
-    sp.set('from', from!);
-    sp.set('to', to!);
-    if (panel) {
-      sp.set('dfrom', from!);
-      sp.set('dto', to!);
-    }
+  const qs = timeRange ? `?${new URLSearchParams(timeRange).toString()}` : '';
+  return { path: `${visualize}${qs}`, picker: uid };
+}
+
+export function requestPicker(uid: string): void {
+  try {
+    sessionStorage.setItem(PICKER_KEY, uid);
+  } catch {}
+  window.dispatchEvent(new Event(OPEN_PANEL_EVENT));
+}
+
+/** The pending picker request, consumed (undefined = none). */
+export function takePickerRequest(): string | undefined {
+  try {
+    const v = sessionStorage.getItem(PICKER_KEY);
+    sessionStorage.removeItem(PICKER_KEY);
+    return v ?? undefined;
+  } catch {
+    return undefined;
   }
-  return `${PLUGIN_BASE_URL}/visualize?${sp.toString()}`;
 }

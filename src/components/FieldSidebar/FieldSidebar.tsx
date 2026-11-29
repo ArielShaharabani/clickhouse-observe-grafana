@@ -37,10 +37,11 @@ type Group = 'selected' | 'popular' | 'available';
  * JSON containers are never a row: every path is a real field (FieldsContext Phase C), and a row
  * would only offer top values over a whole JSON column. Map containers work the same way once their
  * keys are known (Phase D); one stays a row when no keys were found or the key list was capped, so
- * its keys can still be browsed (FieldKeysPopover). Containers stay in `fields` either way:
+ * its keys can still be browsed (FieldKeysPopover), and so does one in `keep` (a column of the grid,
+ * so it can be removed here). Containers stay in `fields` either way:
  * LogDetailDrawer derives its attribute sections from them.
  */
-export function listableFields(fields: FieldModel[]): FieldModel[] {
+export function listableFields(fields: FieldModel[], keep: ReadonlySet<string> = new Set()): FieldModel[] {
   const parentOf = (f: FieldModel) =>
     f.source === 'map' ? f.mapColumn : f.source === 'json' ? f.jsonColumn : f.source === 'tuple' ? f.tupleColumn : undefined;
   const containers = new Set(fields.filter((f) => f.source === 'column').map((f) => f.name));
@@ -48,7 +49,12 @@ export function listableFields(fields: FieldModel[]): FieldModel[] {
   for (const f of fields) {
     const p = parentOf(f);
     if (p && containers.has(p)) {
-      children.set(p, [...(children.get(p) ?? []), f]);
+      const list = children.get(p);
+      if (list) {
+        list.push(f);
+      } else {
+        children.set(p, [f]);
+      }
     }
   }
   const out: FieldModel[] = [];
@@ -60,7 +66,7 @@ export function listableFields(fields: FieldModel[]): FieldModel[] {
     const kids = f.source === 'column' ? (children.get(f.name) ?? []) : [];
     const showContainer =
       !(f.source === 'column' && f.type === 'json') &&
-      !(f.source === 'column' && f.type === 'map' && kids.length > 0 && kids.length < MAX_MAP_KEY_FIELDS);
+      (keep.has(f.id) || !(f.source === 'column' && f.type === 'map' && kids.length > 0 && kids.length < MAX_MAP_KEY_FIELDS));
     if (showContainer) {
       out.push(f);
     }
@@ -104,7 +110,7 @@ export function FieldSidebar({
   // In-memory counts per table are the source for this page view (storage only seeds them).
   const [usageByTable, setUsageByTable] = useState<Record<string, Record<string, number>>>({});
   const counts = useMemo(() => usageByTable[usageTable] ?? loadFieldUsage(usageTable), [usageByTable, usageTable]);
-  const listable = useMemo(() => listableFields(fields), [fields]);
+  const listable = useMemo(() => listableFields(fields, selectedIds), [fields, selectedIds]);
   const listableIds = useMemo(() => new Set(listable.map((f) => f.id)), [listable]);
   // Only fields that are rows of this list count (not drilled Map keys), so Popular never fills
   // with ids it can't show.

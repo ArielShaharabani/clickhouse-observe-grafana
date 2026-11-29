@@ -330,13 +330,12 @@ export function useFieldDiscovery(
     // The fields this browser found for the table last time, shown at once while discovery
     // refreshes them (still `loading`, so nothing waits on them as final).
     const freshColumns = hasFreshMetadata({ datasourceUid: config.datasourceUid, database: config.database, table: resolvedTable, kind: 'columns' });
-    if (!columnsOnly && !invalidateColumns && fieldsFor !== cKey && !freshColumns) {
-      const snap = loadFieldSnapshot(snapshotKey);
-      if (snap) {
-        setFields(snap);
-        setFieldsFor(cKey);
-        setError(null);
-      }
+    const snap =
+      !columnsOnly && !invalidateColumns && fieldsFor !== cKey && !freshColumns ? loadFieldSnapshot(snapshotKey) : undefined;
+    if (snap) {
+      setFields(snap);
+      setFieldsFor(cKey);
+      setError(null);
     }
 
     // Top-level columns (time-independent, shared + cached per table by the metadata layer).
@@ -396,7 +395,12 @@ export function useFieldDiscovery(
     if (runRef.current !== runId) {
       return;
     }
-    setFields([...columns, ...tupleFields]);
+    // A snapshot's JSON paths and Map keys stay listed (for columns that still exist) until the
+    // fresh ones replace them, so the list doesn't shrink and grow back.
+    const names = new Set(columns.map((c) => c.name));
+    const snapJson = (snap ?? []).filter((f) => f.source === 'json' && names.has(f.jsonColumn ?? ''));
+    const snapMap = (snap ?? []).filter((f) => f.source === 'map' && names.has(f.mapColumn ?? ''));
+    setFields([...columns, ...tupleFields, ...snapJson, ...snapMap]);
     setFieldsFor(cKey);
     setError(null);
     setDetected({ key: pruneKey(cKey, config), prune: pruneColumn });
@@ -409,8 +413,8 @@ export function useFieldDiscovery(
     // as it lands: a slow whole-table JSON path list no longer holds back the sample's paths or the
     // Map keys. Columns stay first in the published array: buildFieldIndex (sql/fields.ts) is
     // first-wins on `byName`, so a real column keeps its bare name against a same-named path.
-    let jsonFields: FieldModel[] = [];
-    let mapFields: FieldModel[] = [];
+    let jsonFields: FieldModel[] = snapJson;
+    let mapFields: FieldModel[] = snapMap;
     const publish = () => {
       if (runRef.current === runId) {
         setFields([...columns, ...tupleFields, ...jsonFields, ...mapFields]);
@@ -419,15 +423,15 @@ export function useFieldDiscovery(
     };
     const mapsDone = loadMapKeyFields(columns, runId).then((f) => {
       mapFields = f;
-      if (f.length > 0) {
-        publish();
-      }
+      publish();
     });
 
     const jsonCols = columns.filter((c) => c.type === 'json');
     const perCol = new Map<string, FieldModel[]>();
-    const flatJson = () => jsonCols.flatMap((c) => perCol.get(c.name) ?? []);
+    // Until a column's own paths land, its snapshot paths stand in.
+    const flatJson = () => jsonCols.flatMap((c) => perCol.get(c.name) ?? snapJson.filter((f) => f.jsonColumn === c.name));
     const failedCols: string[] = [];
+    let partial = false;
     await runWithConcurrencyLimit(jsonCols, DISCOVERY_CONCURRENCY, async (col) => {
       // Declared paths keep their declared type; dynamic ones are read as the typed subcolumn the
       // sample saw (or stay a bare 'string' Dynamic) — see sql/jsonPaths.ts.
@@ -447,9 +451,13 @@ export function useFieldDiscovery(
       const r = await full;
       if ('paths' in r) {
         perCol.set(col.name, build(r.paths, types ?? new Map()));
-      } else if (!types) {
-        // One unreadable JSON column must not cost the user every other field.
-        failedCols.push(col.name);
+      } else {
+        partial = true;
+        if (!types) {
+          // One unreadable JSON column must not cost the user every other field.
+          failedCols.push(col.name);
+          perCol.set(col.name, []);
+        }
       }
     });
     if (runRef.current !== runId) {
@@ -469,7 +477,8 @@ export function useFieldDiscovery(
     setTextIndexes(textIdx);
     setLoading(false);
     await mapsDone;
-    if (runRef.current === runId) {
+    // Only a complete discovery becomes the next visit's first list.
+    if (runRef.current === runId && !partial) {
       saveFieldSnapshot(snapshotKey, [...columns, ...tupleFields, ...jsonFields, ...mapFields]);
     }
   }

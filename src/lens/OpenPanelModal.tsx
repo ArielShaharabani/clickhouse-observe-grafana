@@ -32,13 +32,13 @@ export function OpenPanelModal({ isOpen, onDismiss, hasChart, initialUid }: Prop
   const { views } = useContext(DataViewContext);
   const [options, setOptions] = useState<Array<{ label: string; value: string }> | null>(null);
   const [loadError, setLoadError] = useState('');
-  const [uid, setUid] = useState<string | undefined>(() => (isOpen && isDashboardUid(initialUid) ? initialUid : undefined));
+  const [uid, setUid] = useState<string | undefined>();
   const [panels, setPanels] = useState<{ uid: string; items: PanelListItem[]; from?: string; to?: string } | null>(null);
   const [panelError, setPanelError] = useState('');
   const [panelId, setPanelId] = useState<number | undefined>();
 
   // Reset each time the modal opens.
-  const [wasOpen, setWasOpen] = useState(isOpen);
+  const [wasOpen, setWasOpen] = useState(false);
   if (isOpen !== wasOpen) {
     setWasOpen(isOpen);
     if (isOpen) {

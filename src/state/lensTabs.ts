@@ -5,12 +5,11 @@
  */
 import { decodeLens, encodeLens, isEmptyLens } from '../lens/state';
 import { IMPORT_PARAM, readDashboardReturn, RETURN_PARAMS } from '../lens/panelSource';
-import { OPEN_PANEL_PARAM } from '../lens/paletteLink';
 import { DiscoverTab, hasDiscoverState, MAX_PARAMS_LENGTH, sanitizeTabParams, TabsStore } from './discoverTabs';
 import { SEARCH_CONTEXT_PARAMS } from './lastSearch';
 
 const hasState = (sp: URLSearchParams) =>
-  ['lens', IMPORT_PARAM, OPEN_PANEL_PARAM, ...RETURN_PARAMS, ...SEARCH_CONTEXT_PARAMS].some((k) => sp.has(k));
+  ['lens', IMPORT_PARAM, ...RETURN_PARAMS, ...SEARCH_CONTEXT_PARAMS].some((k) => sp.has(k));
 
 export function sanitizeLensTabParams(raw: unknown, viewIds?: string[]): string {
   // Charts with many dimensions and layers are longer than a Discover state.

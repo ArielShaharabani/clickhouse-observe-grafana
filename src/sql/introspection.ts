@@ -151,7 +151,7 @@ export function buildMapKeysQuery(
     [
       `WITH sample AS (`,
       // Only the keys subcolumn is read, never the values (often most of a Map's bytes).
-      `  SELECT ${mapColumn}.keys AS k`,
+      `  SELECT ${mapColumn}.keys AS ks`,
       `  FROM ${tbl}`,
       condClause,
       tsCol && ordered ? `  ORDER BY ${tsCol} DESC` : null,
@@ -159,7 +159,7 @@ export function buildMapKeysQuery(
       `)`,
       // The '' sentinel keeps `total` visible when the sample has rows but no keys (a simply empty
       // column), so callers can tell that apart from an empty window; consumers drop empty keys.
-      `SELECT DISTINCT arrayJoin(arrayConcat(k, [''])) AS k, (SELECT count() FROM sample) AS total`,
+      `SELECT DISTINCT arrayJoin(arrayConcat(ks, [''])) AS k, (SELECT count() FROM sample) AS total`,
       `FROM sample`,
     ],
     [...discoverySettings(config), ...configSettingsFragments(config)]
