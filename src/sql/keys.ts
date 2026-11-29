@@ -77,7 +77,7 @@ const inFlight = new Map<string, Promise<KeysResult>>();
 
 export function buildKeysCacheKey(uid: string, column: string, timeRange: TimeRange, opts: LoadKeysOpts): string {
   const bucket = coarseTimeBucket(timeRange);
-  return `${uid}:${column}:${opts.table}:${bucket}:${opts.cacheKey}`;
+  return `${uid}:${column}:${opts.table}:${bucket}:${opts.cacheKey}${opts.ordered === false ? ':any' : ''}`;
 }
 
 function isFresh(entry: CachedKeysResult): boolean {

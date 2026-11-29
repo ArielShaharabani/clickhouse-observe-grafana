@@ -119,6 +119,9 @@ export interface KeyDiscoveryOpts {
    *  search/filters, not just a bare timestamp bound. */
   conditions: string[];
   sampleSize?: number;
+  /** Sample the newest rows (default). False: any rows of the window, which stops after a few
+   *  granules instead of reading and sorting the whole window (the field list's key sample). */
+  ordered?: boolean;
 }
 
 /**
@@ -140,22 +143,23 @@ export function buildMapKeysQuery(
   mapColumn: string,
   opts: KeyDiscoveryOpts
 ): string {
-  const { table, conditions, sampleSize = MAP_KEYS_SAMPLE_SIZE } = opts;
+  const { table, conditions, sampleSize = MAP_KEYS_SAMPLE_SIZE, ordered = true } = opts;
   const tbl = tableRef(config, table);
   const tsCol = timeExpr(config);
   const condClause = conditions.length > 0 ? `  WHERE ${conditions.join(' AND ')}` : null;
   return withSettings(
     [
       `WITH sample AS (`,
-      `  SELECT ${mapColumn} AS m`,
+      // Only the keys subcolumn is read, never the values (often most of a Map's bytes).
+      `  SELECT ${mapColumn}.keys AS k`,
       `  FROM ${tbl}`,
       condClause,
-      tsCol ? `  ORDER BY ${tsCol} DESC` : null,
+      tsCol && ordered ? `  ORDER BY ${tsCol} DESC` : null,
       `  LIMIT ${sampleSize}`,
       `)`,
       // The '' sentinel keeps `total` visible when the sample has rows but no keys (a simply empty
       // column), so callers can tell that apart from an empty window; consumers drop empty keys.
-      `SELECT DISTINCT arrayJoin(arrayConcat(mapKeys(m), [''])) AS k, (SELECT count() FROM sample) AS total`,
+      `SELECT DISTINCT arrayJoin(arrayConcat(k, [''])) AS k, (SELECT count() FROM sample) AS total`,
       `FROM sample`,
     ],
     [...discoverySettings(config), ...configSettingsFragments(config)]

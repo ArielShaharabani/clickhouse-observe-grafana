@@ -44,7 +44,7 @@ function installSchema() {
     if (sql.includes('distinctJSONPaths')) {
       return [{ paths: JSON.stringify(['a.b']) }];
     }
-    if (sql.includes('mapKeys')) {
+    if (sql.includes('.keys AS k')) {
       return [{ k: 'host', total: 10 }];
     }
     return [];
@@ -71,7 +71,7 @@ describe('page bootstrap query counts', () => {
     expect(count('system.columns')).toBe(1);
     expect(count('distinctJSONPaths(')).toBe(1);
     expect(count('distinctJSONPathsAndTypes(')).toBe(1); // bounded type sample (R5-JSON)
-    expect(count('mapKeys')).toBe(3); // one per map column
+    expect(count('.keys AS k')).toBe(3); // one per map column
     expect(count('data_skipping_indices')).toBe(1); // text-index lookup (PERF-SEARCH), page only
     expect(mockRunQueryRows).toHaveBeenCalledTimes(7);
   });
@@ -85,7 +85,7 @@ describe('page bootstrap query counts', () => {
     expect(count('system.columns')).toBe(1);
     expect(count('distinctJSONPaths(')).toBe(1);
     expect(count('distinctJSONPathsAndTypes(')).toBe(1); // bounded type sample (R5-JSON)
-    expect(count('mapKeys')).toBe(3);
+    expect(count('.keys AS k')).toBe(3);
   });
 
   it('looks up text indexes alongside the columns, not after them (round 3 #8)', async () => {
@@ -203,9 +203,9 @@ describe('time-bounded map-key samples', () => {
     });
     const cfg = { ...config, logsTable: 'empty_map_tbl' };
     renderHook(() => useFieldDiscovery(cfg, timeRange));
-    await waitFor(() => expect(mockRunQueryRows.mock.calls.some(([a]) => a.sql.includes('mapKeys'))).toBe(true));
+    await waitFor(() => expect(mockRunQueryRows.mock.calls.some(([a]) => a.sql.includes('.keys AS k'))).toBe(true));
     await new Promise((r) => setTimeout(r, 50));
-    const samples = mockRunQueryRows.mock.calls.map(([a]) => a.sql).filter((q) => q.includes('mapKeys'));
+    const samples = mockRunQueryRows.mock.calls.map(([a]) => a.sql).filter((q) => q.includes('.keys AS k'));
     expect(samples).toHaveLength(1);
   });
 
@@ -226,7 +226,7 @@ describe('time-bounded map-key samples', () => {
     const cfg = { ...config, logsTable: 'sparse_tbl' };
     const { result } = renderHook(() => useFieldDiscovery(cfg, timeRange));
     await waitFor(() => expect(result.current.fields.some((f) => f.source === 'map')).toBe(true));
-    const samples = mockRunQueryRows.mock.calls.map(([a]) => a.sql).filter((s) => s.includes('mapKeys'));
+    const samples = mockRunQueryRows.mock.calls.map(([a]) => a.sql).filter((s) => s.includes('.keys AS k'));
     expect(samples).toHaveLength(2);
     expect(samples[0]).toContain('$__fromTime');
     expect(samples[0]).not.toContain('INTERVAL 7 DAY');

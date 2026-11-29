@@ -1,3 +1,4 @@
+import { MAX_MAP_KEY_FIELDS } from '../../sql/keys';
 import React, { useCallback, useContext, useMemo, useRef, useState } from 'react';
 import { css } from '@emotion/css';
 import { GrafanaTheme2, TimeRange } from '@grafana/data';
@@ -28,6 +29,45 @@ interface FieldSidebarProps {
 }
 
 type Group = 'selected' | 'popular' | 'available';
+
+/**
+ * The rows of the field list, in column order with each container's inner fields where the
+ * container is (`LogAttributes.http.method` right at `LogAttributes`), sorted by name.
+ *
+ * JSON containers are never a row: every path is a real field (FieldsContext Phase C), and a row
+ * would only offer top values over a whole JSON column. Map containers work the same way once their
+ * keys are known (Phase D); one stays a row when no keys were found or the key list was capped, so
+ * its keys can still be browsed (FieldKeysPopover). Containers stay in `fields` either way:
+ * LogDetailDrawer derives its attribute sections from them.
+ */
+export function listableFields(fields: FieldModel[]): FieldModel[] {
+  const parentOf = (f: FieldModel) =>
+    f.source === 'map' ? f.mapColumn : f.source === 'json' ? f.jsonColumn : f.source === 'tuple' ? f.tupleColumn : undefined;
+  const containers = new Set(fields.filter((f) => f.source === 'column').map((f) => f.name));
+  const children = new Map<string, FieldModel[]>();
+  for (const f of fields) {
+    const p = parentOf(f);
+    if (p && containers.has(p)) {
+      children.set(p, [...(children.get(p) ?? []), f]);
+    }
+  }
+  const out: FieldModel[] = [];
+  for (const f of fields) {
+    const p = parentOf(f);
+    if (p && containers.has(p)) {
+      continue; // listed with its column
+    }
+    const kids = f.source === 'column' ? (children.get(f.name) ?? []) : [];
+    const showContainer =
+      !(f.source === 'column' && f.type === 'json') &&
+      !(f.source === 'column' && f.type === 'map' && kids.length > 0 && kids.length < MAX_MAP_KEY_FIELDS);
+    if (showContainer) {
+      out.push(f);
+    }
+    out.push(...[...kids].sort((a, b) => a.displayName.localeCompare(b.displayName)));
+  }
+  return out;
+}
 
 export function FieldSidebar({
   queryState,
@@ -64,7 +104,7 @@ export function FieldSidebar({
   // In-memory counts per table are the source for this page view (storage only seeds them).
   const [usageByTable, setUsageByTable] = useState<Record<string, Record<string, number>>>({});
   const counts = useMemo(() => usageByTable[usageTable] ?? loadFieldUsage(usageTable), [usageByTable, usageTable]);
-  const listable = useMemo(() => fields.filter((f) => !(f.source === 'column' && f.type === 'json')), [fields]);
+  const listable = useMemo(() => listableFields(fields), [fields]);
   const listableIds = useMemo(() => new Set(listable.map((f) => f.id)), [listable]);
   // Only fields that are rows of this list count (not drilled Map keys), so Popular never fills
   // with ids it can't show.
@@ -100,13 +140,7 @@ export function FieldSidebar({
   // filter-aware presence check needs a dedicated sample query; removed in the perf plan — see
   // DECISIONS D13).
   //
-  // Map columns show as one row each: their keys are browsed on-demand via FieldKeysPopover,
-  // opened by clicking the row in FieldItem, not flattened into the list here. JSON columns are
-  // the opposite — every path is already a real field (FieldsContext Phase C), so the *container*
-  // row is dropped from the list: it would only offer top-values over a whole JSON column, which
-  // is expensive and unreadable. It stays in `fields` regardless, because LogDetailDrawer derives
-  // its JSON-column list (and therefore its dotted-path row flattening, sql/schema.ts's
-  // groupAttributes) from exactly those entries.
+  // Container columns and their inner fields: see listableFields.
   const nameMatched = useMemo(() => {
     const lc = nameFilter.toLowerCase();
     return nameFilter

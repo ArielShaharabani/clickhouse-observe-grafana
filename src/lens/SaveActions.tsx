@@ -23,6 +23,7 @@ import { LensPanel } from './panelExport';
 import { lossList, PanelImport } from './panelImport';
 import { assertClassicDashboard } from './panelImportLoad';
 import { OpenPanelModal } from './OpenPanelModal';
+import { OPEN_PANEL_PARAM } from './paletteLink';
 import { dashboardReturnPath, DashboardReturn, panelEdits, readDashboardReturn, VISUALIZE_SOURCE_KEY } from './panelSource';
 import { returnSaveError, ReturnTarget, saveAndReturn, SaveLensModal } from './SaveLensModal';
 
@@ -96,7 +97,17 @@ export function SaveActions({ paramsKey, disabled, defaultTitle, buildPanel, tim
   const [returnError, setReturnError] = useState('');
   const [confirmCancel, setConfirmCancel] = useState(false);
   const [warnOpen, setWarnOpen] = useState(false);
-  const [openPanel, setOpenPanel] = useState(false);
+  // The command palette's "Edit panel in Visualize" asks for the picker (lens/paletteLink.ts); the
+  // parameter is consumed once.
+  const [openPanel, setOpenPanel] = useState(() => new URLSearchParams(window.location.search).has(OPEN_PANEL_PARAM));
+  const [openOn] = useState(() => new URLSearchParams(window.location.search).get(OPEN_PANEL_PARAM) ?? undefined);
+  useEffect(() => {
+    const sp = new URLSearchParams(window.location.search);
+    if (sp.has(OPEN_PANEL_PARAM)) {
+      sp.delete(OPEN_PANEL_PARAM);
+      locationService.partial({ [OPEN_PANEL_PARAM]: null }, true);
+    }
+  }, []);
   const canView = useMemo(() => canViewDashboards(), []);
   const canSave = useMemo(() => canCreateDashboards(), []);
   // The chart as it was when the panel opened: Cancel only asks when it has changed since.
@@ -255,7 +266,7 @@ export function SaveActions({ paramsKey, disabled, defaultTitle, buildPanel, tim
         confirmLoss={lossy ? loss : undefined}
         preferSameDashboard={lossy}
       />
-      <OpenPanelModal isOpen={openPanel} onDismiss={() => setOpenPanel(false)} hasChart={Boolean(hasChart)} />
+      <OpenPanelModal isOpen={openPanel} onDismiss={() => setOpenPanel(false)} hasChart={Boolean(hasChart)} initialUid={openOn} />
       <Modal
         title="Replace the original panel?"
         isOpen={warnOpen}
