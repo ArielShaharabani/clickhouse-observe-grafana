@@ -22,9 +22,11 @@ interface Props {
   onDismiss: () => void;
   /** The page already shows a chart: opening a panel replaces it. */
   hasChart: boolean;
+  /** Dashboard to start on (the command palette's "Edit panel in Visualize"). */
+  initialUid?: string;
 }
 
-export function OpenPanelModal({ isOpen, onDismiss, hasChart }: Props) {
+export function OpenPanelModal({ isOpen, onDismiss, hasChart, initialUid }: Props) {
   const styles = useStyles2(getStyles);
   const ids = useId();
   const { views } = useContext(DataViewContext);
@@ -36,11 +38,11 @@ export function OpenPanelModal({ isOpen, onDismiss, hasChart }: Props) {
   const [panelId, setPanelId] = useState<number | undefined>();
 
   // Reset each time the modal opens.
-  const [wasOpen, setWasOpen] = useState(isOpen);
+  const [wasOpen, setWasOpen] = useState(false);
   if (isOpen !== wasOpen) {
     setWasOpen(isOpen);
     if (isOpen) {
-      setUid(undefined);
+      setUid(isDashboardUid(initialUid) ? initialUid : undefined);
       setPanels(null);
       setPanelError('');
       setPanelId(undefined);

@@ -43,7 +43,7 @@ export type FieldContext = Omit<ValueContext, 'value' | 'filterable'>;
 /** One display name per field, derived from its SQL expression: `LogAttributes['http.method']`
  *  → `LogAttributes.http.method`; JSON paths as `pathLabel`; plain columns stay as they are. */
 export function fieldLabelFor(sqlExpr: string): string {
-  return pathLabel(sqlExpr).replace(/\['((?:[^'\\]|\\.)*)'\]/g, '.$1');
+  return pathLabel(sqlExpr);
 }
 
 const CONTAINER_TYPES = new Set(['map', 'json', 'tuple', 'array']);

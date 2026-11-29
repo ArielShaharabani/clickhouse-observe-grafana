@@ -23,6 +23,7 @@ import { LensPanel } from './panelExport';
 import { lossList, PanelImport } from './panelImport';
 import { assertClassicDashboard } from './panelImportLoad';
 import { OpenPanelModal } from './OpenPanelModal';
+import { OPEN_PANEL_EVENT, takePickerRequest } from './paletteLink';
 import { dashboardReturnPath, DashboardReturn, panelEdits, readDashboardReturn, VISUALIZE_SOURCE_KEY } from './panelSource';
 import { returnSaveError, ReturnTarget, saveAndReturn, SaveLensModal } from './SaveLensModal';
 
@@ -97,6 +98,21 @@ export function SaveActions({ paramsKey, disabled, defaultTitle, buildPanel, tim
   const [confirmCancel, setConfirmCancel] = useState(false);
   const [warnOpen, setWarnOpen] = useState(false);
   const [openPanel, setOpenPanel] = useState(false);
+  // The command palette's "Edit panel in Visualize" asks for the picker (lens/paletteLink.ts): on
+  // mount, or by event when Visualize is already open. The dashboard applies to that opening only.
+  const [openOn, setOpenOn] = useState<string | undefined>();
+  useEffect(() => {
+    const take = () => {
+      const uid = takePickerRequest();
+      if (uid !== undefined) {
+        setOpenOn(uid || undefined);
+        setOpenPanel(true);
+      }
+    };
+    take();
+    window.addEventListener(OPEN_PANEL_EVENT, take);
+    return () => window.removeEventListener(OPEN_PANEL_EVENT, take);
+  }, []);
   const canView = useMemo(() => canViewDashboards(), []);
   const canSave = useMemo(() => canCreateDashboards(), []);
   // The chart as it was when the panel opened: Cancel only asks when it has changed since.
@@ -199,7 +215,10 @@ export function SaveActions({ paramsKey, disabled, defaultTitle, buildPanel, tim
   return (
     <>
       {canView && (
-        <Button size="sm" variant="secondary" icon="folder-open" onClick={() => setOpenPanel(true)}>
+        <Button size="sm" variant="secondary" icon="folder-open" onClick={() => {
+            setOpenOn(undefined);
+            setOpenPanel(true);
+          }}>
           Open panel
         </Button>
       )}
@@ -255,7 +274,10 @@ export function SaveActions({ paramsKey, disabled, defaultTitle, buildPanel, tim
         confirmLoss={lossy ? loss : undefined}
         preferSameDashboard={lossy}
       />
-      <OpenPanelModal isOpen={openPanel} onDismiss={() => setOpenPanel(false)} hasChart={Boolean(hasChart)} />
+      <OpenPanelModal isOpen={openPanel} onDismiss={() => {
+        setOpenPanel(false);
+        setOpenOn(undefined);
+      }} hasChart={Boolean(hasChart)} initialUid={openOn} />
       <Modal
         title="Replace the original panel?"
         isOpen={warnOpen}

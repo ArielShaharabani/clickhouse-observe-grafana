@@ -20,7 +20,7 @@
       "large": "img/logo.svg"
     },
     "screenshots": [],
-    "version": "0.81.0",
+    "version": "0.82.0",
     "updated": "%TODAY%"
   },
   "includes": [
@@ -75,6 +75,11 @@
         "title": "Open in Discover",
         "description": "Open this panel in ClickHouse Observe Discover with its search, filters and columns",
         "targets": ["grafana/dashboard/panel/menu"]
+      },
+      {
+        "title": "Edit panel in Visualize",
+        "description": "Open a panel of this dashboard in ClickHouse Observe Visualize (works in edit mode)",
+        "targets": ["grafana/commandpalette/action"]
       }
     ]
   }

@@ -13,6 +13,7 @@ import { errMsg } from '../errMsg';
 import { coarseTimeBucket } from '../sql/timeBucket';
 import { buildMapKeyField, clearKeysCacheForTable, loadColumnKeys, MAX_MAP_KEY_FIELDS } from '../sql/keys';
 import { clearValuesCacheForTable } from '../sql/kql/_values';
+import { loadFieldSnapshot, saveFieldSnapshot } from '../data/fieldSnapshots';
 
 // Re-exported for existing importers (FieldSidebar/FieldKeysPopover, sql/keys.ts,
 // sql/kql/_values.ts) — the implementation itself now lives in sql/timeBucket.ts, which this file
@@ -70,14 +71,6 @@ export async function runWithConcurrencyLimit<T, R>(
   return results;
 }
 
-/** One JSON column's discovered paths, plus the types the bounded sample saw for its dynamic paths. */
-export interface JsonPathsResult {
-  paths: string[];
-  types: Map<string, string[]>;
-  /** The path list came from the bounded type sample (the whole-table query failed): not cached. */
-  partial?: boolean;
-}
-
 /** Parses a `toJSONString(<array>)` cell into its non-empty strings; a malformed/absent cell throws. */
 function parsePathList(cell: string): string[] {
   if (!cell) {
@@ -88,44 +81,6 @@ function parsePathList(cell: string): string[] {
     return [];
   }
   return parsed.map((p) => String(p)).filter((p) => p.length > 0);
-}
-
-/**
- * One JSON column's full path list, straight from `distinctJSONPaths` (see buildJsonPathsQuery:
- * one `toJSONString(...)` cell, so the result doesn't depend on how the datasource marshals array
- * columns), run alongside the bounded type sample (buildJsonPathTypesSampleQuery). The sample gives
- * the dynamic paths their types; it also stands in for the path list when the whole-table query
- * fails (a timeout on a server without the paths-only optimization), so one slow query no longer
- * leaves the column with no fields. Throws only when both fail.
- */
-async function fetchJsonPathsUncached(
-  config: SourceConfig,
-  table: string,
-  jsonColumn: string,
-  timeRange: TimeRange
-): Promise<JsonPathsResult> {
-  const [full, sample] = await Promise.allSettled([
-    runQueryRows({
-      datasourceUid: config.datasourceUid,
-      sql: buildJsonPathsQuery(config, jsonColumn, { table }),
-      timeRange,
-      op: 'jsonPaths',
-    }).then((rows) => parsePathList(rows.length > 0 ? String(rows[0]['paths'] ?? '') : '')),
-    runQueryRows({
-      datasourceUid: config.datasourceUid,
-      sql: buildJsonPathTypesSampleQuery(config, jsonColumn, { table }),
-      timeRange,
-      op: 'jsonPaths',
-    }).then((rows) => parseJsonPathTypes(rows.length > 0 ? String(rows[0]['types'] ?? '') : '')),
-  ]);
-  const types = sample.status === 'fulfilled' ? sample.value : new Map<string, string[]>();
-  if (full.status === 'fulfilled') {
-    return { paths: full.value, types };
-  }
-  if (sample.status === 'fulfilled') {
-    return { paths: [...types.keys()].sort(), types, partial: true };
-  }
-  throw full.reason;
 }
 
 /** Fetches (shared, cached) the column list + prune-candidate rows of a table. */
@@ -167,12 +122,35 @@ async function fetchColumns(config: SourceConfig, table: string, timeRange: Time
   );
 }
 
-/** Fetches (shared, cached) one JSON column's path list. */
-function fetchJsonPaths(config: SourceConfig, table: string, jsonColumn: string, timeRange: TimeRange): Promise<JsonPathsResult> {
+/** Types of a JSON column's dynamic paths from the bounded sample (cheap, cached per column). */
+function fetchJsonPathSample(config: SourceConfig, table: string, jsonColumn: string, timeRange: TimeRange) {
+  return loadMetadata(
+    { datasourceUid: config.datasourceUid, database: config.database, table, kind: 'jsonPaths', detail: `${jsonColumn}\u0000sample` },
+    () =>
+      runQueryRows({
+        datasourceUid: config.datasourceUid,
+        sql: buildJsonPathTypesSampleQuery(config, jsonColumn, { table }),
+        timeRange,
+        op: 'jsonPaths',
+      }).then((rows) => parseJsonPathTypes(rows.length > 0 ? String(rows[0]['types'] ?? '') : ''))
+  );
+}
+
+/**
+ * A JSON column's full path list (`distinctJSONPaths` over the whole table, see buildJsonPathsQuery):
+ * the complete answer, but its cost grows with the table (seconds on large ones), so the page shows
+ * the sample's paths first and this list replaces them when it lands.
+ */
+function fetchJsonPathList(config: SourceConfig, table: string, jsonColumn: string, timeRange: TimeRange): Promise<string[]> {
   return loadMetadata(
     { datasourceUid: config.datasourceUid, database: config.database, table, kind: 'jsonPaths', detail: jsonColumn },
-    () => fetchJsonPathsUncached(config, table, jsonColumn, timeRange),
-    (r) => !r.partial
+    () =>
+      runQueryRows({
+        datasourceUid: config.datasourceUid,
+        sql: buildJsonPathsQuery(config, jsonColumn, { table }),
+        timeRange,
+        op: 'jsonPaths',
+      }).then((rows) => parsePathList(rows.length > 0 ? String(rows[0]['paths'] ?? '') : ''))
   );
 }
 
@@ -328,6 +306,7 @@ export function useFieldDiscovery(
     }
     const runId = ++runRef.current;
     const cKey = columnCacheKey(config, resolvedTable);
+    const snapshotKey = `${cKey}\u0000${config.columns.timestamp}`;
 
     if (invalidateColumns) {
       invalidateMetadata(config.datasourceUid, config.database, resolvedTable);
@@ -347,6 +326,17 @@ export function useFieldDiscovery(
       columnsOnly || !wantTextIndexes
         ? Promise.resolve([])
         : loadTextIndexes(config, resolvedTable, timeRange, cKey);
+
+    // The fields this browser found for the table last time, shown at once while discovery
+    // refreshes them (still `loading`, so nothing waits on them as final).
+    const freshColumns = hasFreshMetadata({ datasourceUid: config.datasourceUid, database: config.database, table: resolvedTable, kind: 'columns' });
+    const snap =
+      !columnsOnly && !invalidateColumns && fieldsFor !== cKey && !freshColumns ? loadFieldSnapshot(snapshotKey) : undefined;
+    if (snap) {
+      setFields(snap);
+      setFieldsFor(cKey);
+      setError(null);
+    }
 
     // Top-level columns (time-independent, shared + cached per table by the metadata layer).
     let columns: FieldModel[];
@@ -405,7 +395,12 @@ export function useFieldDiscovery(
     if (runRef.current !== runId) {
       return;
     }
-    setFields([...columns, ...tupleFields]);
+    // A snapshot's JSON paths and Map keys stay listed (for columns that still exist) until the
+    // fresh ones replace them, so the list doesn't shrink and grow back.
+    const names = new Set(columns.map((c) => c.name));
+    const snapJson = (snap ?? []).filter((f) => f.source === 'json' && names.has(f.jsonColumn ?? ''));
+    const snapMap = (snap ?? []).filter((f) => f.source === 'map' && names.has(f.mapColumn ?? ''));
+    setFields([...columns, ...tupleFields, ...snapJson, ...snapMap]);
     setFieldsFor(cKey);
     setError(null);
     setDetected({ key: pruneKey(cKey, config), prune: pruneColumn });
@@ -414,81 +409,92 @@ export function useFieldDiscovery(
       return;
     }
 
-    const textIdx = await textIdxPromise;
-    if (runRef.current !== runId) {
-      return;
-    }
-    setTextIndexes(textIdx);
-
-    // Phase C — paths inside native JSON columns, one query per column, cached per column for the
-    // session (the query is time- and filter-independent). Each path becomes a first-class field,
-    // so the sidebar, KQL field/value completion, filter editor and add-as-column all pick it up
-    // from `fields` with no further work. Types come from the column's own declared JSON(...)
-    // paths, not from the query: `distinctJSONPathsAndTypes` isn't covered by the subcolumn
-    // optimization the bare variant relies on, so asking for types would cost a full column scan.
-    const jsonCols = columns.filter((c) => c.type === 'json');
-    if (jsonCols.length === 0) {
-      setLoading(false);
-      await publishMapKeys(columns, tupleFields, [], runId);
-      return;
-    }
-
-    const perCol = await runWithConcurrencyLimit(jsonCols, DISCOVERY_CONCURRENCY, async (col) => {
-      try {
-        const { paths, types } = await fetchJsonPaths(config, resolvedTable, col.name, timeRange);
-        return { col, paths, types, error: null as string | null };
-      } catch (e) {
-        // One unreadable JSON column must not cost the user every other field — record it and
-        // publish the rest, same as the pre-0.8.0 discovery did.
-        return { col, paths: [] as string[], types: new Map<string, string[]>(), error: errMsg(e) };
+    // Phases C (JSON paths) and D (Map keys) run side by side and each publishes what it has as soon
+    // as it lands: a slow whole-table JSON path list no longer holds back the sample's paths or the
+    // Map keys. Columns stay first in the published array: buildFieldIndex (sql/fields.ts) is
+    // first-wins on `byName`, so a real column keeps its bare name against a same-named path.
+    let jsonFields: FieldModel[] = snapJson;
+    let mapFields: FieldModel[] = snapMap;
+    const publish = () => {
+      if (runRef.current === runId) {
+        setFields([...columns, ...tupleFields, ...jsonFields, ...mapFields]);
+        setFieldsFor(cKey);
       }
+    };
+    const mapsDone = loadMapKeyFields(columns, runId).then((f) => {
+      mapFields = f;
+      publish();
     });
 
+    const jsonCols = columns.filter((c) => c.type === 'json');
+    const perCol = new Map<string, FieldModel[]>();
+    // Until a column's own paths land, its snapshot paths stand in.
+    const flatJson = () => jsonCols.flatMap((c) => perCol.get(c.name) ?? snapJson.filter((f) => f.jsonColumn === c.name));
+    const failedCols: string[] = [];
+    let partial = false;
+    await runWithConcurrencyLimit(jsonCols, DISCOVERY_CONCURRENCY, async (col) => {
+      // Declared paths keep their declared type; dynamic ones are read as the typed subcolumn the
+      // sample saw (or stay a bare 'string' Dynamic) — see sql/jsonPaths.ts.
+      const declared = new Map(parseJsonTypedPaths(col.rawType ?? '').map((p) => [p.path, p.type]));
+      const build = (paths: string[], types: Map<string, string[]>) =>
+        paths.map((path) => jsonPathField(col.name, path, declared.get(path), types.get(path)));
+      const full = fetchJsonPathList(config, resolvedTable, col.name, timeRange).then(
+        (paths) => ({ paths }),
+        (e) => ({ error: errMsg(e) })
+      );
+      const types = await fetchJsonPathSample(config, resolvedTable, col.name, timeRange).catch(() => null);
+      if (types && types.size > 0 && runRef.current === runId) {
+        perCol.set(col.name, build([...types.keys()].sort(), types));
+        jsonFields = flatJson();
+        publish();
+      }
+      const r = await full;
+      if ('paths' in r) {
+        perCol.set(col.name, build(r.paths, types ?? new Map()));
+      } else {
+        partial = true;
+        if (!types) {
+          // One unreadable JSON column must not cost the user every other field.
+          failedCols.push(col.name);
+          perCol.set(col.name, []);
+        }
+      }
+    });
     if (runRef.current !== runId) {
       return;
     }
-
-    const jsonFields: FieldModel[] = [];
-    for (const { col, paths, types } of perCol) {
-      const declaredTypes = new Map(parseJsonTypedPaths(col.rawType ?? '').map((p) => [p.path, p.type]));
-      for (const path of paths) {
-        // Declared paths keep their declared type; dynamic ones are read as the typed subcolumn the
-        // sample saw (or stay a bare 'string' Dynamic) — see sql/jsonPaths.ts.
-        jsonFields.push(jsonPathField(col.name, path, declaredTypes.get(path), types.get(path)));
-      }
-    }
-
-    const failedCols = perCol.filter((r) => r.error).map((r) => r.col.name);
-    // Columns stay first in the published array: buildFieldIndex (sql/fields.ts) is first-wins on
-    // `byName`, so a real column keeps its bare name against a same-named JSON path.
-    setFields([...columns, ...tupleFields, ...jsonFields]);
-    setFieldsFor(cKey);
+    jsonFields = flatJson();
+    publish();
     setError(
       failedCols.length > 0
         ? `Field discovery failed for: ${failedCols.join(', ')}. Some JSON attribute fields may be missing.`
         : null
     );
+    const textIdx = await textIdxPromise;
+    if (runRef.current !== runId) {
+      return;
+    }
+    setTextIndexes(textIdx);
     setLoading(false);
-    await publishMapKeys(columns, tupleFields, jsonFields, runId);
+    await mapsDone;
+    // Only a complete discovery becomes the next visit's first list.
+    if (runRef.current === runId && !partial) {
+      saveFieldSnapshot(snapshotKey, [...columns, ...tupleFields, ...jsonFields, ...mapFields]);
+    }
   }
 
   // Phase D — Map keys as first-class fields (Kibana parity: `ResourceAttributes.host.name`).
-  // Published after everything else and never blocking: a failed or slow key sample must not cost
-  // the user the fields already shown. The sample is the table's latest rows (no filters), capped
-  // per column, so the list is stable across search / filter changes.
-  async function publishMapKeys(
-    columns: FieldModel[],
-    tupleFields: FieldModel[],
-    jsonFields: FieldModel[],
-    runId: number
-  ) {
+  // Never blocking: a failed or slow key sample must not cost the user the fields already shown.
+  // The sample is any rows of the recent window (no filters, no ORDER BY: ClickHouse stops after a
+  // few granules), capped per column, so the list is stable across search / filter changes.
+  async function loadMapKeyFields(columns: FieldModel[], runId: number): Promise<FieldModel[]> {
     const mapCols = columns
       .filter((c) => c.type === 'map')
       .map((c) => c.name)
       .slice(0, MAX_MAP_COLUMNS);
     const mapTypes = new Map(columns.map((c) => [c.name, c.rawType] as const));
     if (mapCols.length === 0 || runRef.current !== runId) {
-      return;
+      return [];
     }
     const windows = buildDiscoveryWindows(config, timeRange.to.valueOf() - timeRange.from.valueOf());
     const perMap = await runWithConcurrencyLimit(mapCols, DISCOVERY_CONCURRENCY, async (name) => {
@@ -501,6 +507,7 @@ export function useFieldDiscovery(
           fallbackWindows: windows.slice(1),
           timeRange,
           cacheKey: 'fields',
+          ordered: false,
         });
         return res.keys
           .map((k) => k.key)
@@ -511,13 +518,7 @@ export function useFieldDiscovery(
         return [] as FieldModel[];
       }
     });
-    if (runRef.current !== runId) {
-      return;
-    }
-    const mapFields = perMap.flat();
-    if (mapFields.length > 0) {
-      setFields([...columns, ...tupleFields, ...jsonFields, ...mapFields]);
-    }
+    return perMap.flat();
   }
 
   const refresh = () => loadFields(true);

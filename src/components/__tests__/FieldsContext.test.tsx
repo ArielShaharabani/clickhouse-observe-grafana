@@ -68,7 +68,7 @@ describe('useFieldDiscovery — columns (Phase A)', () => {
           { name: 'LogAttributes', type: 'Map(LowCardinality(String), String)' },
         ];
       }
-      if (sql.includes('mapKeys') && sql.includes('ResourceAttributes')) {
+      if (sql.includes('.keys AS ks') && sql.includes('ResourceAttributes')) {
         const keys = ['service.name', 'host.name', ...Array.from({ length: 150 }, (_, i) => `k${String(i).padStart(3, '0')}`)];
         return keys.map((k) => ({ k, total: 500 }));
       }
@@ -502,6 +502,6 @@ describe('useFieldDiscovery — unmount (R5-TABS)', () => {
       { name: 'LogAttributes', type: 'Map(LowCardinality(String), String)' },
     ]);
     await new Promise((r) => setTimeout(r, 0));
-    expect(mockRunQueryRows.mock.calls.some(([o]) => o.sql.includes('mapKeys'))).toBe(false);
+    expect(mockRunQueryRows.mock.calls.some(([o]) => o.sql.includes('.keys AS ks'))).toBe(false);
   });
 });

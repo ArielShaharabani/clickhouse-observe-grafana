@@ -12,9 +12,14 @@ const QUOTED = /"((?:[^"\\]|""|\\[\s\S])*)"/g;
 /**
  * How a JSON path expression is shown: `P."a:b".:String` is `P.a:b`, as in the field list. Segments
  * that are not plain identifiers are quoted in the SQL, and a typed path ends in its type; neither
- * is part of the name. Anything that is not such a path (a Map accessor, a column) is returned as is.
+ * is part of the name. A Map key is shown the same way (`LogAttributes['http.method']` is
+ * `LogAttributes.http.method`, as in the field list). Anything else is returned as is.
  */
 export function pathLabel(expr: string): string {
+  const mapKey = /^([A-Za-z_][A-Za-z0-9_]*)\['((?:[^'\\]|\\[\s\S])*)'\]$/.exec(expr);
+  if (mapKey) {
+    return `${mapKey[1]}.${mapKey[2].replace(/\\([\s\S])/g, '$1')}`;
+  }
   const outside = expr.replace(QUOTED, '').replace(/`[^`]*`/g, '');
   if (!/[".]/.test(expr) || /[^A-Za-z0-9_.:]/.test(outside)) {
     return expr;

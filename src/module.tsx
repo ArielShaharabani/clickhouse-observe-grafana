@@ -7,6 +7,8 @@ import { buildTraceToLogsPath, TraceViewLinkContext } from './data/traceToLogsLi
 import { PLUGIN_BASE_URL } from './constants';
 import { editInVisualizePath } from './lens/panelSource';
 import { openInDiscoverPath } from './data/discoverSource';
+import { paletteTarget, requestPicker } from './lens/paletteLink';
+import { locationService } from '@grafana/runtime';
 
 const LazyApp = lazy(() => import('./components/App/App'));
 const LazyAppConfig = lazy(() => import('./components/AppConfig/AppConfig'));
@@ -63,6 +65,21 @@ export const plugin = new AppPlugin<AppJsonData>()
     configure: (ctx) => {
       const path = ctx ? editInVisualizePath(ctx) : undefined;
       return path ? { path } : undefined;
+    },
+  })
+  // The panel menu loses plugin items in dashboard edit mode (a Grafana rule); the command palette
+  // keeps them. The target is read when chosen (lens/paletteLink.ts).
+  .addLink({
+    title: 'Edit panel in Visualize',
+    description: 'Open a panel of this dashboard in ClickHouse Observe Visualize (works in edit mode)',
+    targets: [PluginExtensionPoints.CommandPalette],
+    icon: 'chart-line',
+    onClick: () => {
+      const t = paletteTarget(window.location.href);
+      locationService.push(t.path);
+      if (t.picker !== undefined) {
+        requestPicker(t.picker);
+      }
     },
   })
   // Kibana's saved search panel → Discover: logs panels exported from Discover reopen there with

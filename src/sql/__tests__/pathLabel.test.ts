@@ -14,10 +14,16 @@ it.each(['a:b', 'http:', 'x:Int64', 'k8s:pod.na:me', 'a "q" b', 'back\\slash', '
 );
 
 it('leaves other expressions alone', () => {
-  for (const e of ['ServiceName', "M['m:k']", "M['a.\"b\"']"]) {
+  for (const e of ['ServiceName', "toString(M['k'])", 'M["k"]']) {
     expect(pathLabel(e)).toBe(e);
   }
   expect(fieldLabelFor("M['m:k']")).toBe('M.m:k');
+});
+
+it('shows a Map key like a JSON path (round 10 #4)', () => {
+  expect(pathLabel("LogAttributes['http.method']")).toBe('LogAttributes.http.method');
+  expect(pathLabel("M['it\\'s']")).toBe("M.it's");
+  expect(filterLabel({ id: '1', field: "LogAttributes['http.method']", op: '=', value: 'GET' })).toBe('LogAttributes.http.method = GET');
 });
 
 it('filter pills and actions show the name, not the SQL', () => {

@@ -331,8 +331,6 @@ export function CreateDataViewModal({ isOpen, onDismiss, editingView, onSubmit, 
       setTimestampFormat('native');
       setBodyField(undefined);
       setPinnedIds([]);
-      // A view being edited keeps its name when it is pointed at another table.
-      setName((prev) => (editingView && prev ? prev : `${db}.${table}`));
     }
     const base: SourceConfig = {
       ...DEFAULT_SOURCE_CONFIG,
@@ -569,7 +567,7 @@ export function CreateDataViewModal({ isOpen, onDismiss, editingView, onSubmit, 
   ];
 
   const canProceed = Boolean(datasourceUid && database && logsTable);
-  const canSave = Boolean(name.trim() && (mapping.timestamp || timestampField === NO_TIME_VALUE));
+  const canSave = Boolean(mapping.timestamp || timestampField === NO_TIME_VALUE);
 
   return (
     <Modal
@@ -582,6 +580,16 @@ export function CreateDataViewModal({ isOpen, onDismiss, editingView, onSubmit, 
           {error}
         </Alert>
       )}
+
+      <Field label="Name" description="Shown in the data view picker. Leave empty to use the table name.">
+        <Input
+          width={36}
+          value={name}
+          aria-label="Data view name"
+          onChange={(e: ChangeEvent<HTMLInputElement>) => setName(e.target.value)}
+          placeholder={database && logsTable ? `${database}.${logsTable}` : 'e.g. Production logs'}
+        />
+      </Field>
 
       {step === 'location' && (
         <>
@@ -835,15 +843,6 @@ export function CreateDataViewModal({ isOpen, onDismiss, editingView, onSubmit, 
                   )}
                 </div>
               )}
-
-              <Field label="Data view name" required>
-                <Input
-                  width={36}
-                  value={name}
-                  onChange={(e: ChangeEvent<HTMLInputElement>) => setName(e.target.value)}
-                  placeholder={`${database}.${logsTable}`}
-                />
-              </Field>
 
               <div className={styles.footerRowBetween}>
                 <Button variant="secondary" onClick={backToLocation}>

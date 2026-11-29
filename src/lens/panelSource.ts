@@ -275,12 +275,12 @@ export function editInVisualizePath(ctx: PanelCtx): string | undefined {
  * dashboard, the panel and the times; Visualize loads the dashboard and converts the panel there
  * (lens/panelImport.ts). No SQL or settings travel in the URL. Needs a saved dashboard (uid) and panel id.
  */
-function importPanelPath(ctx: PanelCtx): string | undefined {
+export function importPanelPath(ctx: PanelCtx, now = Date.now()): string | undefined {
   const uid = ctx.dashboard?.uid;
   if (!isDashboardUid(uid) || !isPanelId(ctx.id)) {
     return undefined;
   }
-  const sp = new URLSearchParams({ dash: uid, panel: String(ctx.id), [IMPORT_PARAM]: Date.now().toString(36) });
+  const sp = new URLSearchParams({ dash: uid, panel: String(ctx.id), [IMPORT_PARAM]: now.toString(36) });
   const from = timeParam(ctx.timeRange?.from);
   const to = timeParam(ctx.timeRange?.to);
   if (from && to && isTimeParam(from) && isTimeParam(to)) {
