@@ -10,6 +10,15 @@ Versions track the plugin's release history. `Unreleased` collects commits not y
 
 ---
 
+## [0.82.0] — 2026-11-29
+
+- Dashboards in edit mode: "Edit panel in Visualize" in the command palette (Ctrl+K). With a panel open in edit (or view), it opens that panel in Visualize with "Save and return"; otherwise it opens Visualize with the dashboard's panel picker. Grafana does not show plugin items in the panel menu while editing.
+- Data views get a custom name: the Name field is first in the create / edit dialog; left empty, the view is named after its table.
+- Faster field loading: JSON paths and Map keys load in parallel. JSON paths show from a sample first, then the full list. Map keys read only the keys subcolumn. The last field list of each table is kept in the browser and shown at once on the next visit while the fresh one loads.
+- Map keys are listed and labelled like JSON paths (`Attributes.http.method`), under their column in the field list. A map with keys hides its own container entry unless it is a selected column.
+
+---
+
 ## [0.81.0] — 2026-11-25
 
 - Discover: the histogram is hidden when nothing matches. A histogram query that failed or was cancelled says so with Retry instead of "No events", and the timeout message shows the view's own limit.
