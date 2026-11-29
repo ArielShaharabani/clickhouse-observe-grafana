@@ -31,10 +31,10 @@ test('the command palette opens a dashboard panel in Visualize from edit mode', 
   const dash = (await (await page.request.get('/api/search?type=dash-db&query=Count of records over time')).json())[0];
   test.skip(!dash, 'needs a dashboard saved from Visualize');
   await page.goto(`/d/${dash.uid}?editPanel=1&from=now-1y&to=now`);
-  await page.waitForTimeout(1500);
-  await page.keyboard.press('Control+k');
+  // The top bar button, not Ctrl+K: the panel's query editor may have focus, where Ctrl+K is an editor chord.
+  await page.getByRole('button', { name: 'Search...' }).click();
   await page.keyboard.type('Edit panel in Visualize');
-  await page.getByText('Edit panel in Visualize', { exact: true }).last().click();
+  await page.getByText('Edit panel in Visualize', { exact: true }).last().click({ timeout: 20_000 });
   await expect(page).toHaveURL(/\/visualize\?.*dash=/);
   await expect(page.getByRole('button', { name: 'Save and return' })).toBeVisible({ timeout: 30_000 });
 });
