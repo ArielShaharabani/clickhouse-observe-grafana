@@ -10,6 +10,10 @@ Versions track the plugin's release history. `Unreleased` collects commits not y
 
 ---
 
+## [0.83.1] — 2026-12-03
+
+- Create/Edit data view: a table with no Date/DateTime column defaults its time field to "No time field", so the view can be saved right away (still changeable). Tables that have one keep the explicit choice; Save stays disabled until a time field or "No time field" is picked.
+
 ## [0.83.0] — 2026-12-03
 
 - Discover: the document panel shows the grid's values immediately and fills in the rest of the row as it loads (skeleton rows and a "Loading remaining fields…" status) instead of a blocking spinner.
