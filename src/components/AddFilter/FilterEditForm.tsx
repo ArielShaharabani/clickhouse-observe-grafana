@@ -12,7 +12,7 @@ import { css, cx } from '@emotion/css';
 import { GrafanaTheme2, SelectableValue } from '@grafana/data';
 import { Button, Combobox, Select, Input, useStyles2 } from '@grafana/ui';
 import { FilterPill, FilterOp, FilterCondition, FilterCondGroup } from '../../types';
-import { FieldModel } from '../../sql/fieldModel';
+import { FieldModel, integerSpec, integerValueError } from '../../sql/fieldModel';
 import {
   TreeGroup,
   addCondition,
@@ -76,7 +76,7 @@ export function operatorsFor(field: Pick<FieldModel, 'type' | 'source'> | undefi
  * message, or null when fine / not yet filled in. `low <= high` is required for between.
  */
 export function validateRange(
-  field: Pick<FieldModel, 'type' | 'source'> | undefined,
+  field: Pick<FieldModel, 'type' | 'source' | 'rawType'> | undefined,
   op: FilterOp | null,
   single: string,
   pair: [string, string]
@@ -87,6 +87,7 @@ export function validateRange(
   const isPair = opDef(op).isPair;
   const bounds = (isPair ? pair : [single]).map((v) => v.trim());
   const numericOnly = field?.source === 'map' || field?.type === 'number';
+  const intSpec = field?.source === 'map' ? undefined : integerSpec(field?.rawType);
   const dateOnly = field?.type === 'time' && field.source !== 'map';
   for (const b of bounds) {
     if (b === '') {
@@ -94,6 +95,10 @@ export function validateRange(
     }
     if (numericOnly && !isNumericBound(b)) {
       return `"${b}" is not a number`;
+    }
+    const intErr = intSpec ? integerValueError(b, intSpec) : null;
+    if (intErr) {
+      return intErr;
     }
     if (dateOnly && !isDateBound(b)) {
       return `"${b}" is not a date (use YYYY-MM-DD or YYYY-MM-DD hh:mm:ss)`;
@@ -111,6 +116,36 @@ export function validateRange(
     }
     if (lo > hi) {
       return 'From must not be greater than To';
+    }
+  }
+  return null;
+}
+
+/**
+ * Validates a drafted condition's values against the field: range bounds (validateRange) and, for an
+ * integer field (Int and UInt types, also Nullable / LowCardinality and typed JSON paths), the `is` / `is not` /
+ * `is one of` values, which must be whole numbers that fit the type. Null when fine or not yet filled in.
+ */
+export function validateConditionValue(
+  field: Pick<FieldModel, 'type' | 'source' | 'rawType'> | undefined,
+  op: FilterOp | null,
+  single: string,
+  multi: string[],
+  pair: [string, string]
+): string | null {
+  const range = validateRange(field, op, single, pair);
+  if (range || !op) {
+    return range;
+  }
+  const spec = integerSpec(field?.rawType);
+  if (!spec || field?.type === 'array') {
+    return null;
+  }
+  const values = op === '=' || op === '!=' ? [single] : op === 'one_of' || op === 'not_one_of' ? multi : [];
+  for (const v of values) {
+    const err = integerValueError(v, spec);
+    if (err) {
+      return err;
     }
   }
   return null;
@@ -208,11 +243,11 @@ export function conditionFromDraft(d: DraftCondition): FilterCondition | null {
  *  a compound pill otherwise; null while any condition is incomplete or invalid. */
 export function pillFromDraftTree(
   root: DraftGroup,
-  fieldFor: (expr: string) => Pick<FieldModel, 'type' | 'source'> | undefined
+  fieldFor: (expr: string) => Pick<FieldModel, 'type' | 'source' | 'rawType'> | undefined
 ): Omit<FilterPill, 'id'> | null {
   const complete = (d: DraftCondition) =>
     isFilterComplete(d.field, d.op, d.single, d.multi, d.pair) &&
-    !validateRange(fieldFor(d.field ?? ''), d.op, d.single, d.pair);
+    !validateConditionValue(fieldFor(d.field ?? ''), d.op, d.single, d.multi, d.pair);
   const convert = (g: DraftGroup): FilterCondGroup | null => {
     const items: FilterCondGroup['items'] = [];
     for (const it of g.items) {
@@ -323,7 +358,7 @@ function ConditionRow({
     };
   }, [selectedFieldExpr, selectedOp, loadValues, valuePrefix]);
 
-  const rangeError = validateRange(selectedField, selectedOp, draft.single, draft.pair);
+  const rangeError = validateConditionValue(selectedField, selectedOp, draft.single, draft.multi, draft.pair);
   const currentOp = selectedOp ? opDef(selectedOp) : null;
   const resetValues = { single: '', multi: [] as string[], pair: ['', ''] as [string, string] };
 

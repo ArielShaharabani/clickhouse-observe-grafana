@@ -34,6 +34,17 @@ describe('QueryProgress', () => {
     expect(screen.queryByRole('button', { name: /cancel/i })).toBeNull();
   });
 
+  it('the slow chip never captures clicks (only its Cancel button does), so Refresh stays usable', () => {
+    render(<QueryProgress active onCancel={() => {}} slowAfterMs={1000} />);
+    act(() => {
+      jest.advanceTimersByTime(1000);
+    });
+    const chip = screen.getByTestId('query-progress-slow');
+    expect(getComputedStyle(chip).pointerEvents).toBe('none');
+    expect(getComputedStyle(chip.parentElement!).pointerEvents).toBe('none');
+    expect(getComputedStyle(screen.getByRole('button', { name: /cancel/i })).pointerEvents).toBe('auto');
+  });
+
   it('Cancel calls onCancel and leaves a dismissible cancelled notice', () => {
     const onCancel = jest.fn();
     const { rerender } = render(<QueryProgress active onCancel={onCancel} slowAfterMs={1000} />);

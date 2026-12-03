@@ -236,3 +236,46 @@ const CONTAINER_FIELD_TYPES: ReadonlySet<FieldType> = new Set(['map', 'json', 't
 export function isBreakdownField(field: FieldModel): boolean {
   return !CONTAINER_FIELD_TYPES.has(field.type);
 }
+
+/** An integer ClickHouse type: its signedness and width. */
+export interface IntSpec {
+  unsigned: boolean;
+  bits: number;
+}
+
+/** The integer spec of a ClickHouse type string (`Nullable`/`LowCardinality` wrappers stripped), else undefined. */
+export function integerSpec(chType: string | undefined): IntSpec | undefined {
+  let t = (chType ?? '').trim();
+  for (let m = /^(?:Nullable|LowCardinality)\((.*)\)$/.exec(t); m; m = /^(?:Nullable|LowCardinality)\((.*)\)$/.exec(t)) {
+    t = m[1].trim();
+  }
+  const m = /^(U?)Int(8|16|32|64|128|256)$/.exec(t);
+  return m ? { unsigned: m[1] === 'U', bits: Number(m[2]) } : undefined;
+}
+
+/** A whole-number literal that fits the type ("5", "-3"; no sign for unsigned; no decimals or exponent). */
+export function isIntegerLiteral(v: string, spec: IntSpec): boolean {
+  const t = v.trim();
+  if (!/^-?\d{1,80}$/.test(t)) {
+    return false;
+  }
+  const n = BigInt(t);
+  const lo = spec.unsigned ? BigInt(0) : -(BigInt(1) << BigInt(spec.bits - 1));
+  const hi = (BigInt(1) << BigInt(spec.unsigned ? spec.bits : spec.bits - 1)) - BigInt(1);
+  return n >= lo && n <= hi;
+}
+
+/** Message for a value an integer field cannot hold, or null. */
+export function integerValueError(v: string, spec: IntSpec): string | null {
+  const t = v.trim();
+  if (t === '' || isIntegerLiteral(t, spec)) {
+    return null;
+  }
+  if (spec.unsigned && /^-\d+$/.test(t)) {
+    return `"${t}" is negative; this field is unsigned`;
+  }
+  if (/^-?\d+$/.test(t)) {
+    return `"${t}" is out of range for this field`;
+  }
+  return `"${t}" is not a whole number; this field is an integer`;
+}

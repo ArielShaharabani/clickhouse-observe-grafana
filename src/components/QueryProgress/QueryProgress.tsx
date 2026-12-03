@@ -115,7 +115,10 @@ const getStyles = (theme: GrafanaTheme2) => ({
     position: relative;
     height: 0;
     margin-top: -${theme.spacing(1)};
-    z-index: 3;
+    /* Never above the toolbar's menus (Refresh interval list, time picker) and never a click
+       target itself: only the chip's own buttons take clicks. */
+    z-index: 1;
+    pointer-events: none;
   `,
   bar: css`
     position: absolute;
@@ -142,7 +145,9 @@ const getStyles = (theme: GrafanaTheme2) => ({
   chip: css`
     position: absolute;
     top: ${theme.spacing(0.5)};
-    right: ${theme.spacing(1)};
+    /* Left, away from the Refresh / time controls at the right of the toolbar above. */
+    left: ${theme.spacing(1)};
+    max-width: calc(100% - ${theme.spacing(2)});
     display: flex;
     align-items: center;
     gap: ${theme.spacing(1)};
@@ -153,5 +158,9 @@ const getStyles = (theme: GrafanaTheme2) => ({
     box-shadow: ${theme.shadows.z2};
     font-size: ${theme.typography.bodySmall.fontSize};
     color: ${theme.colors.text.secondary};
+    pointer-events: none;
+    button {
+      pointer-events: auto;
+    }
   `,
 });
