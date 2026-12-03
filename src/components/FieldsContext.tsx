@@ -451,6 +451,12 @@ export function useFieldDiscovery(
       const r = await full;
       if ('paths' in r) {
         perCol.set(col.name, build(r.paths, types ?? new Map()));
+        // Publish this column's complete list now: a chart on one of its paths (and Save) needs
+        // only this column, not the other JSON columns or the Map keys still loading.
+        if (runRef.current === runId) {
+          jsonFields = flatJson();
+          publish();
+        }
       } else {
         partial = true;
         if (!types) {
