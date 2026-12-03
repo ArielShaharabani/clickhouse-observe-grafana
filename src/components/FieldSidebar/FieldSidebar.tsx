@@ -85,7 +85,7 @@ export function FieldSidebar({
   onVisualize,
 }: FieldSidebarProps) {
   const styles = useStyles2(getStyles);
-  const { fields, loading, refresh } = useFields();
+  const { fields, loading, complete, sampled, scanAll, refresh } = useFields();
   const config = useContext(SourceConfigContext);
   const [nameFilter, setNameFilter] = useState('');
   // Type filter belongs to one table: switching data view to another table starts unfiltered.
@@ -220,7 +220,7 @@ export function FieldSidebar({
     <div className={styles.sidebar}>
       <div className={styles.header}>
         <span className={styles.title}>Fields</span>
-        {loading && <Icon name="sync" size="xs" className={styles.spinner} />}
+        {(loading || complete === false) && <Icon name="sync" size="xs" className={styles.spinner} />}
         <button className={styles.refreshBtn} onClick={refresh} title="Refresh field list">
           <Icon name="sync" size="xs" />
         </button>
@@ -258,6 +258,21 @@ export function FieldSidebar({
       <section className={styles.availableSection} aria-label="Available fields">
         {groupHeader('available', 'Available fields', unselected.length, 'All other fields in this table')}
         {loading && fields.length === 0 && <div className={styles.empty}>Loading fields…</div>}
+        {!loading && complete === false && (
+          <div className={styles.empty} role="status" data-testid="fields-loading-more">
+            Loading more fields…
+          </div>
+        )}
+        {complete !== false && sampled && (
+          <div className={styles.empty} data-testid="fields-sampled">
+            Large table: JSON fields come from a sample and rare ones may be missing.{' '}
+            {scanAll && (
+              <button type="button" className={styles.refreshBtn} onClick={scanAll}>
+                Scan all fields
+              </button>
+            )}
+          </div>
+        )}
         {!loading && fields.length === 0 && <div className={styles.empty}>No fields discovered yet</div>}
         {!loading && fields.length > 0 && selected.length + popular.length + unselected.length === 0 && (
           <div className={styles.empty}>No fields match</div>

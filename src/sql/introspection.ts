@@ -27,6 +27,26 @@ function discoverySettings(config: SourceConfig): string[] {
   return queryTimeoutFragments(config);
 }
 
+/**
+ * Tuning for the whole-table JSON path list and the types sample: more threads (the paths-only read
+ * of a column with many shared-data paths is linear in rows and inverse to `max_threads`: 1.7 s at
+ * 1 thread vs 0.35 s at 8 on 500k rows), and a memory guard on the sample (~130 MB per call). Sent
+ * only while `tuning` is on: a readonly profile or a setting constraint rejects them, and the caller
+ * (FieldsContext.runTuned) then runs the same query again without. A data view's own
+ * extraQuerySettings come later and win.
+ */
+export const DISCOVERY_MAX_THREADS = 8;
+export const DISCOVERY_SAMPLE_MAX_MEMORY = 2_000_000_000;
+
+function tuningSettings(tuning: boolean | undefined, memory = false): string[] {
+  return tuning === false ? [] : [`max_threads = ${DISCOVERY_MAX_THREADS}`, ...(memory ? [`max_memory_usage = ${DISCOVERY_SAMPLE_MAX_MEMORY}`] : [])];
+}
+
+/** Whether an error says the tuning settings were refused (readonly profile, constraint, unknown setting). */
+export function isSettingsRejection(message: string): boolean {
+  return /readonly|read-only|setting_constraint|unknown_setting|unknown setting|cannot modify|should not be changed|code:\s*(115|164|452)\b/i.test(message);
+}
+
 /** All databases available on this ClickHouse server. */
 export function buildDatabasesQuery(): string {
   return `SELECT name FROM system.databases ORDER BY name`;
@@ -172,6 +192,8 @@ export function buildMapKeysQuery(
 export interface JsonPathDiscoveryOpts {
   /** Table to read from (e.g. config.logsTable). */
   table: string;
+  /** Send the discovery tuning settings (default true); false for the retry after a settings rejection. */
+  tuning?: boolean;
 }
 
 /**
@@ -220,7 +242,7 @@ export function buildJsonPathsQuery(
       `SELECT toJSONString(distinctJSONPaths(${jsonColumn})) AS paths`,
       `FROM ${tbl}`,
     ],
-    ['optimize_functions_to_subcolumns = 1', ...discoverySettings(config), ...configSettingsFragments(config)]
+    ['optimize_functions_to_subcolumns = 1', ...discoverySettings(config), ...tuningSettings(opts.tuning), ...configSettingsFragments(config)]
   );
 }
 
@@ -247,6 +269,54 @@ export function buildJsonPathTypesSampleQuery(config: SourceConfig, jsonColumn: 
       `SELECT toJSONString(distinctJSONPathsAndTypes(${jsonColumn})) AS types`,
       `FROM (SELECT ${jsonColumn} FROM ${tbl} LIMIT ${JSON_TYPES_SAMPLE_SIZE})`,
     ],
-    [...discoverySettings(config), ...configSettingsFragments(config)]
+    [...discoverySettings(config), ...tuningSettings(opts.tuning, true), ...configSettingsFragments(config)]
+  );
+}
+
+/** Rows read by the sampled path list (buildJsonPathsSampleQuery). */
+export const JSON_PATHS_SAMPLE_SIZE = 5000;
+
+/** Tables with fewer rows keep the exact whole-table path list: its cost is small. */
+export const SAMPLED_PATHS_MIN_ROWS = 2_000_000;
+
+/** `max_dynamic_paths` of a JSON column's type string (ClickHouse's default 1024 when not declared). */
+export function parseMaxDynamicPaths(rawType: string | undefined): number {
+  const m = /max_dynamic_paths\s*=\s*(\d+)/.exec(rawType ?? '');
+  return m ? Number(m[1]) : 1024;
+}
+
+/**
+ * Whether a JSON column's path list is read from a row sample instead of the whole table. The exact
+ * list is metadata-fast while every path is a dynamic path, but paths past `max_dynamic_paths` live
+ * in shared data and the list then reads all of it (linear in rows: ~10 s per 50M rows). Used only
+ * when the table is large and the type sample already shows more paths than `max_dynamic_paths`.
+ * The sampled list can miss a rare shared-data path: the sidebar says so and offers "Scan all
+ * fields", and a path typed into a filter or query resolves without being listed (resolveField).
+ */
+export function shouldSamplePaths(totalRows: number | undefined, samplePathCount: number, maxDynamicPaths: number): boolean {
+  return totalRows !== undefined && totalRows >= SAMPLED_PATHS_MIN_ROWS && samplePathCount > maxDynamicPaths;
+}
+
+/** Row count of a table from `system.tables` (one cheap row; NULL for a view). */
+export function buildTableRowCountQuery(config: SourceConfig, table: string): string {
+  return withSettings(
+    [`SELECT total_rows FROM system.tables`, `WHERE database = ${quoteString(config.database)} AND name = ${quoteString(table)}`],
+    configSettingsFragments(config)
+  );
+}
+
+/**
+ * The paths of a JSON column seen in the first `JSON_PATHS_SAMPLE_SIZE` rows read (no WHERE, no
+ * ORDER BY: it stops after a few granules, ~0.3 s for 5000 rows whatever the table size (20k rows: 0.8 s on 300 shared paths)). Same
+ * `toJSONString` cell as buildJsonPathsQuery. See shouldSamplePaths for when it replaces that one.
+ */
+export function buildJsonPathsSampleQuery(config: SourceConfig, jsonColumn: string, opts: JsonPathDiscoveryOpts): string {
+  const tbl = tableRef(config, opts.table);
+  return withSettings(
+    [
+      `SELECT toJSONString(distinctJSONPaths(${jsonColumn})) AS paths`,
+      `FROM (SELECT ${jsonColumn} FROM ${tbl} LIMIT ${JSON_PATHS_SAMPLE_SIZE})`,
+    ],
+    [...discoverySettings(config), ...tuningSettings(opts.tuning, true), ...configSettingsFragments(config)]
   );
 }

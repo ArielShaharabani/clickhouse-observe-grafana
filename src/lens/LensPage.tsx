@@ -420,7 +420,9 @@ export function LensPage({ tabStrip, onTitle, onLeave }: LensPageProps = {}) {
   // Fields of the active data view.
   // No text-index lookup: Visualize's queries do not use it (one query less on every open).
   const discovery = useFieldDiscovery(config, timeRange, { textIndexes: false });
-  const { fields, loading: discovering, fieldsFor } = discovery;
+  const { fields, loading, complete, fieldsFor } = discovery;
+  // Waits for the full path lists too: a lens on a path not listed yet must not be dropped as unknown.
+  const discovering = loading || complete === false;
   // Fields are usable only when they are this view's: right after a view switch `fields` still
   // holds the previous table's until the new discovery publishes (#16b).
   const fieldsPublished = viewSettled && fieldsFor === discoveryKey(config);

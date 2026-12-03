@@ -1,7 +1,17 @@
 import { createContext, useContext, useEffect, useMemo, useRef, useState } from 'react';
 import { TimeRange } from '@grafana/data';
 import { FieldModel, inferFieldType, parseJsonTypedPaths, parseTupleElements } from '../sql/fieldModel';
-import { buildColumnsQuery, buildDiscoveryWindows, buildJsonPathsQuery, buildJsonPathTypesSampleQuery } from '../sql/introspection';
+import {
+  buildColumnsQuery,
+  buildDiscoveryWindows,
+  buildJsonPathsQuery,
+  buildJsonPathsSampleQuery,
+  buildJsonPathTypesSampleQuery,
+  buildTableRowCountQuery,
+  isSettingsRejection,
+  parseMaxDynamicPaths,
+  shouldSamplePaths,
+} from '../sql/introspection';
 import { jsonPathField, parseJsonPathTypes } from '../sql/jsonPaths';
 import { hasFreshMetadata, invalidateMetadata, loadMetadata } from '../sql/metadataCache';
 import { quoteDottedPath } from '../sql/queryBuilder';
@@ -122,17 +132,36 @@ async function fetchColumns(config: SourceConfig, table: string, timeRange: Time
   );
 }
 
+/**
+ * Runs a discovery query built with the tuning settings (max_threads, memory guard); when the
+ * server refuses them (readonly profile, setting constraint, unknown setting) the same query runs
+ * again without. Any other error (a timeout above all) is not retried.
+ */
+async function runTuned(
+  config: SourceConfig,
+  timeRange: TimeRange,
+  build: (tuning: boolean) => string
+): Promise<Array<Record<string, unknown>>> {
+  const run = (tuning: boolean) =>
+    runQueryRows({ datasourceUid: config.datasourceUid, sql: build(tuning), timeRange, op: 'jsonPaths' });
+  try {
+    return await run(true);
+  } catch (e) {
+    if (isSettingsRejection(errMsg(e))) {
+      return run(false);
+    }
+    throw e;
+  }
+}
+
 /** Types of a JSON column's dynamic paths from the bounded sample (cheap, cached per column). */
 function fetchJsonPathSample(config: SourceConfig, table: string, jsonColumn: string, timeRange: TimeRange) {
   return loadMetadata(
     { datasourceUid: config.datasourceUid, database: config.database, table, kind: 'jsonPaths', detail: `${jsonColumn}\u0000sample` },
     () =>
-      runQueryRows({
-        datasourceUid: config.datasourceUid,
-        sql: buildJsonPathTypesSampleQuery(config, jsonColumn, { table }),
-        timeRange,
-        op: 'jsonPaths',
-      }).then((rows) => parseJsonPathTypes(rows.length > 0 ? String(rows[0]['types'] ?? '') : ''))
+      runTuned(config, timeRange, (tuning) => buildJsonPathTypesSampleQuery(config, jsonColumn, { table, tuning })).then((rows) =>
+        parseJsonPathTypes(rows.length > 0 ? String(rows[0]['types'] ?? '') : '')
+      )
   );
 }
 
@@ -145,12 +174,35 @@ function fetchJsonPathList(config: SourceConfig, table: string, jsonColumn: stri
   return loadMetadata(
     { datasourceUid: config.datasourceUid, database: config.database, table, kind: 'jsonPaths', detail: jsonColumn },
     () =>
-      runQueryRows({
-        datasourceUid: config.datasourceUid,
-        sql: buildJsonPathsQuery(config, jsonColumn, { table }),
-        timeRange,
-        op: 'jsonPaths',
-      }).then((rows) => parsePathList(rows.length > 0 ? String(rows[0]['paths'] ?? '') : ''))
+      runTuned(config, timeRange, (tuning) => buildJsonPathsQuery(config, jsonColumn, { table, tuning })).then((rows) =>
+        parsePathList(rows.length > 0 ? String(rows[0]['paths'] ?? '') : '')
+      )
+  );
+}
+
+/** A JSON column's paths from a row sample (constant cost, may miss rare paths): see shouldSamplePaths. */
+function fetchJsonPathSampledList(config: SourceConfig, table: string, jsonColumn: string, timeRange: TimeRange): Promise<string[]> {
+  return loadMetadata(
+    { datasourceUid: config.datasourceUid, database: config.database, table, kind: 'jsonPaths', detail: `${jsonColumn}\u0000sampledList` },
+    () =>
+      runTuned(config, timeRange, (tuning) => buildJsonPathsSampleQuery(config, jsonColumn, { table, tuning })).then((rows) =>
+        parsePathList(rows.length > 0 ? String(rows[0]['paths'] ?? '') : '')
+      )
+  );
+}
+
+/** The table's row count from system.tables; undefined when unknown (a view, no access, an error). */
+function fetchTableRows(config: SourceConfig, table: string, timeRange: TimeRange): Promise<number | undefined> {
+  return loadMetadata(
+    { datasourceUid: config.datasourceUid, database: config.database, table, kind: 'columns', detail: 'rows' },
+    () =>
+      runQueryRows({ datasourceUid: config.datasourceUid, sql: buildTableRowCountQuery(config, table), timeRange, op: 'columns' }).then(
+        (rows) => {
+          const n = rows.length > 0 ? Number(rows[0]['total_rows']) : NaN;
+          return Number.isFinite(n) ? n : undefined;
+        },
+        () => undefined
+      )
   );
 }
 
@@ -197,7 +249,21 @@ interface FieldsContextValue {
   fields: FieldModel[];
   /** Text skip indexes on the table (read-only discovery; empty when none / unreadable). */
   textIndexes?: TextIndexInfo[];
+  /**
+   * True until the field list is usable: the columns and each JSON column's sampled paths are
+   * published (no longer until the slow whole-table path lists land).
+   */
   loading: boolean;
+  /**
+   * False while discovery still enriches the list in the background (full JSON path lists, Map keys).
+   * `loading` is false by then, so a consumer that must see every field (dropping a URL filter or
+   * breakdown as "unknown", reconciling a query) waits for `complete` instead.
+   */
+  complete?: boolean;
+  /** True when a big table's JSON path list came from a row sample and may miss rare paths. */
+  sampled?: boolean;
+  /** Reads the exact whole-table JSON path lists (the "Scan all fields" action). */
+  scanAll?: () => void;
   error: string | null;
   refresh: () => void;
 }
@@ -208,6 +274,7 @@ const NO_TEXT_INDEXES: TextIndexInfo[] = [];
 const EMPTY_FIELDS_CONTEXT: FieldsContextValue = {
   fields: [],
   loading: false,
+  complete: true,
   error: null,
   refresh: () => {},
 };
@@ -283,6 +350,9 @@ export function useFieldDiscovery(
   // like BreakdownPicker's severity-fallback guard — that false-negative made it permanently
   // downgrade the severity breakdown to "none" on every fresh load, before fields even arrived.
   const [loading, setLoading] = useState(true);
+  const [complete, setComplete] = useState(false);
+  const [sampled, setSampled] = useState(false);
+  const forceFullRef = useRef(false);
   const [error, setError] = useState<string | null>(null);
   // Keyed by table + time column: a prune column detected for another view must never reach this one.
   const [detected, setDetected] = useState<{ key: string; prune: PruneColumn | null }>({ key: '', prune: null });
@@ -295,16 +365,20 @@ export function useFieldDiscovery(
 
   const bucket = useMemo(() => (columnsOnly ? '' : coarseTimeBucket(timeRange)), [timeRange, columnsOnly]);
 
-  async function loadFields(invalidateColumns = false) {
+  async function loadFields(invalidateColumns = false, forceFull = false) {
+    forceFullRef.current = forceFull;
     if (!config.datasourceUid) {
       // No datasource configured yet — nothing to discover. Without this, `loading` (which
       // starts true) never resolves, so sidebar/pickers spin forever until a datasource shows up.
       setFields([]);
       setFieldsFor(columnCacheKey(config, resolvedTable));
       setLoading(false);
+      setComplete(true);
       return;
     }
     const runId = ++runRef.current;
+    setComplete(false);
+    setSampled(false);
     const cKey = columnCacheKey(config, resolvedTable);
     const snapshotKey = `${cKey}\u0000${config.columns.timestamp}`;
 
@@ -357,6 +431,7 @@ export function useFieldDiscovery(
         }
         setError(errMsg(e));
         setLoading(false);
+        setComplete(true);
       }
       return;
     }
@@ -406,6 +481,7 @@ export function useFieldDiscovery(
     setDetected({ key: pruneKey(cKey, config), prune: pruneColumn });
     if (columnsOnly) {
       setLoading(false);
+      setComplete(true);
       return;
     }
 
@@ -431,54 +507,100 @@ export function useFieldDiscovery(
     // Until a column's own paths land, its snapshot paths stand in.
     const flatJson = () => jsonCols.flatMap((c) => perCol.get(c.name) ?? snapJson.filter((f) => f.jsonColumn === c.name));
     const failedCols: string[] = [];
+    const sampledCols = new Set<string>();
     let partial = false;
-    await runWithConcurrencyLimit(jsonCols, DISCOVERY_CONCURRENCY, async (col) => {
-      // Declared paths keep their declared type; dynamic ones are read as the typed subcolumn the
-      // sample saw (or stay a bare 'string' Dynamic) — see sql/jsonPaths.ts.
+    // Declared paths keep their declared type; dynamic ones are read as the typed subcolumn the
+    // sample saw (or stay a bare 'string' Dynamic) — see sql/jsonPaths.ts.
+    const buildCol = (col: FieldModel, paths: string[], types: Map<string, string[]>) => {
       const declared = new Map(parseJsonTypedPaths(col.rawType ?? '').map((p) => [p.path, p.type]));
-      const build = (paths: string[], types: Map<string, string[]>) =>
-        paths.map((path) => jsonPathField(col.name, path, declared.get(path), types.get(path)));
-      const full = fetchJsonPathList(config, resolvedTable, col.name, timeRange).then(
-        (paths) => ({ paths }),
-        (e) => ({ error: errMsg(e) })
-      );
-      const types = await fetchJsonPathSample(config, resolvedTable, col.name, timeRange).catch(() => null);
+      return paths.map((path) => jsonPathField(col.name, path, declared.get(path), types.get(path)));
+    };
+    // Stage 1 (the list is usable): each column's types sample, a few rows and fast. Its paths are
+    // published as they land, and `loading` ends once every column has them (or has failed).
+    const sampleOf = new Map<string, Promise<Map<string, string[]> | null>>();
+    const usable = new Map<string, () => void>();
+    const usableAll = Promise.all(jsonCols.map((c) => new Promise<void>((res) => usable.set(c.name, res))));
+    const stage1 = runWithConcurrencyLimit(jsonCols, DISCOVERY_CONCURRENCY, async (col) => {
+      const p = fetchJsonPathSample(config, resolvedTable, col.name, timeRange).catch(() => null);
+      sampleOf.set(col.name, p);
+      const types = await p;
       if (types && types.size > 0 && runRef.current === runId) {
-        perCol.set(col.name, build([...types.keys()].sort(), types));
+        perCol.set(col.name, buildCol(col, [...types.keys()].sort(), types));
         jsonFields = flatJson();
         publish();
-      }
-      const r = await full;
-      if ('paths' in r) {
-        perCol.set(col.name, build(r.paths, types ?? new Map()));
-      } else {
-        partial = true;
-        if (!types) {
-          // One unreadable JSON column must not cost the user every other field.
-          failedCols.push(col.name);
-          perCol.set(col.name, []);
-        }
+        usable.get(col.name)?.();
       }
     });
+    // Stage 2 (complete): the whole-table path list per column (or, on a big table with paths in
+    // shared data, a row sample of it), published column by column as each lands.
+    const rowsP = jsonCols.length > 0 && !forceFullRef.current ? fetchTableRows(config, resolvedTable, timeRange) : Promise.resolve(undefined);
+    const stage2 = runWithConcurrencyLimit(jsonCols, DISCOVERY_CONCURRENCY, async (col) => {
+      try {
+        await stage1;
+        const types = (await sampleOf.get(col.name)) ?? null;
+        const useSample =
+          !!types && shouldSamplePaths(await rowsP, types.size, parseMaxDynamicPaths(col.rawType));
+        const declaredPaths = parseJsonTypedPaths(col.rawType ?? '').map((p) => p.path);
+        const r = await (useSample
+          ? fetchJsonPathSampledList(config, resolvedTable, col.name, timeRange).then((paths) => ({
+              paths: [...new Set([...paths, ...declaredPaths, ...(types?.keys() ?? [])])].sort(),
+              sampled: true,
+            }))
+          : fetchJsonPathList(config, resolvedTable, col.name, timeRange).then((paths) => ({ paths, sampled: false }))
+        ).catch((e) => ({ error: errMsg(e) }));
+        if (runRef.current !== runId) {
+          return;
+        }
+        if ('paths' in r) {
+          if (r.sampled) {
+            sampledCols.add(col.name);
+          }
+          perCol.set(col.name, buildCol(col, r.paths, types ?? new Map()));
+          jsonFields = flatJson();
+          publish();
+        } else {
+          partial = true;
+          if (!types) {
+            // One unreadable JSON column must not cost the user every other field.
+            failedCols.push(col.name);
+            perCol.set(col.name, []);
+          }
+        }
+      } finally {
+        usable.get(col.name)?.();
+      }
+    });
+    await usableAll;
     if (runRef.current !== runId) {
       return;
     }
     jsonFields = flatJson();
     publish();
-    setError(
-      failedCols.length > 0
-        ? `Field discovery failed for: ${failedCols.join(', ')}. Some JSON attribute fields may be missing.`
-        : null
-    );
     const textIdx = await textIdxPromise;
     if (runRef.current !== runId) {
       return;
     }
     setTextIndexes(textIdx);
     setLoading(false);
+    await Promise.all([stage1, stage2]);
+    if (runRef.current !== runId) {
+      return;
+    }
+    jsonFields = flatJson();
+    publish();
+    setSampled(sampledCols.size > 0);
+    setError(
+      failedCols.length > 0
+        ? `Field discovery failed for: ${failedCols.join(', ')}. Some JSON attribute fields may be missing.`
+        : null
+    );
     await mapsDone;
+    if (runRef.current !== runId) {
+      return;
+    }
+    setComplete(true);
     // Only a complete discovery becomes the next visit's first list.
-    if (runRef.current === runId && !partial) {
+    if (!partial) {
       saveFieldSnapshot(snapshotKey, [...columns, ...tupleFields, ...jsonFields, ...mapFields]);
     }
   }
@@ -522,6 +644,7 @@ export function useFieldDiscovery(
   }
 
   const refresh = () => loadFields(true);
+  const scanAll = () => loadFields(false, true);
 
   // loadFields fetches columns and mirrors the result into state — an external fetch synced to
   // React, not a render-time update.
@@ -545,6 +668,9 @@ export function useFieldDiscovery(
     fields: stale ? NO_FIELDS : fields,
     textIndexes: stale ? NO_TEXT_INDEXES : textIndexes,
     loading: stale || loading,
+    complete: !stale && complete,
+    sampled: !stale && sampled,
+    scanAll,
     error: stale ? null : error,
     refresh,
     detectedPrune: detected.key === pruneKey(key, config) ? detected.prune : undefined,

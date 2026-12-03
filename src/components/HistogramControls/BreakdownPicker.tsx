@@ -30,7 +30,7 @@ export function triggerLabel(sel: BreakdownSel): string {
 export function BreakdownPicker({ value, onChange, hasSeverity }: Props) {
   const styles = useStyles2(getStyles);
   const toolbarStyles = useStyles2(getToolbarButtonStyles);
-  const { fields, loading } = useFields();
+  const { fields, loading, complete } = useFields();
   const config = useContext(SourceConfigContext);
   const [open, setOpen] = useState(false);
   const [search, setSearch] = useState('');
@@ -46,10 +46,11 @@ export function BreakdownPicker({ value, onChange, hasSeverity }: Props) {
 
   // If fields have loaded and severity doesn't exist but is currently selected, fall back.
   useEffect(() => {
-    if (!loading && !severityExists && value.kind === 'severity') {
+    // Waits for the complete list: severity can be a JSON path that is not listed yet.
+    if (!loading && complete !== false && !severityExists && value.kind === 'severity') {
       onChange({ kind: 'none' });
     }
-  }, [loading, severityExists, value.kind, onChange]);
+  }, [loading, complete, severityExists, value.kind, onChange]);
   const wrapperRef = useRef<HTMLDivElement>(null);
   const inputRef = useRef<HTMLInputElement>(null);
   const triggerRef = useRef<HTMLButtonElement>(null);
@@ -155,6 +156,10 @@ export function BreakdownPicker({ value, onChange, hasSeverity }: Props) {
             {/* Field list */}
             {loading && (
               <div className={styles.hint}>Loading fields…</div>
+            )}
+
+            {!loading && complete === false && (
+              <div className={styles.hint} data-testid="fields-loading-more">Loading more fields…</div>
             )}
 
             {!loading && visibleFields.length === 0 && search && (
