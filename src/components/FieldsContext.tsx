@@ -533,13 +533,18 @@ export function useFieldDiscovery(
     });
     // Stage 2 (complete): the whole-table path list per column (or, on a big table with paths in
     // shared data, a row sample of it), published column by column as each lands.
-    const rowsP = jsonCols.length > 0 && !forceFullRef.current ? fetchTableRows(config, resolvedTable, timeRange) : Promise.resolve(undefined);
+    // Row count only when some column overflows max_dynamic_paths (one query, shared).
+    let rowsP: Promise<number | undefined> | undefined;
+    const tableRows = () => (rowsP ??= fetchTableRows(config, resolvedTable, timeRange));
     const stage2 = runWithConcurrencyLimit(jsonCols, DISCOVERY_CONCURRENCY, async (col) => {
       try {
         await stage1;
         const types = (await sampleOf.get(col.name)) ?? null;
         const useSample =
-          !!types && shouldSamplePaths(await rowsP, types.size, parseMaxDynamicPaths(col.rawType));
+          !!types &&
+          !forceFullRef.current &&
+          types.size > parseMaxDynamicPaths(col.rawType) &&
+          shouldSamplePaths(await tableRows(), types.size, parseMaxDynamicPaths(col.rawType));
         const declaredPaths = parseJsonTypedPaths(col.rawType ?? '').map((p) => p.path);
         const r = await (useSample
           ? fetchJsonPathSampledList(config, resolvedTable, col.name, timeRange).then((paths) => ({
