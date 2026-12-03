@@ -184,7 +184,7 @@ export function LogsExplorer({ tabId, tabStrip, onTitle }: LogsExplorerProps = {
   // hydrating.
   // The previous data view's fields are not shown under the new one: the sidebar says loading.
   const shownFields = useMemo(
-    () => (fieldsAreStale(fieldsState.fieldsFor, config) ? { ...fieldsState, fields: [], loading: true } : fieldsState),
+    () => (fieldsAreStale(fieldsState.fieldsFor, config) ? { ...fieldsState, fields: [], loading: true, complete: false } : fieldsState),
     [fieldsState, config]
   );
   const fieldIndex = useMemo(
@@ -308,7 +308,7 @@ export function LogsExplorer({ tabId, tabStrip, onTitle }: LogsExplorerProps = {
   // A URL breakdown field that discovery (finished, for this view's table) doesn't know is
   // dropped, so the URL stops claiming a breakdown the chart doesn't show.
   const discoverySettled =
-    urlViewActive && !fieldsState.loading && fieldsState.fields.length > 0 && fieldsState.fieldsFor === discoveryKey(config);
+    urlViewActive && !fieldsState.loading && fieldsState.complete !== false && fieldsState.fields.length > 0 && fieldsState.fieldsFor === discoveryKey(config);
   // Round 2 #17: a breakdown the link asked for but that can't be applied is said, not dropped
   // silently: an unknown field once discovery settles, or a `bd` value that doesn't parse.
   const [breakdownNotice, setBreakdownNotice] = useState<string | undefined>(() => {
@@ -993,7 +993,7 @@ export function LogsExplorer({ tabId, tabStrip, onTitle }: LogsExplorerProps = {
   // discovery finishes, re-run — but only once, and only if there's something to reconcile —
   // rather than on every fields update, or this reintroduces the doubling this change removes.
   useEffect(() => {
-    if (fieldsState.loading || didReconcileForDiscoveryRef.current) {
+    if (fieldsState.loading || fieldsState.complete === false || didReconcileForDiscoveryRef.current) {
       return;
     }
     didReconcileForDiscoveryRef.current = true;
@@ -1024,7 +1024,7 @@ export function LogsExplorer({ tabId, tabStrip, onTitle }: LogsExplorerProps = {
       }
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [fieldsState.loading]);
+  }, [fieldsState.loading, fieldsState.complete]);
 
   // Fetches the full ('full' projection) rows for one grid page, so the detail drawer can show
   // Map attribute columns / "All fields" / JSON without the live list query paying SELECT *'s
