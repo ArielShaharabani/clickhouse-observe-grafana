@@ -250,3 +250,22 @@ export function buildJsonPathTypesSampleQuery(config: SourceConfig, jsonColumn: 
     [...discoverySettings(config), ...configSettingsFragments(config)]
   );
 }
+
+/**
+ * One JSON path's observed type, for a chart that uses a path the discovery has not listed yet:
+ * the `dynamicType` of the first row (in `conditions`' window) where that path is set. A bounded,
+ * single-row read in place of waiting for the column's whole path list. `bareExpr` is the
+ * discovery-quoted path (quoteDottedPath), never user text.
+ */
+export function buildJsonPathTypeLookupQuery(
+  config: SourceConfig,
+  bareExpr: string,
+  opts: { table: string; conditions: string[] }
+): string {
+  const tbl = tableRef(config, opts.table);
+  const conds = [...opts.conditions, `${bareExpr} IS NOT NULL`];
+  return withSettings(
+    [`SELECT dynamicType(${bareExpr}) AS t`, `FROM ${tbl}`, `WHERE ${conds.join(' AND ')}`, `LIMIT 1`],
+    [...discoverySettings(config), ...configSettingsFragments(config)]
+  );
+}
