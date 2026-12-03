@@ -52,6 +52,14 @@ type FormSettings = Pick<SourceConfig, 'sequentialConsistency' | 'queryTimeoutSe
 
 const NO_BODY_VALUE = '__no_body__';
 
+/**
+ * A loaded table with no Date/DateTime column: its time field defaults to "No time field" (still
+ * changeable). Tables that have one keep the explicit choice, so a log table never goes timeless by accident.
+ */
+function lacksDateTimeColumn(columns: Array<{ type: string }>): boolean {
+  return columns.length > 0 && !columns.some((c) => timeColumnKind(c.type) === 'datetime');
+}
+
 type Step = 'location' | 'columns';
 
 export function CreateDataViewModal({ isOpen, onDismiss, editingView, onSubmit, submitLabel }: CreateDataViewModalProps) {
@@ -349,7 +357,7 @@ export function CreateDataViewModal({ isOpen, onDismiss, editingView, onSubmit, 
       setPinnedIds([]);
       setPendingPins([]);
       if (presetRef.current !== 'generic') {
-        applyPresetMapping(presetRef.current);
+        applyPresetMapping(presetRef.current, []);
       }
     }
     const base: SourceConfig = {
@@ -378,6 +386,9 @@ export function CreateDataViewModal({ isOpen, onDismiss, editingView, onSubmit, 
       // step renders with tuple leaves (e.g. "trace.id") already in place instead of the whole
       // Tuple container column. JSON leaves fill in a moment later once the scan below resolves.
       applyCandidates(expandColumnCandidates(rawCols));
+      if (resetMapping && lacksDateTimeColumn(rawCols)) {
+        setTimestampField((prev) => prev ?? NO_TIME_VALUE);
+      }
 
       // JSON path discovery — non-blocking: fires after the step has already rendered with the
       // tuple-expanded (but still JSON-container) candidate list, and doesn't hold up loadingCols.
@@ -506,10 +517,10 @@ export function CreateDataViewModal({ isOpen, onDismiss, editingView, onSubmit, 
   }
 
   /** Fill mapping, time/body fields and default pins from a preset (Generic clears them). */
-  function applyPresetMapping(p: ViewPreset) {
+  function applyPresetMapping(p: ViewPreset, columns: TableColumn[]) {
     const def = VIEW_PRESETS[p];
     setMapping({ ...def.mapping });
-    setTimestampField(def.mapping.timestamp || undefined);
+    setTimestampField(def.mapping.timestamp || (lacksDateTimeColumn(columns) ? NO_TIME_VALUE : undefined));
     setTimestampFormat('native');
     setBodyField(def.mapping.body || undefined);
     setPinnedIds([]);
@@ -527,7 +538,7 @@ export function CreateDataViewModal({ isOpen, onDismiss, editingView, onSubmit, 
       setLogsTable(VIEW_PRESETS[p].table);
     }
     if (step === 'columns') {
-      applyPresetMapping(p);
+      applyPresetMapping(p, tableColumns);
     }
   }
 
