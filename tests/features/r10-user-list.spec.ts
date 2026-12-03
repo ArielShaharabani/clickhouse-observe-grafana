@@ -38,3 +38,16 @@ test('the command palette opens a dashboard panel in Visualize from edit mode', 
   await expect(page).toHaveURL(/\/visualize\?.*dash=/);
   await expect(page.getByRole('button', { name: 'Save and return' })).toBeVisible({ timeout: 30_000 });
 });
+
+test('Create data view offers Logs (OTel) / Traces (OTel) / Generic as one single-select control', async ({ page }) => {
+  await page.goto(`${APP}/logs?ds=spec-fixture`);
+  await page.getByTitle(/^Switch data view/).click();
+  await page.getByRole('button', { name: 'Create data view' }).click();
+  const dialog = page.getByRole('dialog');
+  const group = dialog.getByRole('radiogroup', { name: 'Data view type' });
+  await expect(group.getByRole('radio')).toHaveCount(3);
+  await expect(group.getByLabel('Generic')).toBeChecked();
+  await group.getByText('Traces (OTel)').click();
+  await expect(group.getByLabel('Traces (OTel)')).toBeChecked();
+  await expect(group.getByLabel('Generic')).not.toBeChecked();
+});

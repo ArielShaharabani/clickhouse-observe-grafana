@@ -7,11 +7,11 @@ import React, { ChangeEvent, useCallback, useContext, useEffect, useMemo, useRef
 import { css } from '@emotion/css';
 import { GrafanaTheme2, SelectableValue, TimeRange } from '@grafana/data';
 import { getDataSourceSrv } from '@grafana/runtime';
-import { Alert, Button, Checkbox, Field, Input, Modal, MultiSelect, Select, Spinner, Switch, useStyles2 } from '@grafana/ui';
+import { Alert, Button, Field, Input, Modal, MultiSelect, RadioButtonGroup, Select, Spinner, Switch, useStyles2 } from '@grafana/ui';
 import { AiConfigContext, DataViewContext } from '../App/App';
 import { buildColumnsQuery, buildDatabasesQuery, buildJsonPathsQuery, buildTablesQuery } from '../../sql/introspection';
 import { runQueryRows } from '../../data/runQuery';
-import { applyOtelPreset } from '../../sql/schema';
+import { inferViewPreset, presetMissingColumns, ViewPreset, VIEW_PRESETS, VIEW_PRESET_ORDER } from '../../sql/viewPresets';
 import { DEFAULT_QUERY_TIMEOUT_SECONDS } from '../../sql/settings';
 import { useFieldDiscovery, runWithConcurrencyLimit } from '../FieldsContext';
 import { fieldToColumn } from '../FieldSidebar/FieldSidebar';
@@ -95,7 +95,9 @@ export function CreateDataViewModal({ isOpen, onDismiss, editingView, onSubmit, 
   const [bodyField, setBodyField] = useState<string | undefined>(undefined);
   const [mapping, setMapping] = useState<ColumnMapping>({ ...EMPTY_COLUMN_MAPPING });
   const [showAdvanced, setShowAdvanced] = useState(false);
-  const [applyOtel, setApplyOtel] = useState(false);
+  const [preset, setPreset] = useState<ViewPreset>('generic');
+  // Preset's default pinned columns, resolved to field ids once discovery lists them.
+  const [pendingPins, setPendingPins] = useState<string[]>([]);
   const [name, setName] = useState('');
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState('');
@@ -132,6 +134,8 @@ export function CreateDataViewModal({ isOpen, onDismiss, editingView, onSubmit, 
   // Latest database / table list request: an older answer must not replace a newer selection's list.
   const dbRun = useRef(0);
   const tableRun = useRef(0);
+  const presetRef = useRef<ViewPreset>('generic');
+  presetRef.current = preset;
   const timeoutSeconds = Number(timeoutText) > 0 ? Number(timeoutText) : undefined;
 
   const resetAll = useCallback(() => {
@@ -147,7 +151,8 @@ export function CreateDataViewModal({ isOpen, onDismiss, editingView, onSubmit, 
     setBodyField(undefined);
     setMapping({ ...EMPTY_COLUMN_MAPPING });
     setShowAdvanced(false);
-    setApplyOtel(false);
+    setPreset('generic');
+    setPendingPins([]);
     setName('');
     setError('');
     setPinnedIds([]);
@@ -197,6 +202,18 @@ export function CreateDataViewModal({ isOpen, onDismiss, editingView, onSubmit, 
     [pinnableFields, coreExprs, editingView]
   );
 
+  useEffect(() => {
+    if (pendingPins.length === 0 || pinnableFields.length === 0) {
+      return;
+    }
+    const ids = pendingPins
+      .map((n) => pinnableFields.find((f) => !coreExprs.has(f.sqlExpr) && (f.sqlExpr === n || f.displayName === n))?.id)
+      .filter((id): id is string => Boolean(id));
+    // eslint-disable-next-line react-hooks/set-state-in-effect
+    setPinnedIds(ids);
+    setPendingPins([]);
+  }, [pendingPins, pinnableFields, coreExprs]);
+
   // Reset on open/close. isOpen is an external (parent-controlled) signal, so re-deriving
   // the modal's internal state from it here is the intended sync, not a render-time update.
   useEffect(() => {
@@ -213,7 +230,7 @@ export function CreateDataViewModal({ isOpen, onDismiss, editingView, onSubmit, 
       setTimestampField(editingView.columns.timestamp || NO_TIME_VALUE);
       setTimestampFormat(normalizeTimestampFormat(editingView.timestampFormat));
       setBodyField(editingView.columns.body || NO_BODY_VALUE);
-      setApplyOtel(editingView.isOtel);
+      setPreset(inferViewPreset(editingView));
       setName(editingView.name);
       setPinnedIds((editingView.pinnedColumns ?? []).map((col) => col.id));
       setSequentialConsistency(editingView.sequentialConsistency ?? true);
@@ -325,12 +342,15 @@ export function CreateDataViewModal({ isOpen, onDismiss, editingView, onSubmit, 
     if (resetMapping) {
       // Up front: a failed column load must not leave the previous table's mapping and columns in place.
       applyCandidates([]);
-      setApplyOtel(false);
       setMapping({ ...EMPTY_COLUMN_MAPPING });
       setTimestampField(undefined);
       setTimestampFormat('native');
       setBodyField(undefined);
       setPinnedIds([]);
+      setPendingPins([]);
+      if (presetRef.current !== 'generic') {
+        applyPresetMapping(presetRef.current);
+      }
     }
     const base: SourceConfig = {
       ...DEFAULT_SOURCE_CONFIG,
@@ -485,25 +505,29 @@ export function CreateDataViewModal({ isOpen, onDismiss, editingView, onSubmit, 
     }
   }
 
-  function onApplyOtelChange(checked: boolean) {
-    setApplyOtel(checked);
-    if (checked) {
-      const tmp: SourceConfig = {
-        ...DEFAULT_SOURCE_CONFIG,
-        datasourceUid,
-        database,
-        logsTable,
-      };
-      const preset = applyOtelPreset(tmp);
-      setMapping({ ...preset.columns });
-      setTimestampField(preset.columns.timestamp || NO_TIME_VALUE);
-      setTimestampFormat('native');
-      setBodyField(preset.columns.body || NO_BODY_VALUE);
-    } else {
-      setMapping({ ...EMPTY_COLUMN_MAPPING });
-      setTimestampField(undefined);
-      setTimestampFormat('native');
-      setBodyField(undefined);
+  /** Fill mapping, time/body fields and default pins from a preset (Generic clears them). */
+  function applyPresetMapping(p: ViewPreset) {
+    const def = VIEW_PRESETS[p];
+    setMapping({ ...def.mapping });
+    setTimestampField(def.mapping.timestamp || undefined);
+    setTimestampFormat('native');
+    setBodyField(def.mapping.body || undefined);
+    setPinnedIds([]);
+    setPendingPins(def.pinned);
+  }
+
+  function onPresetChange(p: ViewPreset) {
+    if (p === preset) {
+      return;
+    }
+    const prevDef = VIEW_PRESETS[preset];
+    setPreset(p);
+    // The default table name follows the preset until the user picked another one.
+    if (step === 'location' && (!logsTable || logsTable === prevDef.table)) {
+      setLogsTable(VIEW_PRESETS[p].table);
+    }
+    if (step === 'columns') {
+      applyPresetMapping(p);
     }
   }
 
@@ -528,7 +552,7 @@ export function CreateDataViewModal({ isOpen, onDismiss, editingView, onSubmit, 
         datasourceUid,
         database,
         logsTable,
-        isOtel: applyOtel,
+        isOtel: preset !== 'generic',
         columns: mapping,
         // Key always present so an edit back to a native column clears a stored conversion.
         timestampFormat: mapping.timestamp && timestampFormat !== 'native' ? timestampFormat : undefined,
@@ -566,6 +590,8 @@ export function CreateDataViewModal({ isOpen, onDismiss, editingView, onSubmit, 
       : []),
   ];
 
+  const presetDef = VIEW_PRESETS[preset];
+  const missingCols = loadingCols ? [] : presetMissingColumns(preset, tableColumns.map((c) => c.name));
   const canProceed = Boolean(datasourceUid && database && logsTable);
   const canSave = Boolean(mapping.timestamp || timestampField === NO_TIME_VALUE);
 
@@ -588,6 +614,15 @@ export function CreateDataViewModal({ isOpen, onDismiss, editingView, onSubmit, 
           aria-label="Data view name"
           onChange={(e: ChangeEvent<HTMLInputElement>) => setName(e.target.value)}
           placeholder={database && logsTable ? `${database}.${logsTable}` : 'e.g. Production logs'}
+        />
+      </Field>
+
+      <Field label="Data view type" description={presetDef.description}>
+        <RadioButtonGroup<ViewPreset>
+          aria-label="Data view type"
+          value={preset}
+          options={VIEW_PRESET_ORDER.map((id) => ({ label: VIEW_PRESETS[id].label, value: id }))}
+          onChange={onPresetChange}
         />
       </Field>
 
@@ -668,14 +703,11 @@ export function CreateDataViewModal({ isOpen, onDismiss, editingView, onSubmit, 
 
           {!loadingCols && (
             <>
-              <div className={styles.blockSpacingLg}>
-                <Checkbox
-                  label="This table uses the OpenTelemetry schema — apply preset"
-                  description="Pre-fills all column mappings with standard OTel column names (Timestamp, Body, SeverityText, …)."
-                  value={applyOtel}
-                  onChange={(e) => onApplyOtelChange(e.currentTarget.checked)}
-                />
-              </div>
+              {missingCols.length > 0 && (
+                <Alert title={`This table does not look like ${presetDef.label}`} severity="warning" className={styles.alert}>
+                  Columns not found: {missingCols.join(', ')}. You can still save this view and map the columns yourself.
+                </Alert>
+              )}
 
               {aiOn && (
                 <div className={styles.blockSpacing}>
@@ -712,7 +744,7 @@ export function CreateDataViewModal({ isOpen, onDismiss, editingView, onSubmit, 
                 )}
               />
 
-              <Field label="Body / message field" description="The primary text content of each log line.">
+              <Field label={presetDef.bodyLabel} description={presetDef.bodyDescription}>
                 <Select
                   width={36}
                   value={bodyField}
