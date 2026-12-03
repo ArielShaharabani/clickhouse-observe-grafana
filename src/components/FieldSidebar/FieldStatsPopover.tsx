@@ -218,10 +218,13 @@ export function FieldStatsPopover({
   const scanNumeric: NumericStats | null = num
     ? {
         ...num,
-        buckets: num.buckets.map((c, i) => {
-          const w = (num.max - num.min) / 10;
-          return { from: num.min + i * w, to: i === 9 ? num.max : num.min + (i + 1) * w, count: c };
-        }),
+        buckets: num.hist
+          ? num.hist.bars.map((bar) => ({
+              from: Number.isFinite(bar.from) ? bar.from : num.min,
+              to: Number.isFinite(bar.to) ? bar.to : num.max,
+              count: bar.count,
+            }))
+          : [{ from: num.min, to: num.max, count: num.count }],
       }
     : null;
   const scanControls = (
@@ -312,7 +315,7 @@ export function FieldStatsPopover({
             stats={scanNumeric ?? current?.stats ?? null}
             error={current?.error ?? null}
             styles={styles}
-            caption={scanNumeric && scanLine ? `${scanLine} Distribution is approximate.` : undefined}
+            caption={scanNumeric && scanLine ? scanLine : undefined}
           />
           {scanLine && !scanNumeric && <div className={styles.caption}>{scanLine}</div>}
           {scanControls}
