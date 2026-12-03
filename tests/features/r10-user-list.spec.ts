@@ -47,7 +47,7 @@ test('Create data view offers Logs (OTel) / Traces (OTel) / Generic as one singl
   const group = dialog.getByRole('radiogroup', { name: 'Data view type' });
   await expect(group.getByRole('radio')).toHaveCount(3);
   await expect(group.getByLabel('Generic')).toBeChecked();
-  await group.getByText('Traces (OTel)').click();
+  await group.getByLabel('Traces (OTel)').check();
   await expect(group.getByLabel('Traces (OTel)')).toBeChecked();
   await expect(group.getByLabel('Generic')).not.toBeChecked();
 });
