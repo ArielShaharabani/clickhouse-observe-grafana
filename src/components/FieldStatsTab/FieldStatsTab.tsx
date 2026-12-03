@@ -1,11 +1,12 @@
-import React, { Fragment, useContext, useEffect, useMemo, useState } from 'react';
+import React, { Fragment, useContext, useEffect, useMemo, useRef, useState } from 'react';
 import { css } from '@emotion/css';
 import { GrafanaTheme2, TimeRange } from '@grafana/data';
 import { Button, Icon, IconButton, Input, Pagination, Switch, useStyles2, useTheme2 } from '@grafana/ui';
 import { FieldModel } from '../../sql/fieldModel';
 import { buildFieldIndex } from '../../sql/fields';
 import { buildWhereConditions } from '../../sql/queryBuilder';
-import { fetchFieldStatsBatch, fetchFieldStatsFullScan, FieldStats } from '../../sql/fieldStats';
+import { fetchFieldStatsBatch, fetchFieldStatsFullScan, FieldStats, FieldStatsTarget } from '../../sql/fieldStats';
+import { NumericHistogram } from '../../sql/numericHistogram';
 import { scanCaption, ScanStatus } from '../../sql/fullScan';
 import { lensFieldOf } from '../../lens/handoff';
 import { isLensField } from '../../lens/suggest';
@@ -55,6 +56,26 @@ interface BatchResult {
   /** Full-range scan: some counts are estimates. */
   approximate?: boolean;
 }
+
+/** Per-field "Accurate distribution" run (R11 item 9c): the field's queries over every matching
+ *  document of the time range (budgeted), the other fields staying on the sample. */
+interface AccurateRun {
+  /** scopeKey the run belongs to; a different scope discards it. */
+  scope: string;
+  status: 'running' | 'done' | 'error';
+  stats?: FieldStats;
+  scan?: ScanStatus;
+  approximate?: boolean;
+  error?: string;
+}
+
+const targetOf = (f: FieldModel): FieldStatsTarget => ({
+  sqlExpr: f.sqlExpr,
+  numeric: f.type === 'number',
+  time: f.type === 'time' && f.source !== 'map',
+  // A missing Map key or JSON path reads as '' (bare Dynamic) / NULL: absent, not a blank value.
+  blankIsValue: f.source !== 'map' && f.source !== 'json',
+});
 
 /** DISC-FIELDSTATS-01: every field of the data view with its documents %, distinct values and a
  *  mini distribution, profiled over the same sample as the field popover. */
@@ -107,13 +128,7 @@ export function FieldStatsTab({ queryState, timeRange, onAddFilter, onVisualize 
       return;
     }
     const ctrl = new AbortController();
-    const targets = pageFields.map((f) => ({
-      sqlExpr: f.sqlExpr,
-      numeric: f.type === 'number',
-      time: f.type === 'time' && f.source !== 'map',
-      // A missing Map key or JSON path reads as '' (bare Dynamic) / NULL: absent, not a blank value.
-      blankIsValue: f.source !== 'map' && f.source !== 'json',
-    }));
+    const targets = pageFields.map(targetOf);
     const toRecord = (list: FieldStats[]) => {
       const stats: Record<string, FieldStats> = {};
       pageFields.forEach((f, i) => (stats[f.id] = list[i]));
@@ -145,6 +160,50 @@ export function FieldStatsTab({ queryState, timeRange, onAddFilter, onVisualize 
     }
     return () => ctrl.abort();
   }, [config, conditions, timeRange, pageFields, requestKey, fullRange]);
+
+  const [accurate, setAccurate] = useState<Record<string, AccurateRun>>({});
+  const accurateCtrls = useRef(new Map<string, AbortController>());
+  // Any scope change (view, query, filters, time) drops the per-field runs.
+  useEffect(() => {
+    const ctrls = accurateCtrls.current;
+    return () => {
+      ctrls.forEach((c) => c.abort());
+      ctrls.clear();
+      setAccurate({});
+    };
+  }, [scopeKey]);
+  const runAccurate = (f: FieldModel) => {
+    if (!config.datasourceUid) {
+      return;
+    }
+    accurateCtrls.current.get(f.id)?.abort();
+    const ctrl = new AbortController();
+    accurateCtrls.current.set(f.id, ctrl);
+    setAccurate((prev) => ({ ...prev, [f.id]: { scope: scopeKey, status: 'running' } }));
+    const done = (run: AccurateRun) => !ctrl.signal.aborted && setAccurate((prev) => ({ ...prev, [f.id]: run }));
+    fetchFieldStatsFullScan(config, [targetOf(f)], {
+      table: config.logsTable,
+      conditions,
+      timeRange,
+      signal: ctrl.signal,
+    }).then(
+      ({ stats, status }) =>
+        done(
+          stats.length > 0
+            ? { scope: scopeKey, status: 'done', stats: stats[0], scan: status, approximate: stats[0].approximate }
+            : { scope: scopeKey, status: 'error', error: scanCaption(status) }
+        ),
+      (e) => done({ scope: scopeKey, status: 'error', error: errMsg(e) })
+    );
+  };
+  const cancelAccurate = (id: string) => {
+    accurateCtrls.current.get(id)?.abort();
+    accurateCtrls.current.delete(id);
+    setAccurate((prev) => {
+      const { [id]: _drop, ...rest } = prev;
+      return rest;
+    });
+  };
 
   const current = result?.key === requestKey ? result : null;
   const sampled = current?.stats ? (Object.values(current.stats)[0]?.sampled ?? 0) : 0;
@@ -215,7 +274,9 @@ export function FieldStatsTab({ queryState, timeRange, onAddFilter, onVisualize 
           </thead>
           <tbody>
             {pageFields.map((f) => {
-              const s = current?.stats?.[f.id];
+              const acc = accurate[f.id]?.scope === scopeKey ? accurate[f.id] : undefined;
+              const accStats = acc?.status === 'done' ? acc.stats : undefined;
+              const s = accStats ?? current?.stats?.[f.id];
               const open = expanded.has(f.id);
               const canVisualize = onVisualize && isLensField(lensFieldOf(f));
               return (
@@ -232,7 +293,14 @@ export function FieldStatsTab({ queryState, timeRange, onAddFilter, onVisualize 
                     <td>
                       <TypeIcon field={f} />
                     </td>
-                    <td className={styles.name}>{f.displayName}</td>
+                    <td className={styles.name}>
+                      {f.displayName}
+                      {accStats && (
+                        <span className={styles.modeTag} title="Computed on all documents of the time range">
+                          all docs
+                        </span>
+                      )}
+                    </td>
                     <td>{s ? `${s.docs.toLocaleString()} (${pctText(s.docs, s.sampled)})` : <Loading />}</td>
                     <td>{s ? s.distinct.toLocaleString() : <Loading />}</td>
                     {showDist && <td>{s ? <MiniDistribution field={f} stats={s} /> : <Loading />}</td>}
@@ -250,7 +318,19 @@ export function FieldStatsTab({ queryState, timeRange, onAddFilter, onVisualize 
                   {open && (
                     <tr className={styles.expandedRow}>
                       <td colSpan={showDist ? 7 : 6}>
-                        {s ? <ExpandedStats field={f} stats={s} onAddFilter={onAddFilter} /> : <Loading />}
+                        {s ? (
+                          <ExpandedStats
+                            field={f}
+                            stats={s}
+                            onAddFilter={onAddFilter}
+                            accurate={acc}
+                            canAccurate={!fullRange}
+                            onAccurate={() => runAccurate(f)}
+                            onCancelAccurate={() => cancelAccurate(f.id)}
+                          />
+                        ) : (
+                          <Loading />
+                        )}
                       </td>
                     </tr>
                   )}
@@ -317,22 +397,28 @@ function MiniDistribution({ field, stats }: { field: FieldModel; stats: FieldSta
     );
   }
   if (num && num.count > 0) {
-    const peak = Math.max(...num.buckets, 1);
+    const hist = num.hist;
+    const peak = hist ? Math.max(...hist.bars.map((b) => b.count), 1) : 1;
     return (
       <div
         className={styles.mini}
         aria-label={`${field.displayName} distribution from ${fmt(num.min)} to ${fmt(num.max)}`}
       >
         <span className={styles.muted}>{fmt(num.min)}</span>
-        <span className={styles.spark}>
-          {num.buckets.map((c, i) => (
-            <span
-              key={i}
-              className={styles.sparkBar}
-              style={{ height: `${c > 0 ? Math.max(8, (c / peak) * 100) : 0}%` }}
-            />
-          ))}
-        </span>
+        {hist ? (
+          <span className={styles.spark}>
+            {hist.bars.map((b, i) => (
+              <span
+                key={i}
+                className={styles.sparkBar}
+                title={`${b.label}: ${b.count.toLocaleString()}`}
+                style={{ height: `${b.count > 0 ? Math.max(8, (b.count / peak) * 100) : 0}%` }}
+              />
+            ))}
+          </span>
+        ) : (
+          <span className={styles.muted}>{num.min === num.max ? `all ${fmt(num.min)}` : '\u2192'}</span>
+        )}
         <span className={styles.muted}>{fmt(num.max)}</span>
       </div>
     );
@@ -363,15 +449,77 @@ function ExpandedStats({
   field,
   stats,
   onAddFilter,
+  accurate,
+  canAccurate,
+  onAccurate,
+  onCancelAccurate,
 }: {
   field: FieldModel;
   stats: FieldStats;
   onAddFilter: (f: FilterPill) => void;
+  accurate?: AccurateRun;
+  canAccurate: boolean;
+  onAccurate: () => void;
+  onCancelAccurate: () => void;
 }) {
   const styles = useStyles2(getStyles);
   const num = stats.numeric && stats.numeric.count > 0 ? stats.numeric : undefined;
   return (
     <div className={styles.expanded} data-testid={`field-stats-expanded-${field.displayName}`}>
+      <div className={styles.modeRow} data-testid={`field-stats-mode-${field.displayName}`}>
+        {accurate?.status === 'running' ? (
+          <>
+            <span className={styles.muted}>Computing on all documents…</span>
+            <Button
+              size="sm"
+              variant="secondary"
+              fill="text"
+              icon="times"
+              aria-label={`Cancel accurate distribution for ${field.displayName}`}
+              onClick={onCancelAccurate}
+            >
+              Cancel
+            </Button>
+          </>
+        ) : accurate?.status === 'done' && accurate.scan ? (
+          <>
+            <span className={styles.muted}>
+              Accurate: {scanCaption(accurate.scan)}
+              {accurate.approximate && ' Counts of this high-cardinality field are approximate.'}
+            </span>
+            <Button
+              size="sm"
+              variant="secondary"
+              fill="text"
+              icon="history"
+              aria-label={`Back to sample for ${field.displayName}`}
+              onClick={onCancelAccurate}
+            >
+              Back to sample
+            </Button>
+          </>
+        ) : (
+          <>
+            <span className={styles.muted}>
+              Sampled: {stats.sampled.toLocaleString()} {stats.sampled === 1 ? 'document' : 'documents'}
+            </span>
+            {canAccurate && (
+              <Button
+                size="sm"
+                variant="secondary"
+                fill="text"
+                icon="search"
+                aria-label={`Compute ${field.displayName} on all documents`}
+                tooltip="Re-run this field's statistics over every matching document of the time range instead of the newest 5,000 (budgeted: a large range may give a partial result). Other fields stay sampled."
+                onClick={onAccurate}
+              >
+                Accurate distribution
+              </Button>
+            )}
+            {accurate?.status === 'error' && <span className={styles.errorText}>{accurate.error}</span>}
+          </>
+        )}
+      </div>
       <section>
         <h6 className={styles.sectionTitle}>Documents stats</h6>
         <dl className={styles.dl}>
@@ -399,6 +547,8 @@ function ExpandedStats({
             <dl className={styles.dl}>
               <dt>min</dt>
               <dd>{fmt(num.min)}</dd>
+              <dt>average</dt>
+              <dd>{fmt(num.avg)}</dd>
               <dt>median</dt>
               <dd>{fmt(num.median)}</dd>
               <dt>max</dt>
@@ -444,26 +594,50 @@ function ExpandedStats({
   );
 }
 
+const CHART_H = 100;
+
+/** Histogram with a count axis (0 / peak) and value ticks; one tooltip per bar. */
 function BucketChart({ numeric }: { numeric: NonNullable<FieldStats['numeric']> }) {
   const styles = useStyles2(getStyles);
-  const peak = Math.max(...numeric.buckets, 1);
-  const width = (numeric.max - numeric.min) / 10;
+  const hist: NumericHistogram | undefined = numeric.hist;
+  if (!hist) {
+    return (
+      <span className={styles.muted}>
+        {numeric.min === numeric.max ? `Every value is ${fmt(numeric.min)}` : 'Distribution unavailable'}
+      </span>
+    );
+  }
+  const peak = Math.max(...hist.bars.map((b) => b.count), 1);
   return (
-    <div className={styles.bucketChart}>
-      {numeric.buckets.map((c, i) => {
-        const from = numeric.min + i * width;
-        const to = i === 9 ? numeric.max : numeric.min + (i + 1) * width;
-        return (
-          <div
-            key={i}
-            className={styles.bucketCol}
-            title={`${fmt(from)} – ${fmt(to)}: ${c.toLocaleString()} records`}
-            aria-label={`${fmt(from)} to ${fmt(to)}: ${c} records`}
-          >
-            <span className={styles.bucketBar} style={{ height: `${c > 0 ? Math.max(4, (c / peak) * 100) : 0}%` }} />
-          </div>
-        );
-      })}
+    <div className={styles.chart} data-testid="field-stats-histogram">
+      <div className={styles.yAxis} style={{ height: CHART_H }}>
+        <span>{peak.toLocaleString()}</span>
+        <span>0</span>
+      </div>
+      <div className={styles.plot}>
+        <div className={styles.bars} style={{ height: CHART_H }}>
+          {hist.bars.map((b, i) => (
+            <div
+              key={i}
+              className={styles.bucketCol}
+              title={`${b.label}: ${b.count.toLocaleString()} records`}
+              aria-label={`${b.label}: ${b.count} records`}
+            >
+              <span
+                className={b.open ? styles.bucketBarOpen : styles.bucketBar}
+                style={{ height: `${b.count > 0 ? Math.max(2, (b.count / peak) * 100) : 0}%` }}
+              />
+            </div>
+          ))}
+        </div>
+        <div className={styles.xAxis}>
+          {hist.ticks.map((t, i) => (
+            <span key={i} className={styles.tick} style={{ left: `${t.pos * 100}%` }}>
+              {t.text}
+            </span>
+          ))}
+        </div>
+      </div>
     </div>
   );
 }
@@ -612,21 +786,86 @@ const getStyles = (theme: GrafanaTheme2) => ({
     white-space: nowrap;
     font-family: ${theme.typography.fontFamilyMonospace};
   `,
-  bucketChart: css`
+  chart: css`
+    display: flex;
+    gap: ${theme.spacing(0.5)};
+    width: 100%;
+  `,
+  yAxis: css`
+    display: flex;
+    flex-direction: column;
+    justify-content: space-between;
+    align-items: flex-end;
+    color: ${theme.colors.text.secondary};
+    font-size: ${theme.typography.bodySmall.fontSize};
+    font-family: ${theme.typography.fontFamilyMonospace};
+    line-height: 1;
+  `,
+  plot: css`
+    flex: 1;
+    min-width: 0;
+  `,
+  bars: css`
     display: flex;
     align-items: flex-end;
-    gap: 2px;
-    height: 80px;
+    gap: 1px;
+    border-bottom: 1px solid ${theme.colors.border.medium};
+    border-left: 1px solid ${theme.colors.border.medium};
+  `,
+  xAxis: css`
+    position: relative;
+    height: 16px;
+    margin-top: 2px;
+  `,
+  tick: css`
+    position: absolute;
+    transform: translateX(-50%);
+    white-space: nowrap;
+    color: ${theme.colors.text.secondary};
+    font-size: ${theme.typography.bodySmall.fontSize};
+    &:first-of-type {
+      transform: none;
+    }
+    &:last-of-type {
+      transform: translateX(-100%);
+    }
   `,
   bucketCol: css`
     flex: 1;
     height: 100%;
     display: flex;
     align-items: flex-end;
+    &:hover span {
+      opacity: 0.8;
+    }
   `,
   bucketBar: css`
     width: 100%;
     background: ${theme.colors.primary.main};
+  `,
+  bucketBarOpen: css`
+    width: 100%;
+    background: ${theme.colors.warning.main};
+  `,
+  modeRow: css`
+    display: flex;
+    flex-basis: 100%;
+    align-items: center;
+    gap: ${theme.spacing(1)};
+  `,
+  modeTag: css`
+    margin-left: ${theme.spacing(1)};
+    padding: 0 ${theme.spacing(0.5)};
+    border-radius: ${theme.shape.radius.default};
+    background: ${theme.colors.success.transparent};
+    color: ${theme.colors.success.text};
+    font-family: ${theme.typography.fontFamily};
+    font-size: ${theme.typography.bodySmall.fontSize};
+    white-space: nowrap;
+  `,
+  errorText: css`
+    color: ${theme.colors.error.text};
+    font-size: ${theme.typography.bodySmall.fontSize};
   `,
   footer: css`
     display: flex;

@@ -1,6 +1,7 @@
 import { SourceConfig } from '../types';
-import { FieldModel } from './fieldModel';
+import { FieldModel, IntSpec, integerSpec } from './fieldModel';
 import type { TextIndexInfo } from './textIndex';
+import { jsonPathField } from './jsonPaths';
 import { looksLikeMapAccessor, quoteString } from './queryBuilder';
 
 export type FieldKind = 'text' | 'exact' | 'map' | 'json';
@@ -14,6 +15,8 @@ export interface ResolvedField {
   dynamic?: boolean;
   /** True for a whole native JSON column (not one of its paths). */
   jsonContainer?: boolean;
+  /** Set when the field's ClickHouse type is an integer: a non-integer literal must never be compared to it directly. */
+  integer?: IntSpec;
 }
 
 /**
@@ -45,6 +48,9 @@ export interface FieldIndex {
    *  on-demand key browse (SearchBar.tsx) needs to resolve even when that exact key never made it
    *  into `fields`. */
   mapColumns: FieldModel[];
+  /** Native JSON *container* columns (source === 'column', type === 'json'). Backs resolveField's
+   *  `<jsonColumn>.<path>` fallback: a path missing from the (sampled or still loading) list resolves anyway. */
+  jsonColumns: FieldModel[];
   /** Text skip indexes found on the table (sql/textIndex.ts); absent = none known. */
   textIndexes?: TextIndexInfo[];
 }
@@ -54,6 +60,7 @@ export function buildFieldIndex(fields: FieldModel[], textIndexes?: TextIndexInf
   const byName = new Map<string, FieldModel>();
   const byDisplayName = new Map<string, FieldModel>();
   const mapColumns: FieldModel[] = [];
+  const jsonColumns: FieldModel[] = [];
   for (const field of fields) {
     bySqlExpr.set(field.sqlExpr, field);
     byName.set(field.name.toLowerCase(), field);
@@ -67,10 +74,13 @@ export function buildFieldIndex(fields: FieldModel[], textIndexes?: TextIndexInf
     if (field.source === 'column' && field.type === 'map') {
       mapColumns.push(field);
     }
+    if (field.source === 'column' && field.type === 'json') {
+      jsonColumns.push(field);
+    }
   }
   return textIndexes && textIndexes.length > 0
-    ? { bySqlExpr, byName, byDisplayName, mapColumns, textIndexes }
-    : { bySqlExpr, byName, byDisplayName, mapColumns };
+    ? { bySqlExpr, byName, byDisplayName, mapColumns, jsonColumns, textIndexes }
+    : { bySqlExpr, byName, byDisplayName, mapColumns, jsonColumns };
 }
 
 /**
@@ -103,6 +113,10 @@ function resolvedOf(field: FieldModel, config: SourceConfig): ResolvedField {
   }
   if (field.source === 'column' && field.type === 'json') {
     out.jsonContainer = true;
+  }
+  const integer = integerSpec(field.rawType);
+  if (integer && !out.array) {
+    out.integer = integer;
   }
   return out;
 }
@@ -164,6 +178,14 @@ export function resolveField(rawField: string, config: SourceConfig, index?: Fie
     const mapKeyMatch = matchMapKeyPath(raw, index.mapColumns);
     if (mapKeyMatch) {
       return { sqlExpr: `${mapKeyMatch.column.name}[${quoteString(mapKeyMatch.key)}]`, kind: 'map' };
+    }
+
+    // `<jsonColumn>.<path>` for a path discovery has not listed (the list is a row sample on a big
+    // table, or still loading): read as a bare dynamic path, which works whether or not the path
+    // is listed. quoteDottedPath backtick-quotes every segment, so the text cannot leave the identifier.
+    const jsonMatch = matchMapKeyPath(raw, index.jsonColumns ?? []);
+    if (jsonMatch && /^[^\s`'";\\]+$/.test(jsonMatch.key)) {
+      return resolvedOf(jsonPathField(jsonMatch.column.name, jsonMatch.key), config);
     }
   }
 

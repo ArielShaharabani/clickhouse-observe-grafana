@@ -7,10 +7,21 @@
  */
 
 import { isCondGroup, isDateBound, isNumericBound } from './filters';
+import { isIntegerLiteral } from './fieldModel';
 import { BreakdownSel, FilterCondGroup, FilterPill, FilterOp, LogsQueryState, SelectedColumn, SourceConfig } from '../types';
 import { resolveField, FieldIndex } from './fields';
 import { parseKql, kqlToSql } from './kql';
-import { anyElementPredicate, equalsLhs, existsPredicate, likeLhs, listPredicate, missingPredicate, numericLhs } from './fieldPredicates';
+import {
+  anyElementPredicate,
+  equalsLhs,
+  existsPredicate,
+  integerCompareSpec,
+  integerEqualsPredicate,
+  likeLhs,
+  listPredicate,
+  missingPredicate,
+  numericLhs,
+} from './fieldPredicates';
 import { configSettingsFragments, queryTimeoutFragments, withSettings } from './settings';
 import { isConvertedTimestamp, timeExpr } from './timeExpr';
 
@@ -314,6 +325,11 @@ function buildFilterClause(filter: FilterPill, config: SourceConfig, index?: Fie
     if (listed) {
       return filter.op === 'one_of' ? listed : `NOT ${listed}`;
     }
+    const intSpec = integerCompareSpec(quoteIdentifier(sqlExprRaw), resolved);
+    const intList = intSpec && integerEqualsPredicate(quoteIdentifier(sqlExprRaw), intSpec, vals);
+    if (intList) {
+      return filter.op === 'one_of' ? intList : `NOT (${intList})`;
+    }
     const col = equalsLhs(quoteIdentifier(sqlExprRaw), resolved);
     const list = vals.map(quoteString).join(', ');
     return filter.op === 'one_of'
@@ -335,12 +351,16 @@ function buildFilterClause(filter: FilterPill, config: SourceConfig, index?: Fie
     const mapValue = resolved?.kind === 'map' || resolved?.kind === 'json';
     const isPair = filter.op === 'between' || filter.op === 'not_between';
     const bounds = (isPair ? (filter.values ?? []).slice(0, 2) : [value]).map((v) => v.trim());
-    const validBound = (v: string) => (mapValue ? isNumericBound(v) : isNumericBound(v) || isDateBound(v));
+    // An integer column takes numbers only (a date string fails to parse as one).
+    const intSpec = mapValue ? undefined : integerCompareSpec(quoteIdentifier(sqlExprRaw), resolved);
+    const validBound = (v: string) => (mapValue || intSpec ? isNumericBound(v) : isNumericBound(v) || isDateBound(v));
     if (bounds.length !== (isPair ? 2 : 1) || !bounds.every(validBound)) {
       return filter.op === 'not_between' ? '1=1' : '1=0';
     }
     const col = quoteIdentifier(sqlExprRaw);
-    const lhs = mapValue ? numericLhs(col, resolved) : col;
+    // A decimal / out-of-range bound compares as Float64: `intCol >= '1.5'` fails to parse in ClickHouse.
+    const floatBound = !!intSpec && !bounds.every((b) => isIntegerLiteral(b, intSpec));
+    const lhs = mapValue ? numericLhs(col, resolved) : floatBound ? `toFloat64(${col})` : col;
     const lit = (v: string) => (mapValue ? `toFloat64OrNull(${quoteString(v)})` : quoteString(v));
     const positive = isPair
       ? `${lhs} BETWEEN ${lit(bounds[0])} AND ${lit(bounds[1])}`
@@ -402,6 +422,11 @@ function buildFilterClause(filter: FilterPill, config: SourceConfig, index?: Fie
   if (hasKey) {
     // An empty Map value: a record without the key has no value, not an empty one.
     return `${negate ? 'NOT ' : ''}(${hasKey} AND ${equalsLhs(col, resolved)} = '')`;
+  }
+  const intSpec = integerCompareSpec(col, resolved);
+  const intEq = intSpec && integerEqualsPredicate(col, intSpec, [value]);
+  if (intEq) {
+    return negate ? `NOT (${intEq})` : intEq;
   }
   return `${equalsLhs(col, resolved)} ${op} ${quoteString(value)}`;
 }

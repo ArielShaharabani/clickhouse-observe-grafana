@@ -20,6 +20,7 @@ import { DEFAULT_QUERY_TIMEOUT_SECONDS } from '../sql/settings';
 import { LogsHistogramPanel, VolumeStatus } from '../components/LogsHistogramPanel';
 import { FieldSidebar, fieldToColumn } from '../components/FieldSidebar/FieldSidebar';
 import { discoveryKey, FieldsContext, useFieldDiscovery } from '../components/FieldsContext';
+import { fieldsAreStale, rowsAreStale, viewDataKey } from './_viewData';
 import { PaginationBar } from '../components/PaginationBar';
 import { FieldStatsTab } from '../components/FieldStatsTab/FieldStatsTab';
 import { AddToDashboardModal } from '../components/AddToDashboard/AddToDashboardModal';
@@ -74,6 +75,7 @@ import { discoveryReconcileTargets } from './_discoveryReconcile';
 import { DefaultTimeRangeContext, resolveDefaultTimeRange } from '../utils/defaultTimeRange';
 import { docNavTargets, knownTotal, LOAD_ALL_MAX, LOAD_MORE_CHUNK, pageOfIndex } from './_docNav';
 
+const NO_ROWS: LogRow[] = [];
 const INITIAL_FETCH = 200;
 const PAGE_SIZE_OPTIONS = [10, 25, 50, 100, 250, 500];
 const DEFAULT_PAGE_SIZE = 50;
@@ -180,6 +182,11 @@ export function LogsExplorer({ tabId, tabStrip, onTitle }: LogsExplorerProps = {
   // sqlExpr), never a bare name needing lookup. Keeping this stable across hydration also avoids
   // recreating hydratePage/hydrateRow/ensureRows (all keyed off it) every time a page finishes
   // hydrating.
+  // The previous data view's fields are not shown under the new one: the sidebar says loading.
+  const shownFields = useMemo(
+    () => (fieldsAreStale(fieldsState.fieldsFor, config) ? { ...fieldsState, fields: [], loading: true, complete: false } : fieldsState),
+    [fieldsState, config]
+  );
   const fieldIndex = useMemo(
     () => buildFieldIndex(fieldsState.fields, fieldsState.textIndexes),
     [fieldsState.fields, fieldsState.textIndexes]
@@ -201,7 +208,11 @@ export function LogsExplorer({ tabId, tabStrip, onTitle }: LogsExplorerProps = {
   const containerRef = useRef<HTMLDivElement>(null);
   const availableHeight = useAvailableHeight(containerRef);
 
-  const [rows, setRows] = useState<LogRow[]>([]);
+  const [rawRows, setRows] = useState<LogRow[]>([]);
+  // The data view `rawRows` were read for: another view's rows are never shown (wrong columns).
+  const [rowsKey, setRowsKey] = useState(() => viewDataKey(config));
+  const rowsStale = rowsAreStale(rowsKey, config);
+  const rows = useMemo(() => (rowsStale ? NO_ROWS : rawRows), [rowsStale, rawRows]);
   const [volumeData, setVolumeData] = useState<VolumeDataPoint[]>([]);
   const [loading, setLoading] = useState(false);
   // Separate from `loading` (which tracks the logs/grid query only) so a column add/remove —
@@ -297,7 +308,7 @@ export function LogsExplorer({ tabId, tabStrip, onTitle }: LogsExplorerProps = {
   // A URL breakdown field that discovery (finished, for this view's table) doesn't know is
   // dropped, so the URL stops claiming a breakdown the chart doesn't show.
   const discoverySettled =
-    urlViewActive && !fieldsState.loading && fieldsState.fields.length > 0 && fieldsState.fieldsFor === discoveryKey(config);
+    urlViewActive && !fieldsState.loading && fieldsState.complete !== false && fieldsState.fields.length > 0 && fieldsState.fieldsFor === discoveryKey(config);
   // Round 2 #17: a breakdown the link asked for but that can't be applied is said, not dropped
   // silently: an unknown field once discovery settles, or a `bd` value that doesn't parse.
   const [breakdownNotice, setBreakdownNotice] = useState<string | undefined>(() => {
@@ -436,7 +447,7 @@ export function LogsExplorer({ tabId, tabStrip, onTitle }: LogsExplorerProps = {
   // Grid display options (DISC-TABLE-01), remembered per viewer.
   const [gridDisplay, setGridDisplayState] = useState<GridDisplay>(loadGridDisplay);
   // DISC-FIELDSTATS-01: results tabs (Documents | Field statistics).
-  const [resultsTab, setResultsTab] = useState<ResultsTab>('documents');
+  const [resultsTab, setResultsTab] = useState<ResultsTab>(initialUrlState.resultsTab ?? 'documents');
   const setGridDisplay = useCallback((d: GridDisplay) => {
     setGridDisplayState(d);
     saveGridDisplay(d);
@@ -654,6 +665,7 @@ export function LogsExplorer({ tabId, tabStrip, onTitle }: LogsExplorerProps = {
       breakdown: breakdownToUrl(breakdownChoice, pendingBreakdownField?.id ?? pendingBreakdownFieldId),
       refresh: refreshInterval,
       savedSearchId,
+      resultsTab,
     });
     if (tabId) {
       next.set(TAB_PARAM, tabId);
@@ -663,7 +675,7 @@ export function LogsExplorer({ tabId, tabStrip, onTitle }: LogsExplorerProps = {
       setSearchParams(next, { replace: true });
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [queryState.search, queryState.filters, queryState.sort, queryState.columns, effectiveColumns, timeRange, activeView?.id, intervalMode, breakdownChoice, pendingBreakdownFieldId, pendingBreakdownField?.id, refreshInterval, savedSearchId]);
+  }, [queryState.search, queryState.filters, queryState.sort, queryState.columns, effectiveColumns, timeRange, activeView?.id, intervalMode, breakdownChoice, pendingBreakdownFieldId, pendingBreakdownField?.id, refreshInterval, savedSearchId, resultsTab]);
 
 
   const resolvedInterval = useMemo<ResolvedInterval>(
@@ -716,6 +728,7 @@ export function LogsExplorer({ tabId, tabStrip, onTitle }: LogsExplorerProps = {
   const fetchLogs = useCallback(async () => {
     if (!config.datasourceUid) {
       setError('No ClickHouse datasource configured. Go to Configuration to set it up.');
+      setRowsKey(viewDataKey(config));
       return;
     }
     const runId = ++runRef.current;
@@ -775,6 +788,7 @@ export function LogsExplorer({ tabId, tabStrip, onTitle }: LogsExplorerProps = {
       // exactly where "we have the data, now we have to paint it" begins.
       pendingRenderSpanRef.current = action?.child('render', 'render') ?? null;
       setRows(logRows);
+      setRowsKey(viewDataKey(config));
       setCurrentPage(0);
       setHasMore(!fetchState.useRawSql && logRows.length === INITIAL_FETCH);
       // Any query re-run (auto-refresh, filter/search/time-range change) replaces `rows` with
@@ -797,6 +811,7 @@ export function LogsExplorer({ tabId, tabStrip, onTitle }: LogsExplorerProps = {
         // Stale rows must not look like the answer to the failed query.
         setLogsError(msg);
         setRows([]);
+        setRowsKey(viewDataKey(config));
         setHasMore(false);
         setSelectedRow(null);
       }
@@ -978,7 +993,7 @@ export function LogsExplorer({ tabId, tabStrip, onTitle }: LogsExplorerProps = {
   // discovery finishes, re-run — but only once, and only if there's something to reconcile —
   // rather than on every fields update, or this reintroduces the doubling this change removes.
   useEffect(() => {
-    if (fieldsState.loading || didReconcileForDiscoveryRef.current) {
+    if (fieldsState.loading || fieldsState.complete === false || didReconcileForDiscoveryRef.current) {
       return;
     }
     didReconcileForDiscoveryRef.current = true;
@@ -1009,7 +1024,7 @@ export function LogsExplorer({ tabId, tabStrip, onTitle }: LogsExplorerProps = {
       }
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [fieldsState.loading]);
+  }, [fieldsState.loading, fieldsState.complete]);
 
   // Fetches the full ('full' projection) rows for one grid page, so the detail drawer can show
   // Map attribute columns / "All fields" / JSON without the live list query paying SELECT *'s
@@ -1702,7 +1717,7 @@ export function LogsExplorer({ tabId, tabStrip, onTitle }: LogsExplorerProps = {
   }, [selectedRow, hydratedRows, queryState.useRawSql, config]);
 
   return (
-    <FieldsContext.Provider value={fieldsState}>
+    <FieldsContext.Provider value={shownFields}>
       <PluginPage layout={PageLayoutType.Custom}>
       <div ref={containerRef} className={styles.container} style={{ height: availableHeight }}>
         {tabStrip}
@@ -1923,7 +1938,7 @@ export function LogsExplorer({ tabId, tabStrip, onTitle }: LogsExplorerProps = {
                   <>
                   <LogsTable
                     rows={invalidQuery ? [] : pageRows}
-                    loading={loading && rows.length === 0 && !invalidQuery}
+                    loading={(loading || rowsStale) && rows.length === 0 && !invalidQuery}
                     emptyState={
                       <NoResults
                         error={invalidQuery ?? logsError}

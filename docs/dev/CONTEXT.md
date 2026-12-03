@@ -1,7 +1,7 @@
 # Context snapshot — read this to restart
 
 Saved after every feature (and every review-fix round). A new session can resume from this file plus `PROGRESS.md` alone.
-Last saved: 2026-11-22, #- R5-PADDING merged (PR 82, v0.78.1).
+Last saved: 2026-12-03, #- R11-FIELDSPERF merged (PR 88, v0.83.0).
 
 ## Goal
 Bring Kibana Discover + Lens style exploration to Grafana on ClickHouse by extending the **ClickHouse Observe** app plugin.
@@ -86,6 +86,13 @@ Bring Kibana Discover + Lens style exploration to Grafana on ClickHouse by exten
 | - | R5-JSON: JSON fields end to end + Map/JSON field markers | 82 | src/components/FieldsContext.tsx, src/sql/kql/toSql.ts, src/sql/queryBuilder.ts |
 | - | R5-SAMPLING: Rare values: full-range prefix autocomplete + Scan full range | 82 | src/sql/fullScan.ts, src/sql/kql/_values.ts |
 | - | R5-PADDING: Padding/spacing polish | 82 | src/lens/LensPage.tsx, src/lens/DimensionEditor.tsx |
+| - | R11-ROWS: Progressive row detail, sticky expand column | 88 | src/components/LogDetailDrawer.tsx |
+| - | R11-DATAVIEW: OTel/Generic data view type | 88 | src/components/DataViewDialog.tsx |
+| - | R11-LOADING: No stale fields/rows on view switch, rt=stats | 88 | src/pages/LogsPage.tsx |
+| - | R11-FILTERS: Integer filter validation, non-blocking slow-query chip | 88 | src/components/filters |
+| - | R11-LENS: Visualize map keys and JSON lookup | 88 | src/pages/LensPage.tsx |
+| - | R11-FIELDSTATS: Field statistics histogram and distribution | 88 | src/components/FieldStats |
+| - | R11-FIELDSPERF: Background field loading on big tables | 88 | src/components/FieldsContext.tsx |
 
 ## Key decisions (details in DECISIONS.md)
 - Frontend-only; queries via grafana-clickhouse-datasource (`src/data/runQuery.ts`). Plain React + @grafana/ui, no Scenes.
@@ -160,3 +167,7 @@ Status 2026-11-18 (later): PR 18 merged (v0.27.0; gates 930 jest, 79 e2e). Agent
 
 ## Round 6 (v0.79.0, 2026-11-23)
 See CHANGELOG 0.79.0 and the last DECISIONS entry. New modules: `utils/timeZone.ts`, `lens/panelImport.ts` + `sqlRead.ts` + `usePanelImport.ts` + `OpenPanelModal.tsx`, `DiscoverTabs/tabDropIndex.ts`.
+
+
+## Round 11 (in progress, 2026-12-03)
+Branch `feat/batch-17`. User list: 1 single-row load on big tables, 2 data view type presets, 3 fields stale on view switch, 4 rows stale, 5 float on int filter, 6 still-running chip blocks Refresh, 7 field discovery perf on many-JSON tables (options doc `co-wt/r11-fieldsperf-OPTIONS.md`; chosen 1 non-blocking loading + background enrichment, 2 snapshot cap fix, 3 max_threads with readonly fallback, 7 sampled shared-data tail), 8 Lens save gated on full field load, 9 field statistics numeric distribution + average + per-field accurate mode, 10 results mode per Discover tab, 11 expand button never covered. Findings: single-row lookup is already a point query (12–22 ms on 50M with prune); the slowness was the drawer blocking on discovery. Lens Save gated by `lensFieldsPending` (state.ts). Integer filters were quoted string compares; now validated in FilterEditForm and guarded at compile (`toFloat64` fallback). Status line in PROGRESS.md.

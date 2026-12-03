@@ -65,6 +65,16 @@ describe('encodeLogsState / decodeLogsState round-trip', () => {
     expect(decoded.timeRange?.raw.to).toBe('now');
   });
 
+  it('round-trips the Field statistics results view and omits the default', () => {
+    const timeRange = { from: dateTime(0), to: dateTime(1), raw: { from: 'now-1h', to: 'now' } };
+    const base = { search: '', filters: [], columns: [], timeRange };
+    const sp = encodeLogsState({ ...base, resultsTab: 'fieldStats' });
+    expect(sp.get('rt')).toBe('stats');
+    expect(decodeLogsState(sp).resultsTab).toBe('fieldStats');
+    expect(encodeLogsState({ ...base, resultsTab: 'documents' }).has('rt')).toBe(false);
+    expect(decodeLogsState(new URLSearchParams('rt=bogus')).resultsTab).toBeUndefined();
+  });
+
   it('round-trips an absolute time range as epoch-ms, not a relative string', () => {
     const from = dateTime(1700000000000);
     const to = dateTime(1700003600000);

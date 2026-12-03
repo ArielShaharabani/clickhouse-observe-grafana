@@ -10,6 +10,32 @@ Versions track the plugin's release history. `Unreleased` collects commits not y
 
 ---
 
+## [0.83.0] — 2026-12-03
+
+- Discover: the document panel shows the grid's values immediately and fills in the rest of the row as it loads (skeleton rows and a "Loading remaining fields…" status) instead of a blocking spinner.
+- Discover: the expand-row (and compare) column is pinned at the left of the grid, so the Expand button is never scrolled out of view or covered, at any width.
+- Create/Edit data view: a "Data view type" segmented control (Logs (OTel) / Traces (OTel) / Generic). Logs/Traces prefill the default table (otel_logs / otel_traces), time, message, level, service, trace and attribute columns; Traces maps SpanName as the message ("Span name field"), StatusCode as level, and pins SpanId, ParentSpanId, Duration. Generic assumes nothing. A gentle warning lists preset columns the chosen table lacks (never blocks saving). Replaces the "apply OTel preset" checkbox.
+- Discover: after switching data view, the Fields sidebar shows "Loading fields…" instead of the previous view's fields, and the table shows its loading state instead of the previous view's rows.
+- Discover: the Documents / Field statistics view is remembered per session tab (URL param `rt=stats`, kept in the stored tab) and restored on tab switch and reload.
+- Filter builder: an integer field rejects decimal, negative-for-unsigned, out-of-range and non-numeric values (is / is not / is one of / ranges) with an inline error; the Add/Update button stays disabled.
+- Filters on integer fields from URL, saved state or KQL no longer fail the query: a decimal compiles to `toFloat64(col) IN (1.5)`, a non-number matches nothing, decimal range bounds compare as Float64.
+- The "Still running" chip moved to the left, sits under toolbar menus and ignores clicks (only its Cancel button is clickable), so it can no longer block Refresh.
+- Visualize: Save / Save and return are enabled as soon as the fields the chart uses are known. A chart on a Map key no longer waits for the key sample (before, the key was dropped from the in-memory chart until the sample arrived, so an early save lost the breakdown). A JSON path is resolved from the column type (declared paths) or one bounded single-path type lookup; each JSON column's complete path list is also published as soon as it lands.
+- Field statistics: numeric distribution is a proper histogram: nice bar edges (1 / 2 / 2.5 / 5 x 10^k, about 6-15
+  bars), integer fields get integer bars (one per value for small ranges), a long tail is clipped at the 99th / 1st
+  percentile into an open-ended "< x" / ">= y" bar, exact counts, count axis, value ticks, a tooltip per bar,
+  and a single value / no values say so instead of drawing one bar.
+- Field statistics: numeric summary shows the average next to min / median / max.
+- Field statistics: per-field "Accurate distribution" in the expanded row re-runs only that field over every
+  document of the time range (budgeted scan, progress, Cancel, "Back to sample"); the row says "Sampled: N
+  documents" or "Accurate: Scanned N records..." and gets an "all docs" tag.
+- Fields: the list is usable as soon as the columns and each JSON column's sample paths are in; the slow whole-table path lists and Map keys enrich it in the background. The sidebar and the breakdown picker show "Loading more fields…" until then.
+- Field snapshots: compact storage (JSON paths as tuples, ~5x smaller), per-table cap 1M chars, 2M chars in total; wide tables (thousands of paths) now get the instant field list on revisit. Older snapshots still load.
+- Field discovery queries use more threads (`max_threads = 8`) and a memory guard on the samples; a server that refuses the settings (readonly profile) gets the same query without them.
+- Very large tables (2M+ rows) whose JSON paths overflow `max_dynamic_paths` read their path list from a 5000-row sample instead of scanning all shared data; the sidebar says so and offers "Scan all fields". A path typed as `<JSON column>.<path>` into a query or filter resolves even when it is not listed.
+
+---
+
 ## [0.82.0] — 2026-11-29
 
 - Dashboards in edit mode: "Edit panel in Visualize" in the command palette (Ctrl+K). With a panel open in edit (or view), it opens that panel in Visualize with "Save and return"; otherwise it opens Visualize with the dashboard's panel picker. Grafana does not show plugin items in the panel menu while editing.

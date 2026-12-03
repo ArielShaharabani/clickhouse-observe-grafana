@@ -3,8 +3,8 @@
  *
  * Every field in a batch is profiled over the SAME sample (the `sampleSize` most recent rows that
  * match the page's query + filters), read once. Per field: documents with a value, distinct
- * values, the top values with counts and — for numbers — min / median / max and a 10-bucket
- * equal-width distribution, the same shape as the field popover (buildNumericStatsQuery).
+ * values, the top values with counts and — for numbers — min / median / max / average and a
+ * histogram with nice, exactly counted bars (a second query, buildNumericBarsQuery).
  *
  * SQL safety: `sqlExpr` comes from field discovery (FieldModel, built with quoted identifiers),
  * never from the URL or other user input; aliases are positional (`v0`, `n0`, …) so a field name
@@ -16,6 +16,7 @@ import { tableRef } from './queryBuilder';
 import { configSettingsFragments, withSettings } from './settings';
 import { timeExpr } from './timeExpr';
 import { runQueryRows } from '../data/runQuery';
+import { histogramFromCounts, HistogramPlan, NumericHistogram, planHistogram } from './numericHistogram';
 import {
   budgetSettingsFragments,
   buildRowEstimateQuery,
@@ -34,6 +35,8 @@ export interface FieldStatsTarget {
    *  false for Map keys, where ClickHouse returns '' for an absent key. */
   blankIsValue?: boolean;
 }
+
+export type { NumericHistogram } from './numericHistogram';
 
 export interface FieldStatsBatchOpts {
   table: string;
@@ -55,8 +58,16 @@ export interface FieldNumericSummary {
   median: number;
   /** Sampled rows with a numeric value. */
   count: number;
-  /** 10 equal-width bucket counts from min to max. */
-  buckets: number[];
+  /** Mean of the numeric values. */
+  avg: number;
+  /** 1st / 99th percentile (outlier clipping of the distribution). */
+  p01: number;
+  p99: number;
+  /** Every value is a whole number. */
+  integer: boolean;
+  /** Distribution bars (a second query planned from this summary; absent when it failed or there
+   *  is a single value). */
+  hist?: NumericHistogram;
 }
 
 export interface FieldStats {
@@ -75,6 +86,9 @@ export interface FieldStats {
  *  `blankIsValue` the empty string counts (Kibana's "(blank)") and only NULL is missing. */
 const present = (v: string, blankIsValue?: boolean) =>
   blankIsValue ? `(isNotNull(${v}) AND ${v} NOT IN ('{}', '[]', 'null'))` : `(notEmpty(${v}) AND ${v} NOT IN ('{}', '[]', 'null'))`;
+
+/** A value that parses as a finite number (inf / nan would break min / max / bins). */
+const finiteNumber = (v: string) => `isNotNull(toFloat64OrNull(${v})) AND isFinite(assumeNotNull(toFloat64OrNull(${v})))`;
 
 export function buildFieldStatsBatchQuery(
   config: SourceConfig,
@@ -111,15 +125,17 @@ export function buildFieldStatsBatchQuery(
       `arrayMap(x -> x.2, ${sorted}) AS tc${i}`
     );
     if (t.numeric) {
-      mid.push(`groupArrayIf(toFloat64OrNull(v${i}), isNotNull(toFloat64OrNull(v${i}))) AS a${i}`);
-      const lo = `arrayMin(a${i})`;
-      const hi = `arrayMax(a${i})`;
+      mid.push(`groupArrayIf(toFloat64OrNull(v${i}), ${finiteNumber(`v${i}`)}) AS a${i}`);
+      const some = `length(a${i}) > 0`;
       outer.push(
         `length(a${i}) AS nn${i}`,
-        `if(length(a${i}) > 0, ${lo}, 0) AS lo${i}`,
-        `if(length(a${i}) > 0, ${hi}, 0) AS hi${i}`,
-        `if(length(a${i}) > 0, arrayReduce('quantileExact(0.5)', a${i}), 0) AS med${i}`,
-        `if(length(a${i}) > 0, arrayMap(b -> arrayCount(x -> least(9, toUInt32(floor(if(${hi} > ${lo}, (x - ${lo}) / (${hi} - ${lo}), 0) * 10))) = b, a${i}), range(10)), []) AS bk${i}`
+        `if(${some}, arrayMin(a${i}), 0) AS lo${i}`,
+        `if(${some}, arrayMax(a${i}), 0) AS hi${i}`,
+        `if(${some}, arrayReduce('quantileExact(0.5)', a${i}), 0) AS med${i}`,
+        `if(${some}, arrayAvg(a${i}), 0) AS avg${i}`,
+        `if(${some}, arrayReduce('quantileExact(0.01)', a${i}), 0) AS pl${i}`,
+        `if(${some}, arrayReduce('quantileExact(0.99)', a${i}), 0) AS ph${i}`,
+        `if(${some}, arrayAll(x -> x = floor(x), a${i}), 1) AS int${i}`
       );
     }
   });
@@ -180,16 +196,15 @@ export function parseFieldStatsRow(
     }
     if (t.numeric) {
       const count = Number(row[`nn${i}`] ?? 0);
-      const buckets = arr(row[`bk${i}`]).map(Number);
-      while (buckets.length < 10) {
-        buckets.push(0);
-      }
       stats.numeric = {
         count,
         min: Number(row[`lo${i}`] ?? 0),
         max: Number(row[`hi${i}`] ?? 0),
         median: Number(row[`med${i}`] ?? 0),
-        buckets: count > 0 ? buckets.slice(0, 10) : [],
+        avg: Number(row[`avg${i}`] ?? 0),
+        p01: Number(row[`pl${i}`] ?? row[`lo${i}`] ?? 0),
+        p99: Number(row[`ph${i}`] ?? row[`hi${i}`] ?? 0),
+        integer: Number(row[`int${i}`] ?? 0) !== 0,
       };
     }
     return stats;
@@ -212,7 +227,14 @@ export async function fetchFieldStatsBatch(
     op: 'fieldStats',
     signal: opts.signal,
   });
-  return parseFieldStatsRow(rows[0], targets);
+  const stats = parseFieldStatsRow(rows[0], targets);
+  return attachHistograms(config, targets, stats, {
+    table: opts.table,
+    conditions: opts.conditions,
+    sampleSize: opts.sampleSize,
+    timeRange: opts.timeRange,
+    signal: opts.signal,
+  });
 }
 
 // ── Full-range scan (R5-SAMPLING) ────────────────────────────────────────────────────────────────
@@ -223,8 +245,8 @@ export async function fetchFieldStatsBatch(
 // - top values: topKIf(topN, 1000, 'counts') — exact while a field has ≤ topN×1000 distinct
 //   values; above that the counts carry an error bound and the field is marked `approximate`;
 // - distinct: uniqIf (approximate above ~65k distinct values, also marked `approximate`);
-// - numbers: exact min / max / count, quantileIf(0.5) median, and histogramIf(20) re-binned into
-//   10 equal-width buckets client side (rebinHistogram).
+// - numbers: exact min / max / count, quantileIf median and 1st / 99th percentile, and
+//   bars counted exactly by a second pass (buildNumericBarsQuery).
 // Output columns match the sampled batch where they can, so parseFieldStatsRow is reused.
 
 /** topK capacity factor: counts are exact up to topN × this many distinct values. */
@@ -270,15 +292,27 @@ export function buildFieldStatsFullScanQuery(
     }
     if (t.numeric) {
       const n = `toFloat64OrNull(v${i})`;
-      const has = `isNotNull(${n})`;
+      const has = `(${finiteNumber(`v${i}`)})`;
       mid.push(
         `countIf(${has}) AS nn${i}`,
         `minIf(assumeNotNull(${n}), ${has}) AS lo${i}`,
         `maxIf(assumeNotNull(${n}), ${has}) AS hi${i}`,
         `quantileIf(0.5)(assumeNotNull(${n}), ${has}) AS med${i}`,
-        `histogramIf(20)(assumeNotNull(${n}), ${has}) AS h${i}`
+        `avgIf(assumeNotNull(${n}), ${has}) AS avg${i}`,
+        `quantileIf(0.01)(assumeNotNull(${n}), ${has}) AS pl${i}`,
+        `quantileIf(0.99)(assumeNotNull(${n}), ${has}) AS ph${i}`,
+        `countIf(${has} AND assumeNotNull(${n}) != floor(assumeNotNull(${n}))) AS frac${i}`
       );
-      outer.push(`nn${i}`, `lo${i}`, `hi${i}`, `med${i}`, `arrayMap(x -> [x.1, x.2, x.3], h${i}) AS hg${i}`);
+      outer.push(
+        `nn${i}`,
+        `lo${i}`,
+        `hi${i}`,
+        `med${i}`,
+        `avg${i}`,
+        `pl${i}`,
+        `ph${i}`,
+        `if(frac${i} = 0, 1, 0) AS int${i}`
+      );
     }
   });
 
@@ -296,35 +330,6 @@ export function buildFieldStatsFullScanQuery(
     ],
     budgetSettingsFragments(config, opts.budget ?? STATS_SCAN_BUDGET)
   );
-}
-
-/**
- * Spreads ClickHouse `histogram()` bins ([lower, upper, height], adaptive widths) over 10
- * equal-width buckets from `min` to `max`, each bin's height split by overlap. A zero-width bin
- * goes whole into the bucket holding its value. Approximate by nature (so is `histogram`).
- */
-export function rebinHistogram(bins: number[][], min: number, max: number): number[] {
-  const out: number[] = new Array(10).fill(0);
-  const width = (max - min) / 10;
-  const bucketOf = (x: number) => (width > 0 ? Math.min(9, Math.max(0, Math.floor((x - min) / width))) : 0);
-  for (const [lo, hi, h] of bins) {
-    if (![lo, hi, h].every(Number.isFinite) || h <= 0) {
-      continue;
-    }
-    if (hi <= lo || width <= 0) {
-      out[bucketOf(lo)] += h;
-      continue;
-    }
-    for (let b = 0; b < 10; b++) {
-      const from = min + b * width;
-      const to = b === 9 ? max : from + width;
-      const overlap = Math.min(hi, to) - Math.max(lo, from);
-      if (overlap > 0) {
-        out[b] += (h * overlap) / (hi - lo);
-      }
-    }
-  }
-  return out.map((c) => Math.round(c));
 }
 
 export interface FullScanFieldStats extends FieldStats {
@@ -345,10 +350,6 @@ export function parseFieldStatsFullScanRow(
     // More distinct values than topK keeps = its counts may be off even when it reports no error.
     if (Number(row[`te${i}`] ?? 0) > 0 || stats.distinct > topN * TOPK_LOAD_FACTOR || stats.distinct >= UNIQ_EXACT_BELOW) {
       out.approximate = true;
-    }
-    if (targets[i].numeric && out.numeric && out.numeric.count > 0) {
-      const bins = arr(row[`hg${i}`]).map((b) => arr(b).map(Number));
-      out.numeric = { ...out.numeric, buckets: rebinHistogram(bins, out.numeric.min, out.numeric.max) };
     }
     return out;
   });
@@ -404,5 +405,132 @@ export async function fetchFieldStatsFullScan(
   // An aggregate without GROUP BY always returns one row; none means the time limit cut it off.
   const row = rows[0];
   const status = scanCompleteness({ scanned: row ? Number(row['total'] ?? 0) : 0, timedOut: !row, estimatedRows, budget });
-  return { stats: row ? parseFieldStatsFullScanRow(row, targets, opts.topN) : [], status };
+  let stats = row ? parseFieldStatsFullScanRow(row, targets, opts.topN) : [];
+  if (stats.length > 0) {
+    stats = await attachHistograms(config, targets, stats, { ...opts, budget });
+  }
+  return { stats, status };
+}
+
+// ── Distribution bars (R11 item 9a) ──────────────────────────────────────────────────────────────
+// A second query, planned from the summary above, counts rows per bar EXACTLY (no histogram()
+// approximation, so integer fields get one bar per value and the counts add up). Same rows as the
+// summary: the same sample (newest `sampleSize`) or, for a scan, every row under the scan budget.
+
+/** SQL number literal; the plan is computed here from query results, never typed by a user. */
+const numLit = (n: number) => {
+  if (!Number.isFinite(n)) {
+    throw new Error('non-finite histogram edge');
+  }
+  return n < 0 ? `(${n})` : `${n}`;
+};
+
+export function buildNumericBarsQuery(
+  config: SourceConfig,
+  targets: Array<{ sqlExpr: string; plan: HistogramPlan }>,
+  opts: { table: string; conditions: string[]; sampleSize?: number; budget?: ScanBudget }
+): string {
+  if (targets.length === 0) {
+    return '';
+  }
+  const tbl = tableRef(config, opts.table);
+  const condClause = opts.conditions.length > 0 ? `    WHERE ${opts.conditions.join(' AND ')}` : null;
+  const tsCol = timeExpr(config);
+  const inner: string[] = [];
+  const mid: string[] = [];
+  const outer: string[] = [];
+  targets.forEach((t, i) => {
+    const { start, step, n } = t.plan;
+    const end = start + n * step;
+    const x = `x${i}`;
+    inner.push(`toFloat64OrNull(toString(${t.sqlExpr})) AS ${x}`);
+    // Slot 0: below the first edge, 1..n: the bars, n + 1: at / above the last edge.
+    const slot = `if(${x} < ${numLit(start)}, 0, if(${x} >= ${numLit(end)}, ${n + 1}, 1 + toUInt32(least(${n - 1}, floor((${x} - ${numLit(start)}) / ${numLit(step)})))))`;
+    const has = `(isNotNull(${x}) AND isFinite(assumeNotNull(${x})))`;
+    mid.push(`sumMap(if(${has}, [toUInt32(${slot})], []), if(${has}, [toUInt64(1)], [])) AS m${i}`);
+    outer.push(`tupleElement(m${i}, 1) AS bk${i}`, `tupleElement(m${i}, 2) AS bc${i}`);
+  });
+  const sampled = opts.sampleSize !== undefined;
+  return withSettings(
+    [
+      `SELECT ${outer.join(', ')}`,
+      `FROM (`,
+      `  SELECT ${mid.join(', ')}`,
+      `  FROM (`,
+      `    SELECT ${inner.join(', ')}`,
+      `    FROM ${tbl}`,
+      condClause,
+      sampled && tsCol ? `    ORDER BY ${tsCol} DESC` : null,
+      sampled ? `    LIMIT ${Math.max(1, Math.floor(opts.sampleSize!))}` : null,
+      `  )`,
+      `)`,
+    ],
+    sampled ? configSettingsFragments(config) : budgetSettingsFragments(config, opts.budget ?? STATS_SCAN_BUDGET)
+  );
+}
+
+export function parseNumericBarsRow(
+  row: Record<string, unknown> | undefined,
+  plans: HistogramPlan[]
+): Array<NumericHistogram | undefined> {
+  return plans.map((plan, i) => {
+    if (!row) {
+      return undefined;
+    }
+    const keys = arr(row[`bk${i}`]).map(Number);
+    const counts = arr(row[`bc${i}`]).map(Number);
+    const slots: number[] = new Array(plan.n + 2).fill(0);
+    keys.forEach((k, j) => {
+      if (Number.isInteger(k) && k >= 0 && k < slots.length) {
+        slots[k] += counts[j] ?? 0;
+      }
+    });
+    return histogramFromCounts(plan, slots);
+  });
+}
+
+/** Plans and counts the bars of every numeric field with values; a failed query leaves `hist`
+ *  unset (the summary stays usable) unless the request was cancelled. */
+async function attachHistograms<T extends FieldStats>(
+  config: SourceConfig,
+  targets: FieldStatsTarget[],
+  stats: T[],
+  opts: { table: string; conditions: string[]; sampleSize?: number; budget?: ScanBudget; timeRange: TimeRange; signal?: AbortSignal }
+): Promise<T[]> {
+  const jobs: Array<{ index: number; sqlExpr: string; plan: HistogramPlan }> = [];
+  stats.forEach((st, index) => {
+    const num = st.numeric;
+    if (!targets[index]?.numeric || !num || num.count <= 0) {
+      return;
+    }
+    const plan = planHistogram({ ...num, integer: num.integer });
+    if (plan) {
+      jobs.push({ index, sqlExpr: targets[index].sqlExpr, plan });
+    }
+  });
+  if (jobs.length === 0) {
+    return stats;
+  }
+  try {
+    const rows = await runQueryRows({
+      datasourceUid: config.datasourceUid,
+      sql: buildNumericBarsQuery(config, jobs, opts),
+      timeRange: opts.timeRange,
+      op: 'fieldStats',
+      signal: opts.signal,
+    });
+    const hists = parseNumericBarsRow(
+      rows[0],
+      jobs.map((j) => j.plan)
+    );
+    jobs.forEach((j, k) => {
+      const num = stats[j.index].numeric!;
+      num.hist = hists[k];
+    });
+  } catch (e) {
+    if (opts.signal?.aborted) {
+      throw e;
+    }
+  }
+  return stats;
 }

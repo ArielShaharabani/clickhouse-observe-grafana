@@ -17,9 +17,13 @@
  *    compared with its JSON, which is what the grid shows.
  */
 import type { ResolvedField } from './fields';
+import { IntSpec, isIntegerLiteral } from './fieldModel';
 import { stripTypedSubcolumn, hasScalarTypedSubcolumn } from './jsonPaths';
 
-export type PredicateField = Pick<ResolvedField, 'kind' | 'array' | 'dynamic' | 'jsonContainer'> | null | undefined;
+export type PredicateField =
+  | Pick<ResolvedField, 'kind' | 'array' | 'dynamic' | 'jsonContainer'> & Partial<Pick<ResolvedField, 'integer'>>
+  | null
+  | undefined;
 
 /** The expression scalar filters read: the bare path of a typed scalar JSON subcolumn, else `expr`. */
 function filterExpr(expr: string, f: PredicateField): string {
@@ -112,4 +116,39 @@ export function numericLhs(expr: string, f: PredicateField): string {
 /** Any element of an array path matches: `toString(x) = 'v'`, or ILIKE for a LIKE pattern. */
 export function anyElementPredicate(arrayExpr: string, quotedValue: string, like: boolean): string {
   return `arrayExists(x -> toString(x) ${like ? 'ILIKE' : '='} ${quotedValue}, ${arrayExpr})`;
+}
+
+const NUMBER_LITERAL_RE = /^[+-]?(\d+\.?\d*|\.\d+)([eE][+-]?\d+)?$/;
+
+/** The integer spec when `f` is compared by value (not as text), else undefined. */
+export function integerCompareSpec(expr: string, f: PredicateField): IntSpec | undefined {
+  return f?.integer && !f.array && !comparesAsText(expr, f) ? f.integer : undefined;
+}
+
+/**
+ * `expr` equals one of `values` on an integer field. Whole numbers that fit stay `expr IN ('5')`;
+ * a decimal ("1.5"), out-of-range or signed-for-unsigned number is compared as `toFloat64(expr) IN
+ * (1.5)` (never a float string against the integer column, which ClickHouse refuses to parse); a
+ * non-number matches nothing. Undefined when every value is a plain whole number (the caller's
+ * ordinary `=` / `IN` is right).
+ */
+export function integerEqualsPredicate(expr: string, spec: IntSpec, values: string[]): string | undefined {
+  const ints: string[] = [];
+  const floats: string[] = [];
+  for (const raw of values) {
+    const v = raw.trim();
+    if (isIntegerLiteral(v, spec)) {
+      ints.push(v);
+    } else if (NUMBER_LITERAL_RE.test(v) && Number.isFinite(Number(v))) {
+      floats.push(String(Number(v)));
+    }
+  }
+  if (ints.length === values.length) {
+    return undefined;
+  }
+  const parts = [
+    ints.length > 0 ? `${expr} IN (${ints.map((v) => `'${v}'`).join(', ')})` : '',
+    floats.length > 0 ? `toFloat64(${expr}) IN (${floats.join(', ')})` : '',
+  ].filter(Boolean);
+  return parts.length === 0 ? '0' : parts.length === 1 ? parts[0] : `(${parts.join(' OR ')})`;
 }

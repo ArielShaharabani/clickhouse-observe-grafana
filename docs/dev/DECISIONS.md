@@ -486,6 +486,59 @@ The popover samples the 5,000 most recent matching rows (`STATS_SAMPLE_SIZE`); a
 ## D6 — Work in a fork, PR per feature, auto-merge on green
 Fork `ArielShaharabani/clickhouse-observe-grafana` (no push access upstream). One branch + PR per feature, merged once all gates pass.
 
+## D83 — Background field loading on big tables (R11-FIELDSPERF)
+- `loading` = usable (columns + sample paths); new `complete` = background enrichment done. Consumers that must see every field wait for `complete`: Logs URL breakdown drop + one-shot query reconcile, Visualize (`discovering = loading || !complete`, keeps its used-fields lookup), BreakdownPicker's severity fallback. LogDetailDrawer, context/single-doc views, field stats keep `loading` (they derive from column types / row data and re-render as fields grow).
+- No metadata-only "dynamic paths" function exists (measured: `JSONDynamicPaths` is per-row, 1.2 s on 500k rows and not a union), so "dynamic paths exact" was not possible; the sampled list is the unioned sample + declared paths + types-sample paths. Rare shared-data paths can be missed; Scan all reads the exact list.
+- Sample size 5000 (20k rows cost 0.8 s on 300 shared paths, 5k 0.3 s). Sampling triggers only when system.tables.total_rows >= 2M and the types sample shows more paths than `max_dynamic_paths` (default 1024).
+- Snapshot stays localStorage (sync restore needed at first render); IndexedDB not used.
+- Default `max_threads = 8` can be overridden by the data view's extra query settings.
+
+Deferred: - Options 4-6, 8-10 of the options doc; IndexedDB snapshot; a UI for max_threads.
+
+## D82 — Field statistics histogram and distribution (R11-FIELDSTATS)
+- Bars are counted exactly by a second query planned from the summary, instead of rebinning ClickHouse
+  `histogram()`: measured on CH 26.3 it merges 4 distinct integers (5..17) into 4 wide bins, so integer fields
+  could not be drawn correctly. Cost: one extra small query per page that has numeric fields; failure leaves the
+  summary intact ("Distribution unavailable").
+- "Accurate" reuses the budgeted full-range scan with a single target, so a huge range may be partial (labelled).
+- Field popover scan distribution now draws the same bars (no "approximate" suffix: counts are exact).
+
+Deferred: - The field popover's own numeric distribution (sampled) still uses its 10 equal-width buckets query.
+- Global "Scan full range" does not show per-field Cancel (it has its own toggle).
+
+## D81 — Visualize map keys and JSON lookup (R11-LENS)
+- `src/lens/usedFields.ts`: candidate strings of the (untrusted) lens are parsed into (column, key/path), rebuilt with the discovery's own builders (`buildMapKeyField`, `jsonPathField`) and kept only if they re-serialise to the exact string; never used as SQL text. Map key: from `Map(K,V)`. Declared JSON path: from `JSON(...)`. Dynamic path: `buildJsonPathTypeLookupQuery` (`dynamicType(path)`, first row where set, discovery windows), accepted only if the observed type gives the lens's own expression. `useUsedFields` feeds these into `fields` in LensPage; real fields replace them when listed.
+- A Map key not in the capped key sample now stays in the chart (before: dropped after discovery).
+
+Deferred: - A JSON path absent from the lookup window still waits for its column's path list.
+
+## D80 — Integer filter validation, non-blocking slow-query chip (R11-FILTERS)
+- Root cause 5: value strings were always quoted and compared directly (`col = '1.5'`), which ClickHouse cannot parse for Int columns. ResolvedField now carries `integer` (from FieldModel.rawType).
+- Root cause 6: chip was absolutely positioned at the right under the toolbar with z-index 3, covering Refresh's interval menu.
+- Refresh while slow already aborts and restarts the run (LogsExplorer fetchLogs aborts the previous controller).
+- Field-sidebar/doc-table +/- and Lens filters compile through the same buildFilterClause / KQL paths, so the compile guard covers them; no UI validation needed there (values come from data).
+
+Deferred: - Config-mapped columns without discovered fields have no type info, so no guard there.
+
+## D79 — No stale fields/rows on view switch, rt=stats (R11-LOADING)
+- Rows are tagged with the data view they were read for (`viewDataKey` = table + column mapping); a mismatch hides them (`rowsAreStale`). Fields are hidden while `fieldsFor` differs from the active table. A same-view refresh keeps its rows and overlay as before.
+- `rt` is in the tab state (`STATE_PARAMS`) but not in `SHAREABLE_PARAMS`: shared links open on Documents.
+
+Deferred: - Patterns tab does not exist; nothing to remember.
+
+## D78 — OTel/Generic data view type (R11-DATAVIEW)
+- No new stored field: `isOtel` = preset is not Generic; editing infers the preset (OTel + SpanName/trace table = Traces, OTel = Logs, else Generic). Pure logic in `src/sql/viewPresets.ts`.
+
+Deferred: - Modal-level jest test; Duration/SpanId pins only apply if field discovery lists them.
+
+## D77 — Progressive row detail, sticky expand column (R11-ROWS)
+- Root cause of item 1: the single-row query (`hydrateRow`, `SELECT * ... LIMIT 1` over a 1 ms window plus equality on body/severity/service, plus the coarse partition prune) is already cheap server-side on perf_logs_50m (ORDER BY ServiceName, TimestampTime, Timestamp): with the prune ~8k-240k rows read, 13-22 ms server time, versus 1.7M-9.5M rows read without it. The perceived slowness was the panel body blocking on a spinner until the full row (and field discovery) landed, and, on a miss, the fallback `hydratePage` (`SELECT * ORDER BY ... LIMIT page OFFSET` = full scan, 50M rows, 1 GB read, ~280 ms vs ~190 ms narrow). So the fix is progressive display rather than a new query.
+- `blocked` now only waits for field discovery; `partial` (row not yet hydrated, no error) renders the narrow row plus the pending marker.
+- Item 11: leading cells use `position: sticky; left` with an opaque fill (also under hover/selected tints), z-index above cells and below popovers.
+
+Deferred: - Splitting the full row into scalar columns first and Map/JSON columns second (needs per-column type plumbing); not needed now that the grid values show at once.
+- Tables whose time column has no detected prune column still scan the service's Timestamp column for the point lookup (1.7M rows on 50M); fixing needs a per-view prune override.
+
 ## D76 — Round 6 (user list, 2026-11-23)
 
 **R6-PANELS.** - Link: `Edit in Visualize` shows for any panel with a dashboard uid and panel id (Grafana cannot disable a link). Panels with `observeVisualize` keep the old link (state in the URL). Others get `pi=<token>` (apply) which Visualize rewrites to `pi=<token>.k` after writing `ds`, `lens`, `q`, `filters` once; a reload keeps `.k`, re-runs the analysis for the warning and leaves the URL alone.
