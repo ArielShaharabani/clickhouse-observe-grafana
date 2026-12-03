@@ -505,3 +505,40 @@ describe('useFieldDiscovery — unmount (R5-TABS)', () => {
     expect(mockRunQueryRows.mock.calls.some(([o]) => o.sql.includes('.keys AS ks'))).toBe(false);
   });
 });
+
+describe('useFieldDiscovery — per-column JSON publish (R11 lens save)', () => {
+  beforeEach(() => {
+    mockRunQueryRows.mockReset();
+  });
+
+  it('publishes one JSON column complete list while another column and the Map keys are still loading', async () => {
+    let releaseB: () => void = () => {};
+    const gateB = new Promise<void>((r) => (releaseB = r));
+    mockRunQueryRows.mockImplementation(async ({ sql }) => {
+      if (sql.includes('system.columns')) {
+        return [
+          { name: 'A', type: 'JSON' },
+          { name: 'B', type: 'JSON' },
+        ];
+      }
+      if (sql.includes('distinctJSONPathsAndTypes')) {
+        return [{ types: JSON.stringify({}) }];
+      }
+      if (sql.includes('distinctJSONPaths(A)')) {
+        return [{ paths: JSON.stringify(['a.one']) }];
+      }
+      if (sql.includes('distinctJSONPaths(B)')) {
+        await gateB;
+        return [{ paths: JSON.stringify(['b.one']) }];
+      }
+      return [];
+    });
+    const { result } = renderHook(() => useFieldDiscovery({ ...config, logsTable: 'json_percol_table' }, timeRange));
+    await waitFor(() => expect(result.current.fields.some((f) => f.jsonPath === 'a.one')).toBe(true));
+    expect(result.current.loading).toBe(true);
+    expect(result.current.fields.some((f) => f.jsonPath === 'b.one')).toBe(false);
+    releaseB();
+    await waitFor(() => expect(result.current.loading).toBe(false));
+    expect(result.current.fields.some((f) => f.jsonPath === 'b.one')).toBe(true);
+  });
+});

@@ -26,6 +26,7 @@ import { visualizeEntry } from './entry';
 import { discoverBreakdownOf, discoverColumns, discoverIntervalOf, discoverUrl, lensContextFor } from './handoff';
 import { buildLensPanel, defaultPanelTitle } from './panelExport';
 import { SaveActions } from './SaveActions';
+import { useUsedFields } from './useUsedFields';
 import { PanelImportNote } from './PanelImportNote';
 import { usePanelImport } from './usePanelImport';
 import { FilterPills } from '../components/FilterPills';
@@ -420,9 +421,16 @@ export function LensPage({ tabStrip, onTitle, onLeave }: LensPageProps = {}) {
   // Fields of the active data view.
   // No text-index lookup: Visualize's queries do not use it (one query less on every open).
   const discovery = useFieldDiscovery(config, timeRange, { textIndexes: false });
-  const { fields, loading, complete, fieldsFor } = discovery;
+  const { fields: discoveredFields, loading, complete, fieldsFor } = discovery;
   // Waits for the full path lists too: a lens on a path not listed yet must not be dropped as unknown.
   const discovering = loading || complete === false;
+  // Fields the chart uses that discovery has not listed yet (Map keys, JSON paths): known from the
+  // column types or one bounded lookup, so the chart and Save do not wait for the whole discovery.
+  const usedExtra = useUsedFields(config, timeRange, urlLens, discoveredFields, discoveryKey(config), discovering);
+  const fields = useMemo(
+    () => (usedExtra.length > 0 ? [...discoveredFields, ...usedExtra] : discoveredFields),
+    [discoveredFields, usedExtra]
+  );
   // Fields are usable only when they are this view's: right after a view switch `fields` still
   // holds the previous table's until the new discovery publishes (#16b).
   const fieldsPublished = viewSettled && fieldsFor === discoveryKey(config);
