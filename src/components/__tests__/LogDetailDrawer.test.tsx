@@ -69,11 +69,11 @@ describe('LogDetailDrawer blocking states', () => {
   // Regression coverage for the "only underscored fields show" bug: the panel body must never
   // render `row`'s narrow grid columns as if they were the complete field list — it either shows
   // real (fully hydrated + field-discovered) data, a loading state, or an error with Retry.
-  it('blocks the panel body on a spinner, not a partial field list, while detailRow is unhydrated', () => {
+  it('while detailRow is unhydrated, shows the grid values with an explicit pending marker (not a bare partial list)', () => {
     render(<LogDetailDrawer {...baseProps} detailRow={undefined} />);
 
-    expect(screen.getByText(/loading all fields/i)).toBeInTheDocument();
-    expect(screen.queryByText(TRACE_ID)).not.toBeInTheDocument();
+    expect(screen.getByTestId('doc-fields-pending')).toBeInTheDocument();
+    expect(screen.getByText(/loading remaining fields/i)).toBeInTheDocument();
   });
 
   it('blocks the panel body while field discovery is still loading, even once detailRow has landed', () => {
@@ -157,5 +157,17 @@ describe('LogDetailDrawer blocking states', () => {
     expect(screen.queryByText(/loading all fields/i)).not.toBeInTheDocument();
     expect(screen.queryByText(/field discovery failed/i)).not.toBeInTheDocument();
     expect(screen.getByText(TRACE_ID)).toBeInTheDocument();
+  });
+  // Progressive load: the grid's own values show at once while the full row is fetched.
+  it('shows the grid values and a pending skeleton while the full row is still loading', () => {
+    render(<LogDetailDrawer {...baseProps} detailRow={undefined} fieldsLoading={false} fields={[]} />);
+    expect(screen.getByText(TRACE_ID)).toBeInTheDocument();
+    expect(screen.getByTestId('doc-fields-pending')).toBeInTheDocument();
+    expect(screen.queryByText(/loading all fields/i)).not.toBeInTheDocument();
+  });
+
+  it('drops the pending skeleton once the full row has arrived', () => {
+    render(<LogDetailDrawer {...baseProps} fieldsLoading={false} fields={[]} />);
+    expect(screen.queryByTestId('doc-fields-pending')).not.toBeInTheDocument();
   });
 });

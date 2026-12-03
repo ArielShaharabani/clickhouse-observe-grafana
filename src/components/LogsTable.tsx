@@ -65,6 +65,8 @@ type CellPos = { ri: number; ci: number };
 
 /** Horizontal cell padding (both sides) — a set column width is the cell's outer width. */
 const CELL_PAD_X = 24;
+/** Width of the compare checkbox column, the left offset of the pinned expand column after it. */
+const COMPARE_COL_WIDTH = 28;
 /** Arrow-key step of a focused resize handle. */
 const RESIZE_KEY_STEP = 16;
 
@@ -545,8 +547,12 @@ export function LogsTable({
       <table className={cx(styles.table, styles.density[display.density])}>
         <thead>
           <tr>
-            {showCompare && <th className={cx(styles.th, styles.compareTh)} aria-hidden="true" />}
-            <th className={cx(styles.th, styles.expandTh)} aria-hidden="true" />
+            {showCompare && <th className={cx(styles.th, styles.compareTh, styles.stickyLead)} aria-hidden="true" />}
+            <th
+              className={cx(styles.th, styles.expandTh, styles.stickyLead)}
+              style={{ left: showCompare ? COMPARE_COL_WIDTH : 0 }}
+              aria-hidden="true"
+            />
             {columns.map((col) => {
               const isSorted = sort?.col === col.key;
               const draggable = Boolean(onMoveColumnTo);
@@ -695,7 +701,7 @@ export function LogsTable({
                   aria-selected={isSelected}
                 >
                   {showCompare && (
-                    <td className={cx(styles.td, styles.compareTd)}>
+                    <td className={cx(styles.td, styles.compareTd)} data-sticky-lead style={{ left: 0 }}>
                       <input
                         type="checkbox"
                         checked={compareSelection!.has(i)}
@@ -704,7 +710,11 @@ export function LogsTable({
                       />
                     </td>
                   )}
-                  <td className={cx(styles.td, styles.expandTd)}>
+                  <td
+                    className={cx(styles.td, styles.expandTd)}
+                    data-sticky-lead
+                    style={{ left: showCompare ? COMPARE_COL_WIDTH : 0 }}
+                  >
                     <button
                       className={styles.expandBtn}
                       data-expand-row={i}
@@ -969,22 +979,34 @@ const getStyles = (theme: GrafanaTheme2) => ({
     color: ${theme.colors.text.disabled};
     cursor: grab;
   `,
+  /** The leading compare / expand-row header cells stay pinned at the left edge of the scrolling
+   *  grid (above every scrolled-under cell), so the expand control is reachable at any width. */
+  stickyLead: css`
+    position: sticky;
+    z-index: 8;
+  `,
   expandTh: css`
+    box-sizing: border-box;
     width: 24px;
+    min-width: 24px;
     padding-left: ${theme.spacing(1)};
     padding-right: 0;
   `,
   expandTd: css`
+    box-sizing: border-box;
     width: 24px;
     padding-left: ${theme.spacing(1)};
     padding-right: 0;
   `,
   compareTh: css`
+    box-sizing: border-box;
     width: 28px;
+    min-width: 28px;
     padding-left: ${theme.spacing(1)};
     padding-right: 0;
   `,
   compareTd: css`
+    box-sizing: border-box;
     width: 28px;
     padding-left: ${theme.spacing(1)};
     padding-right: 0;
@@ -1075,12 +1097,26 @@ const getStyles = (theme: GrafanaTheme2) => ({
     transition: background-color 150ms ease;
     &:nth-of-type(even) { background: ${theme.colors.background.secondary}; }
     &:hover { background: ${theme.colors.action.hover}; }
+    /* Pinned leading cells (expand / compare) need an opaque fill of their own — the row's
+       translucent tints would otherwise let scrolled-under cells show through. */
+    & > td[data-sticky-lead] {
+      position: sticky;
+      z-index: 4;
+      background-color: ${theme.colors.background.primary};
+    }
+    &:nth-of-type(even) > td[data-sticky-lead] { background-color: ${theme.colors.background.secondary}; }
+    &:hover > td[data-sticky-lead] {
+      background-image: linear-gradient(${theme.colors.action.hover}, ${theme.colors.action.hover});
+    }
     @media (prefers-reduced-motion: reduce) {
       transition: none;
     }
   `,
   trSelected: css`
     background: ${theme.colors.action.selected} !important;
+    & > td[data-sticky-lead] {
+      background-image: linear-gradient(${theme.colors.action.selected}, ${theme.colors.action.selected});
+    }
   `,
   /** The anchor of the surrounding-documents page: its own colour on every row (even rows' zebra
    *  and hover included) plus an accent bar, like Kibana's highlighted anchor. */
