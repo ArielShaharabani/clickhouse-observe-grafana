@@ -298,3 +298,11 @@ test('pills with a missing or non-numeric range bound match nothing and raise no
     await expect(page.getByText(/Code: \d+|SYNTAX_ERROR|Cannot parse/)).toHaveCount(0);
   }
 });
+
+test('an integer field rejects a decimal, negative or non-numeric value (inline error, Add disabled)', async ({ page }) => {
+  const logs = new LogsPage(page);
+  await logs.open();
+  await build(page, 'SeverityNumber', 'is', '1.5');
+  await expect(page.getByTestId('filter-error')).toContainText('"1.5" is not a whole number');
+  await expect(page.getByRole('button', { name: 'Add filter', exact: true }).last()).toBeDisabled();
+});

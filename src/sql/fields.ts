@@ -1,5 +1,5 @@
 import { SourceConfig } from '../types';
-import { FieldModel } from './fieldModel';
+import { FieldModel, IntSpec, integerSpec } from './fieldModel';
 import type { TextIndexInfo } from './textIndex';
 import { looksLikeMapAccessor, quoteString } from './queryBuilder';
 
@@ -14,6 +14,8 @@ export interface ResolvedField {
   dynamic?: boolean;
   /** True for a whole native JSON column (not one of its paths). */
   jsonContainer?: boolean;
+  /** Set when the field's ClickHouse type is an integer: a non-integer literal must never be compared to it directly. */
+  integer?: IntSpec;
 }
 
 /**
@@ -103,6 +105,10 @@ function resolvedOf(field: FieldModel, config: SourceConfig): ResolvedField {
   }
   if (field.source === 'column' && field.type === 'json') {
     out.jsonContainer = true;
+  }
+  const integer = integerSpec(field.rawType);
+  if (integer && !out.array) {
+    out.integer = integer;
   }
   return out;
 }

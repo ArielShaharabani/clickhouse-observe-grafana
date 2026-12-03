@@ -63,3 +63,20 @@ test('Visualize: an exact metric has no approximation note', async ({ page }) =>
   await expect(viz.chart).toBeVisible({ timeout: 30_000 });
   await expect(page.getByTestId('lens-approx-note')).toHaveCount(0);
 });
+
+test('the "Still running" chip does not cover the Refresh control: Refresh still restarts the query', async ({ page }) => {
+  const logs = new LogsPage(page);
+  await logs.open();
+  await expect(page.getByTestId('query-progress-bar')).toHaveCount(0, { timeout: 30_000 });
+  await slowQueries(page, 20_000);
+  const refresh = page.getByRole('button', { name: 'Refresh', exact: true }).first();
+  await refresh.click();
+  const chip = page.getByTestId('query-progress-slow');
+  await expect(chip).toContainText('Still running', { timeout: 10_000 });
+  const a = await chip.boundingBox();
+  const b = await refresh.boundingBox();
+  expect(a && b && !(a.x < b.x + b.width && a.x + a.width > b.x && a.y < b.y + b.height && a.y + a.height > b.y)).toBe(true);
+  await refresh.click({ timeout: 5_000 });
+  // The click reached the button (no overlay) and re-ran the query.
+  await expect(page.getByTestId('query-progress-bar')).toBeVisible();
+});

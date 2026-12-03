@@ -22,6 +22,8 @@ import {
   listPredicate,
   nullLhs,
   numericLhs,
+  integerCompareSpec,
+  integerEqualsPredicate,
 } from '../fieldPredicates';
 
 export function kqlToSql(node: KqlNode, config: SourceConfig, index?: FieldIndex): string {
@@ -137,7 +139,8 @@ function valueSql(node: KqlIs, sqlExpr: string, kind: FieldKind, index?: FieldIn
     if (kind === 'text') {
       return phraseMatch(maybeQuote(sqlExpr), val);
     }
-    return `${equalsLhs(maybeQuote(sqlExpr), resolved)} = ${quoteString(val)}`;
+    const intPhrase = integerEquals(maybeQuote(sqlExpr), resolved, val);
+    return intPhrase ?? `${equalsLhs(maybeQuote(sqlExpr), resolved)} = ${quoteString(val)}`;
   }
 
   // Unquoted text column → substring contains (full-text behaviour).
@@ -153,7 +156,13 @@ function valueSql(node: KqlIs, sqlExpr: string, kind: FieldKind, index?: FieldIn
     // A typed scalar JSON subcolumn compares as text, so true/false stay quoted literals.
     return val === 'null' ? `${nullLhs(col, resolved)} IS NULL` : `${equalsLhs(col, resolved)} = ${quoteString(val)}`;
   }
-  return equalsSql(col, val);
+  return integerEquals(col, resolved, val) ?? equalsSql(col, val);
+}
+
+/** `field:1.5` on an integer column: compared as Float64 (a decimal string fails to parse as an integer). */
+function integerEquals(col: string, resolved: ResolvedField | undefined, val: string): string | undefined {
+  const spec = integerCompareSpec(col, resolved);
+  return spec && val !== 'null' ? integerEqualsPredicate(col, spec, [val]) : undefined;
 }
 
 function equalsSql(sqlExpr: string, value: string): string {
