@@ -297,7 +297,10 @@ export function LogDetailDrawer({
   // ready to show real data. fieldsLoading blocks too: Map/JSON columns can't be told apart from
   // plain columns (see jsonColumns/mapColumns below) until discovery finishes, so blocking only on
   // detailRow would flash unflattened attribute blobs for a moment on every fresh page load.
-  const blocked = !detailRow || Boolean(fieldsLoading);
+  const blocked = Boolean(fieldsLoading);
+  // Progressive load: until the full row arrives the body shows the grid's own values at once, with
+  // skeleton rows for the fields still pending (the header and these values never wait on it).
+  const partial = !detailRow && !detailError;
   // A discovery error only blocks the document when no field is known at all (the columns query
   // failed). After a partial failure (one JSON column's path lookup) the columns, and so every
   // Map / JSON column's type, are known: the document renders, its JSON flattened from the row.
@@ -591,6 +594,7 @@ export function LogDetailDrawer({
       ) : activeTab === 'json' ? (
         <div className={styles.jsonWrap}>
           <JsonTree data={jsonRow} defaultExpanded={jsonExpandedPaths} />
+          {partial && <PendingFields styles={styles} />}
         </div>
       ) : (
         <div className={styles.content}>
@@ -648,6 +652,7 @@ export function LogDetailDrawer({
                 </div>
                 <div className={styles.attrList}>
                   {pageRows.map((r) => renderAttrRow(r.key, r.value, r.sqlExpr, r.type))}
+                  {partial && <PendingFields styles={styles} />}
                 </div>
                 {numberOfPages > 1 && (
                   <div className={styles.fieldsPagination}>
@@ -665,6 +670,23 @@ export function LogDetailDrawer({
         </div>
       )}
       </div>
+    </div>
+  );
+}
+
+/** Skeleton rows + status line for the fields of the open document that are still loading. */
+function PendingFields({ styles }: { styles: ReturnType<typeof getStyles> }) {
+  return (
+    <div data-testid="doc-fields-pending" role="status" aria-label="Loading remaining fields">
+      {[0, 1, 2].map((i) => (
+        <div key={i} className={styles.pendingRow} aria-hidden="true">
+          <span className={styles.pendingBar} style={{ width: 90 + i * 20 }} />
+          <span className={styles.pendingBar} style={{ width: 200 - i * 30 }} />
+        </div>
+      ))}
+      <span className={styles.loadingLabel}>
+        <Spinner inline size="sm" /> Loading remaining fields…
+      </span>
     </div>
   );
 }
@@ -715,6 +737,25 @@ const getStyles = (theme: GrafanaTheme2) => ({
   `,
   retryRow: css`
     margin-top: ${theme.spacing(1)};
+  `,
+  pendingRow: css`
+    display: flex;
+    gap: ${theme.spacing(2)};
+    padding: ${theme.spacing(0.75)} ${theme.spacing(1.5)};
+  `,
+  pendingBar: css`
+    height: 12px;
+    border-radius: ${theme.shape.radius.default};
+    background: ${theme.colors.action.hover};
+    animation: pendingPulse 1.2s ease-in-out infinite;
+    @keyframes pendingPulse {
+      50% {
+        opacity: 0.4;
+      }
+    }
+    @media (prefers-reduced-motion: reduce) {
+      animation: none;
+    }
   `,
   loadingLabel: css`
     font-size: ${theme.typography.body.fontSize};

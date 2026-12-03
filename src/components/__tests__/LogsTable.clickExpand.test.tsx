@@ -104,3 +104,10 @@ describe('Click to expand hint', () => {
     expect(screen.queryByTestId('cell-expand-hint')).toBeNull();
   });
 });
+
+it('the expand-row button sits in a pinned leading cell, so a horizontal scroll never hides it', () => {
+  setup();
+  const btn = document.querySelector('[data-expand-row="0"]') as HTMLElement;
+  expect(btn.closest('td')).toHaveAttribute('data-sticky-lead');
+  expect(screen.getAllByRole('button', { name: 'Open detail' })).toHaveLength(rows.length);
+});
