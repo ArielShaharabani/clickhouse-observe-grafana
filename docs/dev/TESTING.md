@@ -592,3 +592,33 @@ Full jest after the dependency update: 143 suites, 1957 tests green. After the c
 - e2e disc-search-03 (language section removed), disc-nav-01 / r5-tabs unchanged expectations: not run (coordinator).
 
 e2e: r6-view-switch, r6-remove-y, r6-timezone, r6-popovers, r6-panels, disc-nav-01.
+
+### R11-ROWS (PR 88)
+| Case | Status |
+| --- | --- |
+
+### R11-DATAVIEW (PR 88)
+| Case | Status |
+| --- | --- |
+
+### R11-LOADING (PR 88)
+| Case | Status |
+| --- | --- |
+
+### R11-FILTERS (PR 88)
+| Case | Status |
+| --- | --- |
+
+### R11-LENS (PR 88)
+| Case | Status |
+| --- | --- |
+
+### R11-FIELDSTATS (PR 88)
+| Case | Status |
+| --- | --- |
+| tests/features/disc-fieldstats-01.spec.ts | run on port 3045 |
+
+### R11-FIELDSPERF (PR 88)
+| Case | Status |
+| --- | --- |
+
