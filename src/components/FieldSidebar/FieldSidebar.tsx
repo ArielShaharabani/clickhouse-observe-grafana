@@ -257,6 +257,7 @@ export function FieldSidebar({
 
       <section className={styles.availableSection} aria-label="Available fields">
         {groupHeader('available', 'Available fields', unselected.length, 'All other fields in this table')}
+        {loading && fields.length === 0 && <div className={styles.empty}>Loading fields…</div>}
         {!loading && fields.length === 0 && <div className={styles.empty}>No fields discovered yet</div>}
         {!loading && fields.length > 0 && selected.length + popular.length + unselected.length === 0 && (
           <div className={styles.empty}>No fields match</div>

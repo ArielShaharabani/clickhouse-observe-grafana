@@ -33,6 +33,8 @@ export interface DecodedLogsUrlState {
   refresh?: string;
   /** Id of the saved search this view was opened from (`ss`); absent once the query is changed. */
   savedSearchId?: string;
+  /** Results view (`rt`): only the non-default 'fieldStats' is encoded, so the view is per session tab. */
+  resultsTab?: 'fieldStats';
   // traceId/dsUid: inbound-only fields carried by a trace->logs deep link from Grafana Explore's
   // ClickHouse trace view (see data/traceToLogsLink.ts) — a `traceId`/`dsUid` filter pill isn't
   // something a colleague reproduces by copying a Logs Explorer URL, so unlike every other field
@@ -57,6 +59,8 @@ export interface EncodeLogsUrlStateInput {
   refresh?: string;
   /** The open saved search, if any. */
   savedSearchId?: string;
+  /** Omitted for the default Documents view. */
+  resultsTab?: 'documents' | 'fieldStats';
 }
 
 /** A Grafana-style refresh interval ('5s', '1m', '2h', '1d'), at least 5 seconds. URL input is
@@ -111,6 +115,9 @@ export function encodeLogsState(state: EncodeLogsUrlStateInput): URLSearchParams
   }
   if (isSavedSearchId(state.savedSearchId)) {
     sp.set('ss', state.savedSearchId);
+  }
+  if (state.resultsTab === 'fieldStats') {
+    sp.set('rt', 'stats');
   }
   return sp;
 }
@@ -223,6 +230,10 @@ export function decodeLogsState(searchParams: URLSearchParams): DecodedLogsUrlSt
   const ss = searchParams.get('ss');
   if (isSavedSearchId(ss)) {
     result.savedSearchId = ss;
+  }
+
+  if (searchParams.get('rt') === 'stats') {
+    result.resultsTab = 'fieldStats';
   }
 
   const traceId = searchParams.get('traceId');

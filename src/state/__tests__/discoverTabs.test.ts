@@ -21,6 +21,12 @@ import {
 const params = (o: Record<string, string>) => new URLSearchParams(o).toString();
 
 describe('sanitizeTabParams', () => {
+  it('keeps the Field statistics view of a tab and drops unknown rt values', () => {
+    expect(new URLSearchParams(sanitizeTabParams(params({ q: 'a', rt: 'stats' }))).get('rt')).toBe('stats');
+    expect(new URLSearchParams(sanitizeTabParams(params({ q: 'a', rt: 'x' }))).has('rt')).toBe(false);
+  });
+
+
   it('round-trips a normal Discover state', () => {
     const raw = params({ q: 'service:api', from: 'now-1h', to: 'now', ds: 'v1', interval: 'minute', bd: 'severity' });
     const sp = new URLSearchParams(sanitizeTabParams(raw, ['v1']));
