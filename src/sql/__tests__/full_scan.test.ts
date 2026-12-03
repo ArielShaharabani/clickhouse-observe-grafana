@@ -8,7 +8,7 @@ import {
   scanCompleteness,
   STATS_SCAN_BUDGET,
 } from '../fullScan';
-import { buildFieldStatsFullScanQuery, parseFieldStatsFullScanRow, rebinHistogram } from '../fieldStats';
+import { buildFieldStatsFullScanQuery, parseFieldStatsFullScanRow } from '../fieldStats';
 import { withSettings } from '../settings';
 import { mergeValueLists } from '../kql/_values';
 import { SourceConfig } from '../../types';
@@ -152,13 +152,15 @@ describe('buildFieldStatsFullScanQuery', () => {
     expect(sql).not.toContain('groupArray');
     expect(sql).toContain("topKIf(10, 1000, 'counts')(assumeNotNull(v0)");
     expect(sql).toContain('uniqIf(v0,');
-    expect(sql).toContain('histogramIf(20)');
+    expect(sql).not.toContain('histogram');
+    expect(sql).toContain('avgIf(');
+    expect(sql).toContain('quantileIf(0.99)');
     expect(sql).toContain('quantileIf(0.5)');
     expect(sql).toContain('max_execution_time = 10');
     expect(sql).toContain('max_rows_to_read = 20000000');
     expect(sql).toContain("read_overflow_mode = 'break'");
-    expect(sql).not.toContain('AS hg0');
-    expect(sql).toContain('AS hg1');
+    expect(sql).not.toContain('AS avg0');
+    expect(sql).toContain('AS avg1');
   });
 });
 
@@ -167,7 +169,7 @@ describe('parseFieldStatsFullScanRow', () => {
     { sqlExpr: 'a', numeric: false },
     { sqlExpr: 'b', numeric: true },
   ];
-  it('maps topK results and re-bins the histogram', () => {
+  it('maps topK results and the numeric summary', () => {
     const [a, b] = parseFieldStatsFullScanRow(
       {
         total: 100,
@@ -185,10 +187,10 @@ describe('parseFieldStatsFullScanRow', () => {
         lo1: 0,
         hi1: 10,
         med1: 5,
-        hg1: [
-          [0, 5, 50],
-          [5, 10, 50],
-        ],
+        avg1: 4.5,
+        pl1: 0,
+        ph1: 10,
+        int1: 0,
       },
       targets
     );
@@ -203,14 +205,7 @@ describe('parseFieldStatsFullScanRow', () => {
     });
     expect(a.approximate).toBeUndefined();
     expect(b.approximate).toBe(true);
-    expect(b.numeric?.buckets).toEqual([10, 10, 10, 10, 10, 10, 10, 10, 10, 10]);
-  });
-});
-
-describe('rebinHistogram', () => {
-  it('puts a zero-width bin in its bucket and handles a constant field', () => {
-    expect(rebinHistogram([[3, 3, 7]], 0, 10)[3]).toBe(7);
-    expect(rebinHistogram([[4, 4, 5]], 4, 4)).toEqual([5, 0, 0, 0, 0, 0, 0, 0, 0, 0]);
+    expect(b.numeric).toMatchObject({ avg: 4.5, p99: 10, integer: false });
   });
 });
 

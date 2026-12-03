@@ -48,7 +48,13 @@ const row = {
   lo0: 5,
   hi0: 17,
   med0: 9,
-  bk0: [487, 0, 0, 3483, 0, 0, 792, 0, 0, 238],
+  avg0: 9.66,
+  pl0: 5,
+  ph0: 17,
+  int0: 1,
+  // Bars query: slot k = value 4 + k (one bar per integer 5..17).
+  bk0: [1, 5, 9, 13],
+  bc0: [487, 3483, 792, 238],
   d1: 5000,
   u1: 4,
   tv1: ['info', 'warn', 'debug', 'error'],
@@ -80,7 +86,7 @@ it('profiles all listed fields in one batch query, sorted by name, containers ex
   mockRun.mockResolvedValue([row]);
   renderTab([sev, attrs, num]);
   expect(await screen.findAllByText('5,000 (100%)')).toHaveLength(2);
-  expect(mockRun).toHaveBeenCalledTimes(1);
+  expect(mockRun).toHaveBeenCalledTimes(2); // summary + exact distribution bars
   const { sql, op } = mockRun.mock.calls[0][0];
   expect(op).toBe('fieldStats');
   expect(sql).toContain('toString(SeverityNumber) AS v0');
@@ -98,9 +104,12 @@ it('expanded row: document stats, numeric summary, top values with filter action
   await screen.findAllByText('5,000 (100%)');
   fireEvent.click(screen.getByRole('button', { name: 'Expand SeverityNumber' }));
   const panel = screen.getByTestId('field-stats-expanded-SeverityNumber');
+  expect(panel).toHaveTextContent('average9.66');
   expect(panel).toHaveTextContent('median9');
   expect(panel).toHaveTextContent('3,483 (69.7%)');
-  expect(screen.getByLabelText('5 to 6.2: 487 records')).toBeInTheDocument();
+  expect(screen.getByLabelText('5: 487 records')).toBeInTheDocument();
+  expect(screen.getByLabelText('9: 3483 records')).toBeInTheDocument();
+  expect(screen.getByTestId('field-stats-histogram')).toBeInTheDocument();
   fireEvent.click(screen.getByRole('button', { name: 'Filter for SeverityNumber: 9' }));
   expect(onAddFilter).toHaveBeenCalledWith(expect.objectContaining({ field: 'SeverityNumber', value: '9' }));
 });
@@ -120,8 +129,8 @@ it('eye toggle hides the distributions column; name filter narrows and requeries
   expect(screen.queryByText('Distributions', { selector: 'th' })).not.toBeInTheDocument();
   mockRun.mockResolvedValue([{ total: 5000, d0: 5000, u0: 4, tv0: [], tc0: [] }]);
   fireEvent.change(screen.getByLabelText('Filter fields by name'), { target: { value: 'text' } });
-  await waitFor(() => expect(mockRun).toHaveBeenCalledTimes(2));
-  expect(mockRun.mock.calls[1][0].sql).not.toContain('SeverityNumber');
+  await waitFor(() => expect(mockRun).toHaveBeenCalledTimes(3));
+  expect(mockRun.mock.calls[2][0].sql).not.toContain('SeverityNumber');
   expect(screen.queryByText('SeverityNumber')).not.toBeInTheDocument();
 });
 
@@ -205,4 +214,60 @@ it('R5-JSON: a missing JSON path counts as absent, not as a blank value', async 
   renderTab([path]);
   await waitFor(() => expect(mockRun).toHaveBeenCalled());
   expect(mockRun.mock.calls[0][0].sql).toContain("ifNull(toString(Payload.request.ms.:Int64), '') AS v0");
+});
+
+describe('R11: per-field accurate distribution', () => {
+  const scanRow = { ...row, total: 41520, d0: 41520, d1: 41520, te0: 0, te1: 0, frac0: 0 };
+  const isScan = (sql: string) => sql.includes('topKIf');
+
+  function answer(opts: { hang?: boolean } = {}) {
+    const signals: Array<AbortSignal | undefined> = [];
+    mockRun.mockImplementation(({ sql, signal }) => {
+      if (sql.startsWith('EXPLAIN ESTIMATE')) {
+        return Promise.resolve([{ rows: 41520 }]);
+      }
+      if (isScan(sql) && opts.hang) {
+        signals.push(signal);
+        return new Promise(() => {});
+      }
+      return Promise.resolve([isScan(sql) ? scanRow : row]);
+    });
+    return signals;
+  }
+
+  it('shows the sampled mode and re-runs only that field without a sample', async () => {
+    answer();
+    renderTab([sev, num]);
+    await screen.findAllByText('5,000 (100%)');
+    fireEvent.click(screen.getByRole('button', { name: 'Expand SeverityNumber' }));
+    const mode = screen.getByTestId('field-stats-mode-SeverityNumber');
+    expect(mode).toHaveTextContent('Sampled: 5,000 documents');
+    fireEvent.click(screen.getByRole('button', { name: 'Compute SeverityNumber on all documents' }));
+    await waitFor(() => expect(mode).toHaveTextContent('Accurate: Scanned 41,520 records'));
+    const scanCalls = mockRun.mock.calls.map((c) => c[0].sql).filter(isScan);
+    expect(scanCalls).toHaveLength(1);
+    expect(scanCalls[0]).toContain('SeverityNumber');
+    expect(scanCalls[0]).not.toContain('SeverityText');
+    expect(scanCalls[0]).not.toContain('LIMIT 5000');
+    // The other field keeps its sample numbers; this one is tagged.
+    expect(screen.getByText('all docs')).toBeInTheDocument();
+    expect(screen.getByTestId('field-stats-row-SeverityText')).toHaveTextContent('5,000 (100%)');
+    expect(screen.getByTestId('field-stats-row-SeverityNumber')).toHaveTextContent('41,520 (100%)');
+    fireEvent.click(screen.getByRole('button', { name: 'Back to sample for SeverityNumber' }));
+    expect(mode).toHaveTextContent('Sampled: 5,000 documents');
+    expect(screen.queryByText('all docs')).not.toBeInTheDocument();
+  });
+
+  it('shows progress and cancel aborts the request', async () => {
+    const signals = answer({ hang: true });
+    renderTab([sev, num]);
+    await screen.findAllByText('5,000 (100%)');
+    fireEvent.click(screen.getByRole('button', { name: 'Expand SeverityNumber' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Compute SeverityNumber on all documents' }));
+    expect(screen.getByText('Computing on all documents…')).toBeInTheDocument();
+    await waitFor(() => expect(signals).toHaveLength(1));
+    fireEvent.click(screen.getByRole('button', { name: 'Cancel accurate distribution for SeverityNumber' }));
+    expect(signals[0]?.aborted).toBe(true);
+    expect(screen.getByTestId('field-stats-mode-SeverityNumber')).toHaveTextContent('Sampled: 5,000 documents');
+  });
 });

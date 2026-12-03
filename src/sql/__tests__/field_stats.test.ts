@@ -34,7 +34,11 @@ describe('buildFieldStatsBatchQuery', () => {
 
   it('adds numeric summary columns only for numeric fields', () => {
     expect(sql).toContain('AS a1');
-    expect(sql).toContain('AS bk1');
+    expect(sql).toContain('AS avg1');
+    expect(sql).toContain('AS pl1');
+    expect(sql).toContain('AS int1');
+    expect(sql).toContain('isFinite(');
+    expect(sql).not.toContain('AS avg0');
     expect(sql).not.toContain('AS a0');
   });
 
@@ -76,7 +80,10 @@ describe('parseFieldStatsRow', () => {
         lo1: 9,
         hi1: 9,
         med1: 9,
-        bk1: '[10,0,0,0,0,0,0,0,0,0]',
+        avg1: 9,
+        pl1: 9,
+        ph1: 9,
+        int1: 1,
       },
       targets
     );
@@ -90,12 +97,12 @@ describe('parseFieldStatsRow', () => {
       ],
     });
     expect(num.top).toEqual([{ value: '9', count: 10 }]);
-    expect(num.numeric).toEqual({ count: 10, min: 9, max: 9, median: 9, buckets: [10, 0, 0, 0, 0, 0, 0, 0, 0, 0] });
+    expect(num.numeric).toEqual({ count: 10, min: 9, max: 9, median: 9, avg: 9, p01: 9, p99: 9, integer: true });
   });
 
-  it('no numeric values -> empty buckets; no row -> zeros', () => {
-    const [, num] = parseFieldStatsRow({ total: 3, d1: 0, u1: 0, tv1: [], tc1: [], nn1: 0, bk1: [] }, targets);
-    expect(num.numeric?.buckets).toEqual([]);
+  it('no numeric values -> count 0; no row -> zeros', () => {
+    const [, num] = parseFieldStatsRow({ total: 3, d1: 0, u1: 0, tv1: [], tc1: [], nn1: 0 }, targets);
+    expect(num.numeric?.count).toBe(0);
     expect(parseFieldStatsRow(undefined, targets)[0]).toEqual({ sampled: 0, docs: 0, distinct: 0, top: [] });
   });
 });
