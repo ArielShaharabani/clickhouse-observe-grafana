@@ -27,6 +27,7 @@ import { decodeLogsState } from '../../data/urlState';
 import { getRememberedView, rememberView, resolveTraceLanding, TraceLanding } from '../../data/traceViewChoice';
 import { TraceViewPickerModal } from '../TraceViewPickerModal';
 import { loadPruneHint, pruneHintKey, savePruneHint } from '../../data/pruneHints';
+import { useRowIdSupport } from '../../data/rowIdSupport';
 import { cleanDefaultTimeRange, DefaultTimeRangeContext } from '../../utils/defaultTimeRange';
 
 // Visualize is its own chunk: Discover users never pay for it.
@@ -208,25 +209,33 @@ function App(props: AppRootProps<AppJsonData>) {
   const [pruneWaitOver, setPruneWaitOver] = useState(false);
   const pruneKnown =
     saved === '-' || prune !== undefined || !pruneLoading || !rawSourceConfig.datasourceUid || !rawSourceConfig.columns.timestamp;
+  // Row-id columns (sql/rowId.ts) for the detail drawer's lookup by id: the list query selects them,
+  // so a first visit waits for this one `system.tables` lookup too (it runs beside the columns one).
+  const rowId = useRowIdSupport(rawSourceConfig);
+  const rowIdKnown = rowId !== undefined;
   useEffect(() => {
     if (pruneWaitOver) {
       return;
     }
-    const t = window.setTimeout(() => setPruneWaitOver(true), pruneKnown ? 0 : PRUNE_WAIT_MS);
+    const t = window.setTimeout(() => setPruneWaitOver(true), pruneKnown && rowIdKnown ? 0 : PRUNE_WAIT_MS);
     return () => window.clearTimeout(t);
-  }, [pruneKnown, pruneWaitOver]);
-  const pagesReady = pruneKnown || pruneWaitOver;
-  const sourceConfig: SourceConfig = useMemo(
-    () =>
-      pruneColumn === rawSourceConfig.columns.partitionTimestamp && pruneWiden === undefined
+  }, [pruneKnown, rowIdKnown, pruneWaitOver]);
+  const pagesReady = (pruneKnown && rowIdKnown) || pruneWaitOver;
+  const rowIdShard = rowId?.shard;
+  const rowIdBlock = rowId?.block;
+  const sourceConfig: SourceConfig = useMemo(() => {
+    const withRowId: SourceConfig =
+      rowIdShard === undefined || rowIdBlock === undefined
         ? rawSourceConfig
-        : {
-            ...rawSourceConfig,
-            pruneWidenSeconds: pruneWiden,
-            columns: { ...rawSourceConfig.columns, partitionTimestamp: pruneColumn },
-          },
-    [rawSourceConfig, pruneColumn, pruneWiden]
-  );
+        : { ...rawSourceConfig, rowId: { shard: rowIdShard, block: rowIdBlock } };
+    return pruneColumn === rawSourceConfig.columns.partitionTimestamp && pruneWiden === undefined
+      ? withRowId
+      : {
+          ...withRowId,
+          pruneWidenSeconds: pruneWiden,
+          columns: { ...rawSourceConfig.columns, partitionTimestamp: pruneColumn },
+        };
+  }, [rawSourceConfig, pruneColumn, pruneWiden, rowIdShard, rowIdBlock]);
 
   // Diagnostics' server-side enrichment tier (see diag/autoEnrich.ts) is wired once here, at the
   // top of the app, rather than inside LogsExplorer — capture must happen regardless of which page

@@ -11,6 +11,7 @@ import { LogRow, SourceConfig } from '../types';
 import { formatTimestamp } from './LogsTable';
 import { useTimeZoneSettings } from '../utils/timeZone';
 import { CORE_ALIAS } from '../sql/queryBuilder';
+import { isRowIdAlias } from '../sql/rowId';
 
 interface CompareLogsModalProps {
   rows: LogRow[];
@@ -43,7 +44,7 @@ export function CompareLogsModal({ rows, config, onDismiss }: CompareLogsModalPr
     const keys = new Set<string>();
     for (const row of rows) {
       for (const k of Object.keys(row)) {
-        if (k) {
+        if (k && !isRowIdAlias(k)) {
           keys.add(k);
         }
       }

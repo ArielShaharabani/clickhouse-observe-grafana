@@ -10,6 +10,10 @@ Versions track the plugin's release history. `Unreleased` collects commits not y
 
 ---
 
+## [0.84.0] — 2026-12-08
+
+- Discover: Expand row fetches the document by its ClickHouse row id instead of scanning a 1 ms timestamp window. The grid query also selects `_part` + `_part_offset` (plus `_shard_num` on Distributed tables, and the merge-stable `_block_number` + `_block_offset` when the table has `enable_block_number_column` / `enable_block_offset_column`), and the lookup reads one granule: on a 50M-row table, 8,192 rows read instead of 10M (about 1/100 of the bytes). Each id lookup also checks the row's timestamp/body/severity/service, so after a background merge moves the row it finds nothing and falls back to the block id, then the timestamp lookup. Views and non-MergeTree tables keep the timestamp lookup. The table engine is read once from `system.tables` and remembered per browser.
+
 ## [0.83.1] — 2026-12-03
 
 - Create/Edit data view: a table with no Date/DateTime column defaults its time field to "No time field", so the view can be saved right away (still changeable). Tables that have one keep the explicit choice; Save stays disabled until a time field or "No time field" is picked.

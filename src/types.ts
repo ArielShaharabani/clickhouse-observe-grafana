@@ -49,9 +49,20 @@ export const EMPTY_COLUMN_MAPPING: ColumnMapping = {
  */
 export type TimestampFormat = 'native' | 'epoch_s' | 'epoch_ms' | 'epoch_us' | 'epoch_ns' | 'string';
 
+/** Row id columns a table offers (see sql/rowId.ts): every MergeTree table has `_part` +
+ *  `_part_offset`; `shard` adds `_shard_num` (Distributed); `block` adds the merge-stable
+ *  `_block_number` + `_block_offset` (table settings enable_block_number/offset_column). */
+export interface RowIdSupport {
+  shard: boolean;
+  block: boolean;
+}
+
 export interface SourceConfig {
   /** Runtime only (App.tsx): widening of the `columns.partitionTimestamp` predicate, see sql/pruneColumn.ts. */
   pruneWidenSeconds?: number;
+  /** Runtime only (App.tsx): the ClickHouse virtual columns that identify one row of this table,
+   *  so the detail drawer can fetch a row by id (see sql/rowId.ts). Unset = not a MergeTree table. */
+  rowId?: RowIdSupport;
   datasourceUid: string;
   database: string;
   logsTable: string;

@@ -32,7 +32,7 @@ import { useAbortOnUnmount } from '../data/abortOnUnmount';
 import { fetchNewestFirst, isNewestFirstSort, narrowTimeRange } from '../data/windowedSearch';
 import { startAction } from '../diag/tracer';
 import { SpanHandle } from '../diag/types';
-import { buildCountQuery, buildLogsQuery, buildLogDetailQuery, buildVolumeQuery, resolveVolumeBreakdown, logRowKey } from '../sql/queryBuilder';
+import { buildCountQuery, buildLogsQuery, buildLogDetailQueries, buildVolumeQuery, resolveVolumeBreakdown, logRowKey } from '../sql/queryBuilder';
 import { buildFieldIndex } from '../sql/fields';
 import { isConvertedTimestamp } from '../sql/timeExpr';
 import { addFilterPill, makeFilter, sanitizeFilterPills } from '../sql/filters';
@@ -767,7 +767,7 @@ export function LogsExplorer({ tabId, tabStrip, onTitle }: LogsExplorerProps = {
       // the user wrote runs as-is, and the drawer reads straight off those rows, same as before.
       const sql = fetchState.useRawSql
         ? fetchState.rawSql || buildLogsQuery(config, stateWithCols, { limit: INITIAL_FETCH, offset: 0 }, undefined, fieldIndexRef.current)
-        : buildLogsQuery(config, stateWithCols, { limit: INITIAL_FETCH, offset: 0 }, { projection: 'grid' }, fieldIndexRef.current);
+        : buildLogsQuery(config, stateWithCols, { limit: INITIAL_FETCH, offset: 0 }, { projection: 'grid', rowIds: true }, fieldIndexRef.current);
 
       // Newest-first sort on a builder query: search the most recent window first and widen only
       // until the page is full (same rows as the single query; see data/windowedSearch.ts).
@@ -1002,7 +1002,7 @@ export function LogsExplorer({ tabId, tabStrip, onTitle }: LogsExplorerProps = {
       // those whose SQL differs from what already ran (a config-column search compiles the same).
       const nextLogs = fetchState.useRawSql
         ? fetchState.rawSql || buildLogsQuery(config, fetchState, { limit: INITIAL_FETCH, offset: 0 }, undefined, fieldIndex)
-        : buildLogsQuery(config, fetchState, { limit: INITIAL_FETCH, offset: 0 }, { projection: 'grid' }, fieldIndex);
+        : buildLogsQuery(config, fetchState, { limit: INITIAL_FETCH, offset: 0 }, { projection: 'grid', rowIds: true }, fieldIndex);
       const resolved = resolveInterval(intervalMode, timeRange);
       const nextVolume = buildVolumeQuery(
         config,
@@ -1096,10 +1096,10 @@ export function LogsExplorer({ tabId, tabStrip, onTitle }: LogsExplorerProps = {
     [config, fetchState, timeRange, pageSize, fieldIndex]
   );
 
-  // Fetches just the single row the detail drawer is open for (see buildLogDetailQuery's doc
-  // comment) — replaces hydratePage as the drawer-open fetch. hydratePage stays in use for the
-  // "Compare" action (genuinely needs several arbitrary rows) and as this function's own
-  // fallback when the point lookup can't find/build a match.
+  // Fetches just the single row the detail drawer is open for — by its row id when the table has
+  // one, else by its timestamp (see buildLogDetailQueries) — replaces hydratePage as the
+  // drawer-open fetch. hydratePage stays in use for the "Compare" action (genuinely needs several
+  // arbitrary rows) and as this function's own fallback when no point lookup finds a match.
   const hydrateRow = useCallback(
     async (targetRow: LogRow) => {
       if (queryState.useRawSql || !config.datasourceUid) {
@@ -1114,8 +1114,8 @@ export function LogsExplorer({ tabId, tabStrip, onTitle }: LogsExplorerProps = {
       setDetailLoading(true);
       setDetailError(null);
       try {
-        const sql = buildLogDetailQuery(config, targetRow, fieldIndexRef.current);
-        if (!sql) {
+        const lookups = buildLogDetailQueries(config, targetRow);
+        if (lookups.length === 0) {
           // No timestamp mapped, or the row's timestamp couldn't be parsed — fall back to the
           // whole-page fetch rather than leaving the drawer permanently unhydrated.
           const found = await hydratePage(currentPage, key);
@@ -1127,16 +1127,23 @@ export function LogsExplorer({ tabId, tabStrip, onTitle }: LogsExplorerProps = {
           }
           return;
         }
-        const fullRows = await runQueryRows({
-          datasourceUid: config.datasourceUid,
-          sql,
-          timeRange,
-          refId: 'detail-row',
-          signal: runAbortRef.current?.signal,
-          op: 'detailRow',
-        });
-        if (runRef.current !== runId) {
-          return;
+        // Cheapest first; a miss (the row's part was merged away) moves on to the next lookup.
+        let fullRows: Array<Record<string, unknown>> = [];
+        for (const sql of lookups) {
+          fullRows = await runQueryRows({
+            datasourceUid: config.datasourceUid,
+            sql,
+            timeRange,
+            refId: 'detail-row',
+            signal: runAbortRef.current?.signal,
+            op: 'detailRow',
+          });
+          if (runRef.current !== runId) {
+            return;
+          }
+          if (fullRows.length > 0) {
+            break;
+          }
         }
         if (fullRows.length === 0) {
           // Point lookup missed (millisecond-window/core-field mismatch, or the row aged out of
@@ -1553,7 +1560,7 @@ export function LogsExplorer({ tabId, tabStrip, onTitle }: LogsExplorerProps = {
           config,
           stateWithCols,
           { limit: chunkSize, offset: currentRows.length },
-          { projection: 'grid' },
+          { projection: 'grid', rowIds: true },
           fieldIndex
         );
         const chunk = await runListQuery(sql, chunkSize, fetchState, {
