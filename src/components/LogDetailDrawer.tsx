@@ -23,6 +23,7 @@ import { FieldTypeFilter } from './FieldSidebar/FieldTypeFilter';
 import { loadDocPins, saveDocPins } from '../state/docPins';
 import { ActionIconButton } from '../actions/ActionIconButton';
 import { CORE_ALIAS } from '../sql/queryBuilder';
+import { isRowIdAlias } from '../sql/rowId';
 import { formatTimestamp } from './LogsTable';
 import { useTimeZoneSettings } from '../utils/timeZone';
 import { makeColumnKey, fieldToColumn } from './FieldSidebar/FieldSidebar';
@@ -73,7 +74,8 @@ function flattenRowEntries(
 ): FlatAttrRow[] {
   const flat: FlatAttrRow[] = [];
   for (const [k, v] of Object.entries(row)) {
-    if (!k || containerCols.has(k)) {
+    // Row-id aliases (sql/rowId.ts) only exist for the point lookup — not fields of the document.
+    if (!k || containerCols.has(k) || isRowIdAlias(k)) {
       continue;
     }
     // The mapped timestamp column (and its OTel alias) renders as a raw epoch/DateTime value

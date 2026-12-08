@@ -23,6 +23,7 @@ import {
   numericLhs,
 } from './fieldPredicates';
 import { configSettingsFragments, queryTimeoutFragments, withSettings } from './settings';
+import { readRowId, rowIdSelects } from './rowId';
 import { isConvertedTimestamp, timeExpr } from './timeExpr';
 
 /**
@@ -552,6 +553,12 @@ export interface BuildLogsQueryOpts {
    * Callers that don't pass this get the historical SELECT * behavior unchanged.
    */
   projection?: 'grid' | 'full';
+  /**
+   * Grid projection only: also select the table's row id (`_part` + `_part_offset`, see
+   * sql/rowId.ts) when `config.rowId` says the table has one, so the detail drawer can fetch the
+   * row by id. Only Discover's own list queries ask for it — exports and panels don't need it.
+   */
+  rowIds?: boolean;
 }
 
 /** Maps a CORE_ALIAS name back to the real column it was standing in for, so a sort column chosen
@@ -593,7 +600,8 @@ export function buildLogsQuery(
   // arbitrary table with nothing mapped and no user-added columns would otherwise produce an
   // empty (invalid) SELECT list, so fall back to `*` in that case.
   const coreSelect = isGrid ? buildCoreSelectAliases(config) : [];
-  const gridSelect = [...coreSelect, ...extraSelect];
+  const idSelect = isGrid && opts?.rowIds ? rowIdSelects(config.rowId) : [];
+  const gridSelect = [...coreSelect, ...extraSelect, ...idSelect];
   // A converted time field (PLAN #16d) is not a real column, so a bare SELECT * row would only
   // carry the raw epoch / text value. Alias the converted value in every projection so grid and
   // hydrated rows share the same time value (logRowKey, detail panel, compare).
@@ -693,8 +701,13 @@ function coerceEpochMs(value: unknown): number | null {
  * anchor lookup. null when no timestamp is mapped or the row's timestamp can't be parsed.
  */
 function detailRowConditions(config: SourceConfig, row: Record<string, unknown>): string[] | null {
-  const c = config.columns;
-  if (!c.timestamp) {
+  const time = detailTimeConditions(config, row);
+  return time ? [...time, ...detailContentConditions(config, row)] : null;
+}
+
+/** The 1 ms window around a grid row's timestamp (+ coarse pruning); null when unmapped/unparsable. */
+function detailTimeConditions(config: SourceConfig, row: Record<string, unknown>): string[] | null {
+  if (!config.columns.timestamp) {
     return null;
   }
   const tsMs = coerceEpochMs(row[CORE_ALIAS.timestamp]);
@@ -711,6 +724,13 @@ function detailRowConditions(config: SourceConfig, row: Record<string, unknown>)
   if (coarse) {
     conditions.push(coarse);
   }
+  return conditions;
+}
+
+/** Equality on the grid row's mapped body / severity / service values. */
+function detailContentConditions(config: SourceConfig, row: Record<string, unknown>): string[] {
+  const c = config.columns;
+  const conditions: string[] = [];
   if (c.body && row[CORE_ALIAS.body] !== undefined) {
     conditions.push(`${c.body} = ${quoteString(String(row[CORE_ALIAS.body] ?? ''))}`);
   }
@@ -755,24 +775,67 @@ export function buildLogDetailQuery(
   index?: FieldIndex
 ): string {
   const conditions = detailRowConditions(config, row);
-  if (!conditions) {
-    return '';
-  }
-  const tbl = tableRef(config, config.logsTable);
   // index is accepted (not used) to keep this builder's signature interchangeable with
   // buildLogsQuery at call sites — point-match conditions above are raw core columns, never
   // Map-key/JSON-path field references that would need index resolution.
   void index;
+  return conditions ? pointLookup(config, conditions) : '';
+}
 
+function pointLookup(config: SourceConfig, conditions: string[]): string {
   return withSettings(
     [
       `SELECT *`,
-      `FROM ${tbl}`,
+      `FROM ${tableRef(config, config.logsTable)}`,
       `WHERE ${conditions.join(' AND ')}`,
       `LIMIT 1`,
     ],
     [...detailQuerySettings(config), ...configSettingsFragments(config)]
   );
+}
+
+/**
+ * The detail drawer's lookups for one grid row, cheapest first; the caller runs them in order and
+ * keeps the first that returns a row (see sql/rowId.ts):
+ *
+ *   1. by part id (`_part` + `_part_offset`, + `_shard_num` on a Distributed table) — one granule;
+ *   2. by block id (`_block_number` + `_block_offset` in `_partition_id`) — stable across merges,
+ *      only on tables that store them;
+ *   3. by the 1 ms timestamp window (buildLogDetailQuery) — the lookup used before row ids.
+ *
+ * 1 and 2 also carry the row's content conditions, so a lookup after a merge moved the row finds
+ * nothing (and the next one runs) instead of another row. Empty when none can be built (no row
+ * id, no timestamp mapped): the caller falls back to the whole-page fetch.
+ */
+export function buildLogDetailQueries(config: SourceConfig, row: Record<string, unknown>): string[] {
+  const out: string[] = [];
+  const time = detailTimeConditions(config, row);
+  const verify = [...(time ?? []), ...detailContentConditions(config, row)];
+  const id = readRowId(config.rowId, row);
+  if (id) {
+    out.push(
+      pointLookup(config, [
+        ...(id.shard !== undefined ? [`_shard_num = ${id.shard}`] : []),
+        `_part = ${quoteString(id.part)}`,
+        `_part_offset = ${id.offset}`,
+        ...verify,
+      ])
+    );
+    if (id.block) {
+      out.push(
+        pointLookup(config, [
+          `_partition_id = ${quoteString(id.block.partition)}`,
+          `_block_number = ${id.block.number}`,
+          `_block_offset = ${id.block.offset}`,
+          ...verify,
+        ])
+      );
+    }
+  }
+  if (time) {
+    out.push(pointLookup(config, verify));
+  }
+  return out;
 }
 
 export type CHIntervalUnit = 'MILLISECOND' | 'SECOND' | 'MINUTE' | 'HOUR' | 'DAY' | 'WEEK' | 'MONTH' | 'YEAR';

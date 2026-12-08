@@ -297,6 +297,14 @@ export function shouldSamplePaths(totalRows: number | undefined, samplePathCount
   return totalRows !== undefined && totalRows >= SAMPLED_PATHS_MIN_ROWS && samplePathCount > maxDynamicPaths;
 }
 
+/** A table's engine from `system.tables` (one cheap row), for the row-id lookup (sql/rowId.ts). */
+export function buildTableEngineQuery(config: SourceConfig, database: string, table: string): string {
+  return withSettings(
+    [`SELECT engine, engine_full FROM system.tables`, `WHERE database = ${quoteString(database)} AND name = ${quoteString(table)}`],
+    configSettingsFragments(config)
+  );
+}
+
 /** Row count of a table from `system.tables` (one cheap row; NULL for a view). */
 export function buildTableRowCountQuery(config: SourceConfig, table: string): string {
   return withSettings(
