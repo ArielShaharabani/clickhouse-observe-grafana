@@ -80,6 +80,10 @@ describe('PIN-UX admin + personal pins', () => {
     expect(mergePins(['a', 'b'], ['c', 'a', 'd'])).toEqual(['a', 'b', 'c', 'd']);
     expect(mergePins([], [])).toEqual([]);
   });
+  it('does not auto-promote a dismissed (unpinned) field', () => {
+    const r = popularWithPins({ x: 9, y: 1 }, [], 5, () => true, new Set(['x']));
+    expect(r.ids).toEqual(['y']);
+  });
   it('keeps pin order (not usage order) in popularWithPins', () => {
     const r = popularWithPins({ x: 9, y: 1 }, ['y', 'x'], 5);
     expect(r.ids).toEqual(['y', 'x']);

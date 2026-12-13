@@ -116,10 +116,12 @@ export function popularWithPins(
   counts: Record<string, number>,
   pins: string[],
   limit = 5,
-  eligible: (id: string) => boolean = () => true
+  eligible: (id: string) => boolean = () => true,
+  /** Ids an explicit unpin dismissed: never auto-promoted (pins still list them). */
+  dismissed?: ReadonlySet<string>
 ): { ids: string[]; pinned: Set<string> } {
   const pinnedIds = pins.filter(eligible);
   const pinned = new Set(pinnedIds);
-  const auto = popularFieldIds(counts, limit, (id) => eligible(id) && !pinned.has(id));
+  const auto = popularFieldIds(counts, limit, (id) => eligible(id) && !pinned.has(id) && !dismissed?.has(id));
   return { ids: [...pinnedIds, ...auto], pinned };
 }

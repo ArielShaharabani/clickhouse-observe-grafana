@@ -119,6 +119,8 @@ export function FieldSidebar({
   // until the pointer leaves the row, so nothing moves out from under the cursor. `prevPins` is the
   // list the groups were built from before the click.
   const [hold, setHold] = useState<{ id: string; prevPins: string[] } | null>(null);
+  // Fields the user explicitly unpinned this session: not auto-promoted back into Popular by usage.
+  const [dismissed, setDismissed] = useState<ReadonlySet<string>>(new Set());
   const [focusPinId, setFocusPinId] = useState<string | null>(null);
   const sidebarRef = useRef<HTMLDivElement>(null);
   const onTogglePin = useCallback(
@@ -127,6 +129,15 @@ export function FieldSidebar({
         return;
       }
       setPinsByTable((p) => ({ ...p, [usageTable]: toggleFieldPin(usageTable, field.id, pins) }));
+      setDismissed((d) => {
+        const n = new Set(d);
+        if (pins.includes(field.id)) {
+          n.add(field.id);
+        } else {
+          n.delete(field.id);
+        }
+        return n;
+      });
       if (viaKeyboard) {
         // Keyboard: the row moves at once and focus follows it to its pin button in the new group.
         setHold(null);
@@ -203,14 +214,14 @@ export function FieldSidebar({
     const filtered = typeFilter.size > 0 ? nameMatched.filter((f) => typeFilter.has(f.type)) : nameMatched;
     const byId = new Map(filtered.map((f) => [f.id, f]));
     // Pinned ids that no longer exist (or are filtered out) are skipped by the eligibility check.
-    const { ids: popularIds } = popularWithPins(counts, groupPins, 5, (id) => byId.has(id) && !selectedIds.has(id));
+    const { ids: popularIds } = popularWithPins(counts, groupPins, 5, (id) => byId.has(id) && !selectedIds.has(id), dismissed);
     const popularSet = new Set(popularIds);
     return {
       selected: filtered.filter((f) => selectedIds.has(f.id)),
       popular: popularIds.map((id) => byId.get(id)!),
       unselected: filtered.filter((f) => !selectedIds.has(f.id) && !popularSet.has(f.id)),
     };
-  }, [nameMatched, typeFilter, selectedIds, counts, groupPins]);
+  }, [nameMatched, typeFilter, selectedIds, counts, groupPins, dismissed]);
 
   const groupHeader = (g: Group, label: string, n: number, info: string) => (
     <button

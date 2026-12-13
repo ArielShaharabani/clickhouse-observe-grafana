@@ -27,16 +27,19 @@ async function seed(page: Page, pins: string[] = [], params: Record<string, stri
   );
   await page.reload();
   await expect(logs.searchInput).toBeVisible();
+  // Let the field list settle: a re-render while the pointer is on a row is a real mouse-leave.
+  await expect(page.getByText('Loading...')).toHaveCount(0);
+  await page.waitForTimeout(1000);
 }
 
 type Box = { x: number; y: number; width: number; height: number };
 const intersects = (a: Box, b: Box) => a.x < b.x + b.width && b.x < a.x + a.width && a.y < b.y + b.height && b.y < a.y + a.height;
 
 test('the pin control never overlaps the hover buttons and the row does not shift on hover', async ({ page }) => {
-  await seed(page, ['col:ServiceName']);
+  await seed(page, ['col:TraceId']);
   for (const [scope, name] of [
-    [popular(page), 'ServiceName'],
-    [avail(page), 'SeverityText'],
+    [popular(page), 'TraceId'],
+    [avail(page), 'SpanId'],
   ] as const) {
     const row = rowOf(scope, name);
     await row.scrollIntoViewIfNeeded();
@@ -91,8 +94,7 @@ test('unpinning from Popular keeps the row until leave, then removes it', async 
 
 test('pinned fields keep pin order, not usage order', async ({ page }) => {
   await seed(page, ['col:TraceId', 'col:ServiceName']);
-  const names = await popular(page).locator('.field-item-name').allInnerTexts();
-  expect(names).toEqual(['TraceId', 'ServiceName']);
+  await expect(popular(page).locator('.field-item-name')).toHaveText(['TraceId', 'ServiceName']);
 });
 
 test('keyboard: toggling the pin moves the row and focus follows it', async ({ page }) => {
