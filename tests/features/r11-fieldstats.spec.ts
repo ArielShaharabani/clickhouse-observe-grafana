@@ -23,9 +23,9 @@ test('numeric field: integer bars with axes, and an Average next to min / median
   const chart = panel.getByTestId('field-stats-histogram');
   await expect(chart).toBeVisible();
   // One bar per integer (5..17), labelled by value; the sampled values sit on 5, 9, 13 and 17.
-  await expect(chart.getByLabel('9: 3483 records')).toBeVisible();
-  await expect(chart.getByLabel('5: 487 records')).toBeVisible();
-  await expect(chart.getByLabel('17: 238 records')).toBeVisible();
+  await expect(chart.getByLabel('9: 3496 records')).toBeVisible();
+  await expect(chart.getByLabel('5: 509 records')).toBeVisible();
+  await expect(chart.getByLabel('17: 229 records')).toBeVisible();
   await expect(chart.getByText('0', { exact: true })).toBeVisible(); // count axis
 });
 

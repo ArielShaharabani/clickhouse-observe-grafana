@@ -1,8 +1,9 @@
 /**
  * Field statistics tab (DISC-FIELDSTATS-01): one sampled aggregation per batch of fields.
  *
- * Every field in a batch is profiled over the SAME sample (the `sampleSize` most recent rows that
- * match the page's query + filters), read once. Per field: documents with a value, distinct
+ * Every field in a batch is profiled over the SAME sample (about `sampleSize` rows that match the
+ * page's query + filters, drawn across the whole time range: see samplePlan.ts), read once. Time
+ * fields are the exception: their count / range are exact over all matching records. Per field: documents with a value, distinct
  * values, the top values with counts and — for numbers — min / median / max / average and a
  * histogram with nice, exactly counted bars (a second query, buildNumericBarsQuery).
  *
@@ -12,14 +13,13 @@
  */
 import { TimeRange } from '@grafana/data';
 import { SourceConfig } from '../types';
-import { tableRef } from './queryBuilder';
+import { buildSampleSource, SamplePlan, tableRef } from './queryBuilder';
+import { estimateRows, resolveSamplePlan } from './samplePlan';
 import { configSettingsFragments, withSettings } from './settings';
-import { timeExpr } from './timeExpr';
 import { runQueryRows } from '../data/runQuery';
 import { histogramFromCounts, HistogramPlan, NumericHistogram, planHistogram } from './numericHistogram';
 import {
   budgetSettingsFragments,
-  buildRowEstimateQuery,
   ScanBudget,
   scanCompleteness,
   ScanStatus,
@@ -43,6 +43,8 @@ export interface FieldStatsBatchOpts {
   /** Pre-built WHERE conditions (buildWhereConditions). */
   conditions: string[];
   sampleSize: number;
+  /** How the sample is drawn (samplePlan.ts); default the newest rows. */
+  plan?: SamplePlan;
   /** Top values kept per field. */
   topN?: number;
 }
@@ -78,8 +80,12 @@ export interface FieldStats {
   distinct: number;
   top: FieldTopValue[];
   numeric?: FieldNumericSummary;
-  /** Time fields: earliest / latest value in the sample (text as ClickHouse renders it). */
+  /** Time fields: earliest / latest value (text as ClickHouse renders it). */
   range?: { min: string; max: string };
+  /** Computed over every matching record (no sampling): `sampled` is the record count. */
+  exact?: boolean;
+  /** How the sample was drawn (absent for exact stats). */
+  plan?: SamplePlan['kind'];
 }
 
 /** Same "absent" stand-ins buildFieldTopValuesQuery drops (empty, '{}', '[]', 'null'). With
@@ -98,11 +104,8 @@ export function buildFieldStatsBatchQuery(
   if (targets.length === 0) {
     return '';
   }
-  const tbl = tableRef(config, opts.table);
-  const tsCol = timeExpr(config); // converted (epoch / text) time fields sort as DateTime64 (#16d)
   const topN = Math.max(1, Math.floor(opts.topN ?? 10));
   const sampleSize = Math.max(1, Math.floor(opts.sampleSize));
-  const condClause = opts.conditions.length > 0 ? `    WHERE ${opts.conditions.join(' AND ')}` : null;
 
   const inner: string[] = [];
   const mid: string[] = ['count() AS total'];
@@ -146,11 +149,14 @@ export function buildFieldStatsBatchQuery(
       `FROM (`,
       `  SELECT ${mid.join(',\n    ')}`,
       `  FROM (`,
-      `    SELECT ${inner.join(', ')}`,
-      `    FROM ${tbl}`,
-      condClause,
-      tsCol ? `    ORDER BY ${tsCol} DESC` : null,
-      `    LIMIT ${sampleSize}`,
+      ...buildSampleSource(config, {
+        table: opts.table,
+        select: inner.join(', '),
+        conditions: opts.conditions,
+        sampleSize,
+        plan: opts.plan,
+        indent: '    ',
+      }),
       `  )`,
       `)`,
     ],
@@ -211,6 +217,45 @@ export function parseFieldStatsRow(
   });
 }
 
+/**
+ * Exact count / range of time fields over every matching record (no sampling), like Kibana's
+ * "Calculated from N records". One bounded aggregate under the stats scan budget; no row back =
+ * the time limit hit (the caller then keeps the sampled range).
+ */
+export function buildTimeRangeStatsQuery(
+  config: SourceConfig,
+  targets: FieldStatsTarget[],
+  opts: { table: string; conditions: string[]; budget?: ScanBudget }
+): string {
+  if (targets.length === 0) {
+    return '';
+  }
+  const inner: string[] = [];
+  const mid: string[] = ['count() AS total'];
+  const outer: string[] = ['total'];
+  targets.forEach((t, i) => {
+    inner.push(`ifNull(toString(${t.sqlExpr}), '') AS v${i}`);
+    const pr = present(`v${i}`, false);
+    mid.push(`countIf(${pr}) AS d${i}`, `uniqIf(v${i}, ${pr}) AS u${i}`, `minIf(v${i}, ${pr}) AS tmin${i}`, `maxIf(v${i}, ${pr}) AS tmax${i}`);
+    outer.push(`d${i}`, `u${i}`, `ifNull(tmin${i}, '') AS tlo${i}`, `ifNull(tmax${i}, '') AS thi${i}`);
+  });
+  const condClause = opts.conditions.length > 0 ? `    WHERE ${opts.conditions.join(' AND ')}` : null;
+  return withSettings(
+    [
+      `SELECT ${outer.join(', ')}`,
+      `FROM (`,
+      `  SELECT ${mid.join(', ')}`,
+      `  FROM (`,
+      `    SELECT ${inner.join(', ')}`,
+      `    FROM ${tableRef(config, opts.table)}`,
+      condClause,
+      `  )`,
+      `)`,
+    ],
+    budgetSettingsFragments(config, opts.budget ?? STATS_SCAN_BUDGET)
+  );
+}
+
 export async function fetchFieldStatsBatch(
   config: SourceConfig,
   targets: FieldStatsTarget[],
@@ -219,19 +264,38 @@ export async function fetchFieldStatsBatch(
   if (targets.length === 0) {
     return [];
   }
-  const sql = buildFieldStatsBatchQuery(config, targets, opts);
-  const rows = await runQueryRows({
-    datasourceUid: config.datasourceUid,
-    sql,
-    timeRange: opts.timeRange,
-    op: 'fieldStats',
-    signal: opts.signal,
-  });
+  const plan = opts.plan ?? (await resolveSamplePlan(config, opts));
+  const sql = buildFieldStatsBatchQuery(config, targets, { ...opts, plan });
+  const run = (q: string) =>
+    runQueryRows({ datasourceUid: config.datasourceUid, sql: q, timeRange: opts.timeRange, op: 'fieldStats', signal: opts.signal });
+  // Time fields are counted exactly in parallel (a failure keeps the sampled value).
+  const timeIdx = targets.map((t, i) => (t.time ? i : -1)).filter((i) => i >= 0);
+  const exactTargets = timeIdx.map((i) => targets[i]);
+  const exactRun =
+    timeIdx.length > 0
+      ? run(buildTimeRangeStatsQuery(config, exactTargets, opts)).catch((e) => {
+          if (opts.signal?.aborted) {
+            throw e;
+          }
+          return undefined;
+        })
+      : Promise.resolve(undefined);
+  const [rows, exactRows] = await Promise.all([run(sql), exactRun]);
   const stats = parseFieldStatsRow(rows[0], targets);
+  stats.forEach((st) => {
+    st.plan = plan.kind;
+  });
+  if (exactRows && exactRows[0]) {
+    const exact = parseFieldStatsRow(exactRows[0], exactTargets);
+    timeIdx.forEach((i, k) => {
+      stats[i] = { ...exact[k], exact: true };
+    });
+  }
   return attachHistograms(config, targets, stats, {
     table: opts.table,
     conditions: opts.conditions,
     sampleSize: opts.sampleSize,
+    plan,
     timeRange: opts.timeRange,
     signal: opts.signal,
   });
@@ -361,31 +425,6 @@ export interface FullScanResult {
   status: ScanStatus;
 }
 
-/** Sum of EXPLAIN ESTIMATE `rows`, or undefined when the estimate can't be had. */
-async function estimateRows(
-  config: SourceConfig,
-  table: string,
-  conditions: string[],
-  timeRange: TimeRange,
-  signal?: AbortSignal
-): Promise<number | undefined> {
-  try {
-    const rows = await runQueryRows({
-      datasourceUid: config.datasourceUid,
-      sql: buildRowEstimateQuery(config, table, conditions),
-      timeRange,
-      op: 'fieldStats',
-      signal,
-    });
-    if (rows.length === 0 || !rows.every((r) => Number.isFinite(Number(r['rows'])))) {
-      return undefined;
-    }
-    return rows.reduce((sum, r) => sum + Number(r['rows']), 0);
-  } catch {
-    return undefined;
-  }
-}
-
 /** Runs the full-range scan and, alongside it, the row estimate that tells complete from partial.
  *  Throws when the scan query itself fails. */
 export async function fetchFieldStatsFullScan(
@@ -428,14 +467,13 @@ const numLit = (n: number) => {
 export function buildNumericBarsQuery(
   config: SourceConfig,
   targets: Array<{ sqlExpr: string; plan: HistogramPlan }>,
-  opts: { table: string; conditions: string[]; sampleSize?: number; budget?: ScanBudget }
+  opts: { table: string; conditions: string[]; sampleSize?: number; plan?: SamplePlan; budget?: ScanBudget }
 ): string {
   if (targets.length === 0) {
     return '';
   }
   const tbl = tableRef(config, opts.table);
   const condClause = opts.conditions.length > 0 ? `    WHERE ${opts.conditions.join(' AND ')}` : null;
-  const tsCol = timeExpr(config);
   const inner: string[] = [];
   const mid: string[] = [];
   const outer: string[] = [];
@@ -457,11 +495,9 @@ export function buildNumericBarsQuery(
       `FROM (`,
       `  SELECT ${mid.join(', ')}`,
       `  FROM (`,
-      `    SELECT ${inner.join(', ')}`,
-      `    FROM ${tbl}`,
-      condClause,
-      sampled && tsCol ? `    ORDER BY ${tsCol} DESC` : null,
-      sampled ? `    LIMIT ${Math.max(1, Math.floor(opts.sampleSize!))}` : null,
+      ...(sampled
+        ? buildSampleSource(config, { table: opts.table, select: inner.join(', '), conditions: opts.conditions, sampleSize: opts.sampleSize!, plan: opts.plan, indent: '    ' })
+        : [`    SELECT ${inner.join(', ')}`, `    FROM ${tbl}`, condClause]),
       `  )`,
       `)`,
     ],
@@ -495,7 +531,7 @@ async function attachHistograms<T extends FieldStats>(
   config: SourceConfig,
   targets: FieldStatsTarget[],
   stats: T[],
-  opts: { table: string; conditions: string[]; sampleSize?: number; budget?: ScanBudget; timeRange: TimeRange; signal?: AbortSignal }
+  opts: { table: string; conditions: string[]; sampleSize?: number; plan?: SamplePlan; budget?: ScanBudget; timeRange: TimeRange; signal?: AbortSignal }
 ): Promise<T[]> {
   const jobs: Array<{ index: number; sqlExpr: string; plan: HistogramPlan }> = [];
   stats.forEach((st, index) => {
@@ -533,4 +569,23 @@ async function attachHistograms<T extends FieldStats>(
     }
   }
   return stats;
+}
+
+/** Exact count and range of one time field over every matching record (null: time limit hit). */
+export async function fetchTimeFieldExact(
+  config: SourceConfig,
+  target: FieldStatsTarget,
+  opts: { table: string; conditions: string[]; timeRange: TimeRange; signal?: AbortSignal }
+): Promise<FieldStats | null> {
+  const rows = await runQueryRows({
+    datasourceUid: config.datasourceUid,
+    sql: buildTimeRangeStatsQuery(config, [target], opts),
+    timeRange: opts.timeRange,
+    op: 'fieldStats',
+    signal: opts.signal,
+  });
+  if (!rows[0]) {
+    return null;
+  }
+  return { ...parseFieldStatsRow(rows[0], [target])[0], exact: true };
 }

@@ -7,7 +7,7 @@ import { Button, Icon, RadioButtonGroup, useStyles2, useTheme2 } from '@grafana/
 import { FieldModel, isBreakdownField } from '../../sql/fieldModel';
 import { FIELD_TYPE_ICONS } from './fieldIcons';
 import { fieldTypeColor } from './fieldTypeColors';
-import { buildWhereConditions } from '../../sql/queryBuilder';
+import { buildWhereConditions, SamplePlan } from '../../sql/queryBuilder';
 import { buildFieldIndex } from '../../sql/fields';
 import {
   buildValuesCacheKey,
@@ -24,7 +24,8 @@ import { errMsg } from '../../errMsg';
 import { SourceConfigContext } from '../App/App';
 import { useFields } from '../FieldsContext';
 import { breakAtDots } from '../../utils/breakAtDots';
-import { fetchFieldStatsFullScan, FullScanResult } from '../../sql/fieldStats';
+import { fetchFieldStatsFullScan, fetchTimeFieldExact, FieldStats, FullScanResult } from '../../sql/fieldStats';
+import { HIGH_CARDINALITY_HINT, isHighCardinality, samplePlanSuffix } from '../../sql/samplePlan';
 import { scanCaption } from '../../sql/fullScan';
 
 interface TopValue {
@@ -45,6 +46,8 @@ function toValuesOpts(config: SourceConfig, queryState: LogsQueryState, timeRang
     cacheKey: JSON.stringify([queryState.search, queryState.filters]),
     limit: 10,
     sampleSize: STATS_SAMPLE_SIZE,
+    // Sample across the whole time range, not just the newest rows (R12-FSTATS).
+    spread: true,
   };
 }
 
@@ -52,9 +55,12 @@ function toValuesOpts(config: SourceConfig, queryState: LogsQueryState, timeRang
 export const STATS_SAMPLE_SIZE = 5000;
 
 /** "Calculated from N sample records." only when the sample cap was reached; fewer rows means
- *  every matching row was used, so the caption says so ("N records"). */
-export function sampleCaption(verb: string, n: number, sampleSize: number): string {
-  return `${verb} from ${n.toLocaleString()} ${n >= sampleSize ? 'sample records' : n === 1 ? 'record' : 'records'}.`;
+ *  every matching row was used, so the caption says so ("N records"). A sample drawn across the
+ *  range (plan sliced / native) is always a sample and says so: "... across the time range." */
+export function sampleCaption(verb: string, n: number, sampleSize: number, plan?: SamplePlan['kind']): string {
+  const spread = plan === 'sliced' || plan === 'native';
+  const noun = spread || n >= sampleSize ? 'sample records' : n === 1 ? 'record' : 'records';
+  return `${verb} from ${n.toLocaleString()} ${noun}${spread ? samplePlanSuffix(plan) : ''}.`;
 }
 
 type StatsView = 'top' | 'distribution';
@@ -100,6 +106,11 @@ export function FieldStatsPopover({
   const fieldIndex = useMemo(() => buildFieldIndex(fields), [fields]);
   const [values, setValues] = useState<TopValue[]>([]);
   const [total, setTotal] = useState(0);
+  const [ndistinct, setNdistinct] = useState(0);
+  const [plan, setPlan] = useState<SamplePlan['kind'] | undefined>(undefined);
+  // Date fields: count and range over every matching record, no sampling.
+  const isTime = field.type === 'time' && field.source !== 'map';
+  const [timeExact, setTimeExact] = useState<FieldStats | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const mountedRef = useRef(true);
@@ -110,11 +121,36 @@ export function FieldStatsPopover({
     }
 
     const opts = toValuesOpts(config, queryState, timeRange, fieldIndex);
+    if (isTime) {
+      setLoading(true);
+      setError(null);
+      setTimeExact(null);
+      try {
+        const exact = await fetchTimeFieldExact(config, { sqlExpr: field.sqlExpr, numeric: false, time: true }, opts);
+        if (!mountedRef.current) {
+          return;
+        }
+        if (exact) {
+          setTimeExact(exact);
+          setLoading(false);
+          return;
+        }
+      } catch (e) {
+        if (mountedRef.current) {
+          setError(errMsg(e));
+          setLoading(false);
+        }
+        return;
+      }
+      // Time limit hit: fall through to the sampled values.
+    }
     const key = buildValuesCacheKey(config.datasourceUid, field.sqlExpr, timeRange, opts);
     const cached = valuesCache.get(key);
     if (cached && isValuesCacheEntryFresh(cached)) {
       setValues(cached.values.map((v) => ({ ...v, pct: cached.total > 0 ? (v.count / cached.total) * 100 : 0 })));
       setTotal(cached.total);
+      setNdistinct(cached.ndistinct ?? 0);
+      setPlan(cached.plan);
       setLoading(false);
       return;
     }
@@ -125,7 +161,7 @@ export function FieldStatsPopover({
       // Not loadFieldValuesWithTotal (which swallows a query failure into an empty result, right
       // for autocomplete) — this popover shows a real error banner on failure, so it needs the
       // throwing fetch and does its own cache write.
-      const { values: rawValues, total: sampleTotal } = await fetchFieldValuesWithTotal(config, field.sqlExpr, opts);
+      const { values: rawValues, total: sampleTotal, ndistinct: nd, plan: samplePlan } = await fetchFieldValuesWithTotal(config, field.sqlExpr, opts);
       if (!mountedRef.current) {
         return;
       }
@@ -135,9 +171,11 @@ export function FieldStatsPopover({
         pct: sampleTotal > 0 ? (v.count / sampleTotal) * 100 : 0,
       }));
 
-      valuesCache.set(key, { values: rawValues, total: sampleTotal, fetchedAt: Date.now() });
+      valuesCache.set(key, { values: rawValues, total: sampleTotal, ndistinct: nd, plan: samplePlan, fetchedAt: Date.now() });
       setValues(mapped);
       setTotal(sampleTotal);
+      setNdistinct(nd ?? 0);
+      setPlan(samplePlan);
     } catch (e) {
       if (mountedRef.current) {
         setError(errMsg(e));
@@ -147,7 +185,7 @@ export function FieldStatsPopover({
         setLoading(false);
       }
     }
-  }, [config, field.sqlExpr, queryState, timeRange, fieldIndex]);
+  }, [config, field.sqlExpr, queryState, timeRange, fieldIndex, isTime]);
 
   // load() fetches top values async and mirrors the result into state — an external fetch
   // synced to React, not a render-time update.
@@ -316,19 +354,34 @@ export function FieldStatsPopover({
             error={current?.error ?? null}
             styles={styles}
             caption={scanNumeric && scanLine ? scanLine : undefined}
+            plan={plan}
           />
           {scanLine && !scanNumeric && <div className={styles.caption}>{scanLine}</div>}
           {scanControls}
         </>
       )}
 
+      {view === 'top' && timeExact && !loading && !error && (
+        <div data-testid="time-field-exact">
+          {timeExact.docs > 0 && timeExact.range ? (
+            <div className={styles.summary}>
+              <span>earliest {timeExact.range.min}</span>
+              <span>latest {timeExact.range.max}</span>
+            </div>
+          ) : (
+            <div className={styles.empty}>No field data for the current search</div>
+          )}
+          <div className={styles.caption}>{sampleCaption('Calculated', timeExact.sampled, Infinity)}</div>
+        </div>
+      )}
       {view === 'top' && loading && <div className={styles.loading}>Loading…</div>}
       {view === 'top' && error && <div className={styles.errorText}>{error}</div>}
-      {view === 'top' && !loading && !error && shownValues.length === 0 && (
+      {view === 'top' && !timeExact && !loading && !error && shownValues.length === 0 && (
         <div className={styles.empty}>No field data for the current search</div>
       )}
 
       {view === 'top' &&
+        !timeExact &&
         !loading &&
         !error &&
         shownValues.map((v) => (
@@ -357,10 +410,15 @@ export function FieldStatsPopover({
         ))}
 
       {/* "Calculated from N records" caption */}
-      {view === 'top' && !loading && !error && (scanLine || total > 0) && (
-        <div className={styles.caption}>{scanLine ?? sampleCaption('Calculated', total, STATS_SAMPLE_SIZE)}</div>
+      {view === 'top' && !timeExact && !loading && !error && !scanLine && total > 0 && isHighCardinality({ distinct: ndistinct, total, topCount: values.reduce((a, v) => a + v.count, 0) }) && (
+        <div className={styles.caption} data-testid="high-cardinality-hint">
+          {HIGH_CARDINALITY_HINT}
+        </div>
       )}
-      {view === 'top' && !loading && !error && scanControls}
+      {view === 'top' && !timeExact && !loading && !error && (scanLine || total > 0) && (
+        <div className={styles.caption}>{scanLine ?? sampleCaption('Calculated', total, STATS_SAMPLE_SIZE, plan)}</div>
+      )}
+      {view === 'top' && !timeExact && !loading && !error && scanControls}
     </div>
   );
 }
@@ -371,12 +429,14 @@ function NumericDistribution({
   error,
   styles,
   caption,
+  plan,
 }: {
   stats: NumericStats | null;
   error: string | null;
   styles: ReturnType<typeof getStyles>;
   /** Replaces the sample caption (full-range scan). */
   caption?: string;
+  plan?: SamplePlan['kind'];
 }) {
   if (error) {
     return <div className={styles.errorText}>{error}</div>;
@@ -407,7 +467,7 @@ function NumericDistribution({
           <span className={styles.pct}>{b.count.toLocaleString()}</span>
         </div>
       ))}
-      <div className={styles.caption}>{caption ?? sampleCaption('Calculated', stats.count, STATS_SAMPLE_SIZE)}</div>
+      <div className={styles.caption}>{caption ?? sampleCaption('Calculated', stats.count, STATS_SAMPLE_SIZE, plan)}</div>
     </div>
   );
 }
