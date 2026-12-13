@@ -3,7 +3,7 @@ import { css, cx } from '@emotion/css';
 import { AppEvents, dateTime, GrafanaTheme2, PageLayoutType, rangeUtil, TimeRange } from '@grafana/data';
 import { getAppEvents, locationService, PluginPage } from '@grafana/runtime';
 import { buildContextUrl, buildSingleDocUrl, resolveContextAnchor } from '../data/surrounding';
-import { Alert, Button, Icon, LinkButton, RadioButtonGroup, Spinner, useStyles2, RefreshPicker, useSplitter } from '@grafana/ui';
+import { Alert, Button, Icon, LinkButton, RadioButtonGroup, useStyles2, RefreshPicker, useSplitter } from '@grafana/ui';
 import { GridDisplay, GridDisplayOptions, loadGridDisplay, saveGridDisplay } from '../components/GridDisplayOptions';
 import { useSearchParams } from 'react-router-dom';
 import { QueryProgress } from '../components/QueryProgress/QueryProgress';
@@ -20,7 +20,7 @@ import { DEFAULT_QUERY_TIMEOUT_SECONDS } from '../sql/settings';
 import { LogsHistogramPanel, VolumeStatus } from '../components/LogsHistogramPanel';
 import { FieldSidebar, fieldToColumn } from '../components/FieldSidebar/FieldSidebar';
 import { discoveryKey, FieldsContext, useFieldDiscovery } from '../components/FieldsContext';
-import { fieldsAreStale, rowsAreStale, viewDataKey } from './_viewData';
+import { fieldsAreStale, isRefreshingRows, rowsAreStale, showBlockingPlaceholder, viewDataKey } from './_viewData';
 import { PaginationBar } from '../components/PaginationBar';
 import { FieldStatsTab } from '../components/FieldStatsTab/FieldStatsTab';
 import { AddToDashboardModal } from '../components/AddToDashboard/AddToDashboardModal';
@@ -1859,19 +1859,8 @@ export function LogsExplorer({ tabId, tabStrip, onTitle }: LogsExplorerProps = {
           )}
 
           <div {...(sidebarCollapsed ? {} : resultsPaneProps)} className={cx(sidebarCollapsed ? undefined : resultsPaneProps.className, styles.results)}>
-            {/* Only overlay when we already have rows to show underneath (a refetch) —
-                the initial-load case is handled by LogsTable's own loading state, so the
-                two never show at once. */}
-            {loading && rows.length > 0 && (
-              <div className={styles.loadingOverlay}>
-                <div className={styles.loadingContent}>
-                  <Spinner size="xl" />
-                  <span className={styles.loadingText}>Running query…</span>
-                </div>
-              </div>
-            )}
             <div className={styles.tableDetailSplit}>
-              <div className={styles.tablePane}>
+              <div className={styles.tablePane} data-testid="results-pane" data-refreshing={isRefreshingRows(loading, rows.length) ? 'true' : 'false'}>
                 {/* Histogram + toolbar live inside the table pane (not the results pane as a
                     whole) so they shrink along with the table when the detail panel opens,
                     instead of spanning the full width behind it. */}
@@ -1886,7 +1875,7 @@ export function LogsExplorer({ tabId, tabStrip, onTitle }: LogsExplorerProps = {
                   volumeData={volumeData}
                   volLoading={volLoading}
                   volStatus={volStatus}
-                  hasRows={!loading && rows.length > 0 && !fetchState.useRawSql}
+                  hasRows={rows.length > 0 && !fetchState.useRawSql}
                   onRetry={() => latestExecuteQuery.current('Retry')}
                   totalEvents={totalEvents}
                   resolvedInterval={resolvedInterval}
@@ -1945,7 +1934,7 @@ export function LogsExplorer({ tabId, tabStrip, onTitle }: LogsExplorerProps = {
                   <>
                   <LogsTable
                     rows={invalidQuery ? [] : pageRows}
-                    loading={(loading || rowsStale) && rows.length === 0 && !invalidQuery}
+                    loading={showBlockingPlaceholder(loading, rowsStale, rows.length, !!invalidQuery)}
                     emptyState={
                       <NoResults
                         error={invalidQuery ?? logsError}
@@ -2177,6 +2166,11 @@ const getStyles = (theme: GrafanaTheme2) => ({
     display: flex;
     flex-direction: column;
     gap: ${theme.spacing(1)};
+    transition: opacity 120ms ease-in;
+    /* Re-run over existing rows: keep them mounted and just dim slightly (progress bar is above). */
+    &[data-refreshing='true'] {
+      opacity: 0.7;
+    }
   `,
   // The document panel pushes the histogram and the grid aside (Kibana's flyout on a wide page);
   // the grid scrolls sideways. On a narrow page there is no room for both: it goes over them.
@@ -2222,26 +2216,6 @@ const getStyles = (theme: GrafanaTheme2) => ({
       color: ${theme.colors.text.primary};
       background: ${theme.colors.action.hover};
     }
-  `,
-  loadingOverlay: css`
-    position: absolute;
-    inset: 0;
-    z-index: 10;
-    background: ${theme.colors.background.canvas}CC;
-    display: flex;
-    align-items: center;
-    justify-content: center;
-    border-radius: ${theme.shape.radius.default};
-  `,
-  loadingContent: css`
-    display: flex;
-    flex-direction: column;
-    align-items: center;
-    gap: ${theme.spacing(1.5)};
-  `,
-  loadingText: css`
-    font-size: ${theme.typography.body.fontSize};
-    color: ${theme.colors.text.secondary};
   `,
 });
 

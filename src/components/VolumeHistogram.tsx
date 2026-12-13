@@ -4,7 +4,7 @@ import { copyToClipboard, valueActions } from '../actions/registry';
 import { css, cx } from '@emotion/css';
 import { GrafanaTheme2, TimeRange } from '@grafana/data';
 import { useTimeZoneSettings, zonedDateTime } from '../utils/timeZone';
-import { Button, Icon, IconButton, Portal, Spinner, useStyles2 } from '@grafana/ui';
+import { Button, Icon, IconButton, Portal, useStyles2 } from '@grafana/ui';
 import { FilterPill, VolumeDataPoint } from '../types';
 import { BucketActionsPopover, bucketEnd } from './BucketActionsPopover';
 import { brushRange, isPartialBucket } from './_histogramInterval';
@@ -597,9 +597,7 @@ export function VolumeHistogram({
       {/* Dim overlay + spinner while a volume refetch is in flight — without this the chart
           silently kept showing the previous (now stale) bars with no loading cue at all. */}
       {loading && (
-        <div className={styles.chartLoadingOverlay}>
-          <Spinner size="md" />
-        </div>
+        <div className={styles.chartLoadingOverlay} data-testid="histogram-refreshing" />
       )}
       {/* SVG bar chart, with a y-axis gutter to its left for scale reference */}
       <div className={styles.chartRow}>
@@ -1002,7 +1000,7 @@ const getStyles = (theme: GrafanaTheme2) => ({
     display: flex;
     align-items: center;
     justify-content: center;
-    background: ${theme.colors.background.primary}99;
+    background: ${theme.colors.background.primary}55;
     pointer-events: none;
   `,
   chartRow: css`

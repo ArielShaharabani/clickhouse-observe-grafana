@@ -19,3 +19,17 @@ export function rowsAreStale(rowsKey: string, config: SourceConfig): boolean {
 export function fieldsAreStale(fieldsFor: string, config: SourceConfig): boolean {
   return fieldsFor !== '' && fieldsFor !== discoveryKey(config);
 }
+
+/**
+ * A re-run over rows that are already on screen (column add/remove, sort, filter, time range,
+ * auto-refresh): the rows stay mounted, dimmed under the thin progress bar. The full "Running
+ * query" placeholder is only for a first load, when there is nothing to keep.
+ */
+export function isRefreshingRows(loading: boolean, rowCount: number): boolean {
+  return loading && rowCount > 0;
+}
+
+/** The grid shows its blocking placeholder only when it has no rows to keep on screen. */
+export function showBlockingPlaceholder(loading: boolean, rowsStale: boolean, rowCount: number, invalidQuery: boolean): boolean {
+  return (loading || rowsStale) && rowCount === 0 && !invalidQuery;
+}
