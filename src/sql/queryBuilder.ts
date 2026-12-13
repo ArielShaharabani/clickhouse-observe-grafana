@@ -138,6 +138,11 @@ export function isSafeColumnExpr(expr: unknown): expr is string {
 }
 
 /** `expr AS key` for the user-added (non-core) columns that pass both checks; others are skipped. */
+/** Id of the virtual "Document" grid column (every field of the row, like Kibana's Document /
+ *  _source column). It has no SQL expression of its own: selecting it makes the grid projection
+ *  also carry `*`, so the row has every field to render. */
+export const DOCUMENT_COLUMN_ID = '__document';
+
 function extraColumnSelects(columns: SelectedColumn[]): string[] {
   return columns
     .filter((col) => !col.isCore && isSafeAlias(col.key) && isSafeColumnExpr(col.sqlExpr))
@@ -606,7 +611,14 @@ export function buildLogsQuery(
   // carry the raw epoch / text value. Alias the converted value in every projection so grid and
   // hydrated rows share the same time value (logRowKey, detail panel, compare).
   const convertedTime = !isGrid && isConvertedTimestamp(config) ? [`${timeExpr(config)} AS ${CORE_ALIAS.timestamp}`] : [];
-  const selectParts = isGrid && gridSelect.length > 0 ? gridSelect : ['*', ...convertedTime, ...extraSelect];
+  // The Document column needs every field of the row: grid projection keeps its aliases (sort,
+  // level, time) and adds `*` in front.
+  const wantsDocument = isGrid && (state.columns ?? []).some((col) => col.id === DOCUMENT_COLUMN_ID);
+  const selectParts = wantsDocument
+    ? ['*', ...gridSelect]
+    : isGrid && gridSelect.length > 0
+      ? gridSelect
+      : ['*', ...convertedTime, ...extraSelect];
   const conditions = buildWhereConditions(config, state, index);
 
   // The sort column comes from the URL / saved searches: only a plain identifier (a CORE_ALIAS or

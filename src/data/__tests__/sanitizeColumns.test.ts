@@ -165,3 +165,21 @@ describe('buildLogsQuery defence in depth', () => {
     expect(q([], { col: CORE_ALIAS.body, dir: 'asc' })).toContain(`ORDER BY ${CORE_ALIAS.body} ASC`);
   });
 });
+
+describe('Document column', () => {
+  it('survives sanitizeColumns as the trusted virtual column, whatever the untrusted entry claims', () => {
+    const out = sanitizeColumns([{ id: '__document', key: 'x', sqlExpr: 'evil()', displayName: 'Doc', type: 'string', isCore: true, width: 300 }], cfg);
+    expect(out).toEqual([expect.objectContaining({ id: '__document', key: '__document', sqlExpr: '', isCore: false, width: 300 })]);
+  });
+});
+
+describe('documentEntries', () => {
+  it('skips internal / empty fields and cuts long values', () => {
+    const { documentEntries } = jest.requireActual('../columns');
+    expect(documentEntries({ a: 1, __x: 2, b: '', c: null, d: { k: [1] }, e: 'y'.repeat(300) })).toEqual([
+      ['a', '1'],
+      ['d', '{"k":[1]}'],
+      ['e', 'y'.repeat(200) + '…'],
+    ]);
+  });
+});
