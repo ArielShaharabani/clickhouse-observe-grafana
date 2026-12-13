@@ -18,6 +18,7 @@ import { useFields } from '../FieldsContext';
 import { FIELD_TYPE_ICONS } from '../FieldSidebar/fieldIcons';
 import { fieldTypeColor } from '../FieldSidebar/fieldTypeColors';
 import { sampleCaption, STATS_SAMPLE_SIZE } from '../FieldSidebar/FieldStatsPopover';
+import { HIGH_CARDINALITY_HINT, isHighCardinality, samplePlanSuffix } from '../../sql/samplePlan';
 
 /** Fields profiled per query (one table page = one batch). */
 export const FIELD_STATS_PAGE_SIZE = 25;
@@ -206,7 +207,10 @@ export function FieldStatsTab({ queryState, timeRange, onAddFilter, onVisualize 
   };
 
   const current = result?.key === requestKey ? result : null;
-  const sampled = current?.stats ? (Object.values(current.stats)[0]?.sampled ?? 0) : 0;
+  // The sample's own numbers: time fields are exact (all records), so they are not the sample.
+  const sampleStat = current?.stats ? Object.values(current.stats).find((x) => x && !x.exact) : undefined;
+  const sampled = sampleStat?.sampled ?? 0;
+  const samplePlan = sampleStat?.plan;
 
   const toggle = (id: string) =>
     setExpanded((prev) => {
@@ -352,8 +356,8 @@ export function FieldStatsTab({ queryState, timeRange, onAddFilter, onVisualize 
         {!current?.scan && sampled > 0 && (
           <span className={styles.muted}>
             {/* "sample" only when the cap was hit; fewer rows means every matching document was used. */}
-            {sampleCaption('Calculated', sampled, STATS_SAMPLE_SIZE)}
-            {sampled >= STATS_SAMPLE_SIZE && ' (the most recent documents matching the query)'}
+            {sampleCaption('Calculated', sampled, STATS_SAMPLE_SIZE, samplePlan)}
+            {sampled >= STATS_SAMPLE_SIZE && (!samplePlan || samplePlan === 'newest') && ' (the most recent documents matching the query)'}
           </span>
         )}
         <div className={styles.spacer} />
@@ -501,9 +505,11 @@ function ExpandedStats({
         ) : (
           <>
             <span className={styles.muted}>
-              Sampled: {stats.sampled.toLocaleString()} {stats.sampled === 1 ? 'document' : 'documents'}
+              {stats.exact
+                ? `Calculated from ${stats.sampled.toLocaleString()} ${stats.sampled === 1 ? 'record' : 'records'} (all matching documents)`
+                : `Sampled: ${stats.sampled.toLocaleString()} ${stats.sampled === 1 ? 'document' : 'documents'}${samplePlanSuffix(stats.plan)}`}
             </span>
-            {canAccurate && (
+            {canAccurate && !stats.exact && (
               <Button
                 size="sm"
                 variant="secondary"
@@ -559,6 +565,11 @@ function ExpandedStats({
       </section>
       <section className={styles.grow}>
         {!stats.range && <h6 className={styles.sectionTitle}>Top values</h6>}
+        {!stats.range && !accurate?.stats && !stats.exact && isHighCardinality({ distinct: stats.distinct, total: stats.docs, topCount: stats.top.reduce((a, t) => a + t.count, 0) }) && stats.sampled >= STATS_SAMPLE_SIZE / 2 && (
+          <div className={styles.muted} data-testid="high-cardinality-hint">
+            {HIGH_CARDINALITY_HINT}
+          </div>
+        )}
         {!stats.range && stats.top.length === 0 && <span className={styles.muted}>No values in the sample</span>}
         {(stats.range ? [] : stats.top).map((t) => (
           <div key={t.value} className={styles.valueRow}>
