@@ -169,6 +169,10 @@ export function LogsExplorer({ tabId, tabStrip, onTitle }: LogsExplorerProps = {
     }
   );
   const [timeRange, setTimeRange] = useState<TimeRange>(() => initialUrlState.timeRange ?? resolveDefaultTimeRange(defaultTime));
+  // R12-BRUSH history: set by a histogram brush so the next URL write pushes instead of replacing;
+  // lastWrittenUrlRef tells our own URL writes apart from Back/Forward (applied below).
+  const pushHistoryRef = useRef(false);
+  const lastWrittenUrlRef = useRef<string | null>(null);
   const getTraceHref = useTraceExploreLink(config.datasourceUid, timeRange);
 
   // Discovered once here (not just via <FieldsProvider> in descendants) so executeQuery below can
@@ -671,11 +675,31 @@ export function LogsExplorer({ tabId, tabStrip, onTitle }: LogsExplorerProps = {
       next.set(TAB_PARAM, tabId);
     }
     // Skip no-op navigations (discovery phases re-run this effect with an unchanged URL).
+    const push = pushHistoryRef.current;
+    pushHistoryRef.current = false;
+    lastWrittenUrlRef.current = next.toString();
     if (next.toString() !== new URLSearchParams(window.location.search).toString()) {
-      setSearchParams(next, { replace: true });
+      setSearchParams(next, { replace: !push });
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [queryState.search, queryState.filters, queryState.sort, queryState.columns, effectiveColumns, timeRange, activeView?.id, intervalMode, breakdownChoice, pendingBreakdownFieldId, pendingBreakdownField?.id, refreshInterval, savedSearchId, resultsTab]);
+
+  // R12-BRUSH: Back/Forward to an entry a brush pushed changes only the URL; apply its time range
+  // (the rest of the state is read once at mount). Our own writes are recognised and skipped.
+  useEffect(() => {
+    const last = lastWrittenUrlRef.current;
+    if (last === null || searchParams.toString() === last) {
+      return;
+    }
+    const prev = new URLSearchParams(last);
+    if (searchParams.get('from') === prev.get('from') && searchParams.get('to') === prev.get('to')) {
+      return;
+    }
+    const decoded = decodeLogsState(searchParams).timeRange;
+    if (decoded) {
+      setTimeRange(decoded);
+    }
+  }, [searchParams]);
 
 
   const resolvedInterval = useMemo<ResolvedInterval>(
@@ -1472,6 +1496,9 @@ export function LogsExplorer({ tabId, tabStrip, onTitle }: LogsExplorerProps = {
   };
 
   const onHistogramSelectRange = (fromMs: number, toMs: number) => {
+    // R12-BRUSH: a brush / bar click is a navigation (Kibana): its URL write pushes a history
+    // entry, so browser Back returns to the previous range.
+    pushHistoryRef.current = true;
     setTimeRange({
       from: dateTime(fromMs),
       to: dateTime(toMs),

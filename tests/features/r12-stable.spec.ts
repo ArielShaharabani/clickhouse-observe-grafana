@@ -31,7 +31,7 @@ test('adding a column and changing sort keep the grid mounted', async ({ page })
   await expect(page.getByRole('region', { name: 'Selected fields' }).getByTitle('TraceId', { exact: true })).toBeVisible();
   await expect(logs.grid.getByRole('columnheader', { name: /TraceId/ })).toBeVisible();
 
-  await logs.grid.getByRole('columnheader', { name: /Timestamp|@timestamp/i }).first().click();
+  await logs.grid.getByRole('columnheader', { name: /\bTime$/ }).first().click();
   await expect(page.getByTestId('results-pane')).toHaveAttribute('data-refreshing', 'false');
 
   expect(await handle!.evaluate((n) => n.isConnected)).toBe(true);

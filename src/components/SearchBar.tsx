@@ -347,11 +347,14 @@ export function SearchBar({
   const editInput = (next: string, selStart: number, selEnd = selStart) => {
     setInputValue(next);
     setParseError(null);
-    requestAnimationFrame(() => {
-      if (inputRef.current && inputRef.current.value === next) {
-        inputRef.current.setSelectionRange(selStart, selEnd);
-      }
-    });
+    typedWithoutFieldsRef.current = fields.length === 0;
+    // Synchronous, not in a frame callback: keys typed right after (fast typing, paste-like input)
+    // must land at the new caret, e.g. after a stepped-over closing quote.
+    const el = inputRef.current;
+    if (el) {
+      el.value = next;
+      el.setSelectionRange(selStart, selEnd);
+    }
     computeSuggestions(next, selEnd);
   };
 
