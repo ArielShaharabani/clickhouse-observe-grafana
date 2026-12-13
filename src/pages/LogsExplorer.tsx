@@ -697,6 +697,8 @@ export function LogsExplorer({ tabId, tabStrip, onTitle }: LogsExplorerProps = {
     }
     const decoded = decodeLogsState(searchParams).timeRange;
     if (decoded) {
+      // Syncing from an external system (browser history), once per Back/Forward.
+      // eslint-disable-next-line react-hooks/set-state-in-effect
       setTimeRange(decoded);
     }
   }, [searchParams]);
