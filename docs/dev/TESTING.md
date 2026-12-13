@@ -622,3 +622,44 @@ e2e: r6-view-switch, r6-remove-y, r6-timezone, r6-popovers, r6-panels, disc-nav-
 | Case | Status |
 | --- | --- |
 
+### R12-KQL (PR 92)
+| Case | Status |
+| --- | --- |
+
+### R12-STABLE (PR 92)
+| Case | Status |
+| --- | --- |
+
+### R12-FLICK (PR 92)
+| Case | Status |
+| --- | --- |
+
+### R12-FSAMPLE (PR 92)
+| Case | Status |
+| --- | --- |
+
+### R12-FSTATS (PR 92)
+| Case | Status |
+| --- | --- |
+| jest: sample_plan.test.ts (builders, plan decision, high-card, sampling-key cache) | passing |
+| e2e r12-fstats.spec.ts (4 tests) + disc-sidebar-02, disc-fieldstats-01 (expected numbers updated to the spread sample), r5-sampling, r11-fieldstats, r11-fieldsperf, parity-fields | passing on :3063 |
+
+### R12-BRUSH (PR 92)
+| Case | Status |
+| --- | --- |
+| jest `src/components` (38 suites, 337 tests; typecheck, lint 0 errors, build green) | pass |
+| e2e `tests/features/r12-brush.spec.ts`, `parity-histogram.spec.ts` | not run (coordinator) |
+
+### R12-HIST (PR 92)
+| Case | Status |
+| --- | --- |
+
+### R12-DOCFIELD (PR 92)
+| Case | Status |
+| --- | --- |
+
+### R12-PIN (PR 92)
+| Case | Status |
+| --- | --- |
+| jest `src/state/__tests__/fieldUsage.test.ts` (pin toggle, sanitize, blocked storage, cap/ordering) | pass (104 tests across state + FieldSidebar + parityGrid suites) |
+| e2e `tests/features/r12-pin.spec.ts` | not run (coordinator) |

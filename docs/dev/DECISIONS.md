@@ -486,6 +486,241 @@ The popover samples the 5,000 most recent matching rows (`STATS_SAMPLE_SIZE`); a
 ## D6 — Work in a fork, PR per feature, auto-merge on green
 Fork `ArielShaharabani/clickhouse-observe-grafana` (no push access upstream). One branch + PR per feature, merged once all gates pass.
 
+## D92 — Pin fields to Popular fields (R12-PIN)
+- Popularity lives in `localStorage` (`clickhouse-observe.fieldUsage`, per viewer and `database.table`), not in the data view, so pins use the same scope: new key `clickhouse-observe.fieldPins`, `{ "<db.table>": [fieldId, ...] }`. Shared data views are not affected (popularity was never shared).
+- Sanitized on load by `cleanPins`: array of non-empty strings up to 300 chars, de-duplicated, max 50; own-property lookup of the table key; corrupt or blocked storage degrades to no pins (in-memory pins still work for the page view).
+- Eligibility is the same as for automatic popular fields (`popularWithPins`): a pinned id that is not a listed field of the current data view (gone, or hidden by the name/type filter) is skipped but kept in storage; pinned fields that are selected columns show under Selected and can still be unpinned there.
+- Pin action is a row action next to the filter/add-column buttons (not in the stats popover) so it works for every row type incl. Map keys/JSON paths that appear as rows.
+
+Deferred: - Pins are per browser; syncing them via the data view settings would need a plugin settings schema change.
+- Reordering pins by drag.
+
+## D91 — Document column (R12-DOCFIELD)
+- Virtual column id `__document`, `sqlExpr: ''`, `isCore: false` (removable). Not sortable, not filterable. Expand popover / Copy column use the uncut `key: value` text (`summarizeRow`).
+- Query: `*` is added only while the column is selected, so the default grid query is unchanged.
+- Row height follows the existing "body lines" display option (truncation), no new option.
+
+Latency (ClickHouse 26.3, local docker, LIMIT 100, ORDER BY Timestamp DESC, 5 runs each, from system.query_log): Doc = `SELECT *, 4 aliases`, Sel = the 4 aliased columns only. Time in ms avg (min-max).
+
+No search filter (time range only):
+
+| table | Doc | Sel |
+|---|---|---|
+| perf_logs_1m | 36 (12-123, first run cold) | 7 (6-7) |
+| perf_logs_10m | 32 (27-49) | 23 (23-24) |
+| perf_logs_50m | 103 (89-148) | 86 (82-92) |
+
+With `Body ILIKE '%timeout%'`:
+
+| table | Doc | Sel |
+|---|---|---|
+| perf_logs_1m | 25 (23-27) | 19 (19-21) |
+| perf_logs_10m | 109 (93-125) | 116 (89-146) |
+| perf_logs_50m | 401 (349-459) | 367 (340-439) |
+
+Read bytes are essentially equal (e.g. 50m: 768 MiB vs 764 MiB); the extra cost is the LIMIT-row materialisation of the Map/JSON columns plus a few MB of memory (20-70 MiB vs under 2 MiB). Overhead is roughly 5-20 ms at 100 rows, within noise on the filtered queries. Document column is safe to offer on large tables; payload to the browser grows with the row width (Maps, Payload JSON).
+
+Deferred: - Per-field highlight of the searched field only (all fields are matched now).
+- Making Document the default column set (Kibana does when no columns are selected); here it is opt-in via the menu except for data views without mapped columns.
+
+Scaling (perf_logs_50m, 11.4 GiB uncompressed / 1.55 GiB compressed, measured with clickhouse-client, system.query_log): `EXPLAIN PLAN` of `SELECT *, aliases ... ORDER BY Timestamp DESC LIMIT 100` shows `JoinLazyColumnsStep` + `LazilyReadFromMergeTree`: ClickHouse (26.3, `query_plan_optimize_lazy_materialization=1`, applies while LIMIT <= `query_plan_max_limit_for_lazy_materialization` = 10000) reads only the sort/filter columns for the whole range, then the remaining columns just for the LIMITed rows' granules. So `*` does NOT read every column over the time range (that would be 11.4 GiB; measured 768 MiB, same as the selected-columns query).
+
+| window on 50m, LIMIT 100 | Doc ms / rows read / bytes / mem | Sel ms / rows read / bytes / mem |
+|---|---|---|
+| full 7 days | 103 / 50.0M / 768 MiB / 22 MiB | 86 / 50.0M / 764 MiB / 1.8 MiB |
+| last day | 41 / 21.5M / 223 MiB / 23 MiB | 18 / 7.2M / 110 MiB / 0.5 MiB |
+| last hour | 24 / 17.1M / 138 MiB / 21 MiB | 7 / 0.66M / 8.7 MiB / 0.3 MiB |
+
+Caveat for billion-row tables: on narrow windows the Document query reads more rows/bytes than the narrow query (the lazy second stage fetches granules of the 100 winners, which are spread across parts because the sort key starts with ServiceName), i.e. a cost that grows with the number of parts/granules touched, not with the window size. Absolute cost stayed 20-100 ms here. Guard: the grid page size must stay <= 10000 for lazy materialization (the page sizes in the UI are far below). Not measured on billion rows; the Document column is opt-in so the default query is unaffected.
+
+## D90 — Histogram shows the new range at once on slow tables (R12-HIST)
+- `VolumeHistogram`: `stale = loading && isRangeChange(frame range, live range)` (an edge moved by >10% of the span; auto-refresh slides do not count). While stale, the live range/bucket width are used, bars are empty, ticks come from the domain. `data-testid="histogram-bar"` added to each bar group.
+
+Root cause: `VolumeHistogram` (R12-BRUSH) freezes `{timeRange, bucketMs}` per `data` array and keeps the old
+chart until the refetch returns. On a billion-row table the `vol` query takes seconds to minutes,
+so after a brush the time picker and grid update but the chart still shows the old full-scale
+bars and axis, only with the selection marked: "stuck". Small tables answer in ms, hiding it.
+Evidence: with `/api/ds/query` `vol` requests delayed 6 s (Playwright route), the old build's
+axis stayed at `data-domain-from` = old start for the whole delay (spec fails on it).
+Vol restarts: exactly 1 `vol` request starts after one brush (no abort/restart from field
+discovery or config changes; the reconcile effect only runs once at mount and only when SQL differs).
+The timeout path already clears `volumeData` and shows the budget message (no stale bars).
+
+Measurements (spec, vol delayed 6 s): | | vol requests after a brush | axis during the wait |
+|---|---|---|
+| before | 1 | old range, old bars |
+| after | 1 | new range, no bars, loading overlay |
+
+Deferred: - Histogram query cost itself (billion rows) is unchanged.
+
+## D89 — Histogram brush zooms to the exact range (R12-BRUSH)
+- Fixed-width buckets are laid out by time on a domain `[from, to]` (`histogramDomain`, `domainSpan`, `pctToTime`, `barIndexAtTime` in `_histogramInterval.ts`); week/month/year buckets keep one slot per bar.
+- Brush, click and hover map pixels through the domain; `brushRange` takes an optional domain.
+- `VolumeHistogram` freezes `{timeRange, bucketMs}` per `data` array (frame), so loading never mixes old bars with the new range.
+- A bucket starting exactly at the range end (inclusive end row) is counted but outside the domain, so it no longer draws a partial band (parity-histogram spec updated).
+- x axis exposes `data-domain-from`/`data-domain-to` (ms) for tests; no accessible-name changes.
+
+Root cause: After a brush or bar click the time picker, URL and auto interval already updated and the volume
+was refetched, but the chart's x axis was the span of the returned bars (bucket-aligned), not the
+queried range: a brush of 04:54-14:42 drew 04:50-14:50 with grey partial edge bars and ticks that
+did not start at the range ends, so the selection never visibly "expanded to the range" as in
+Kibana. Also, while the refetch was in flight the new `bucketMs` was applied to the old bars
+(ticks/partial bands computed from mixed old data and new interval).
+
+Deferred: - Ticks are round times inside the range (as Kibana), not labels at the exact range ends.
+
+## D88 — Field stats: time-sliced/native sample, exact dates, high-cardinality hint (R12-FSTATS)
+- Plan per request (`src/sql/samplePlan.ts`): EXPLAIN ESTIMATE rows <= 5,000 -> newest rows (exact when fewer than the cap, same as before); else sampling key -> `SAMPLE f` with f = 0.8 x 5000 / estimate (row-count `SAMPLE n` was not used: it picks n rows before the WHERE, so a time filter leaves far fewer); else time slices; no estimate -> slices; no time field -> `LIMIT n`.
+- Slices: 10 equal slices of [$__fromTime, $__toTime], newest 500 of each, `UNION ALL` of per-slice subqueries (bounds are constant expressions of the macros, also applied to the partition-prune column so each slice reads only its parts). `LIMIT 500 BY slice` was measured and rejected (full sort of the range: 3-8 s, up to 2.7 GiB on 10M-50M rows, OOM on a Map key at 50M).
+- One plan is shared by the top-values, numeric stats, batch and bars queries of a request, so a summary and its bars describe the same rows (native SAMPLE has no ORDER BY / rand, so it is deterministic).
+- Known limit: within a slice the newest rows are taken, so a burst at the end of a slice is over-weighted (skew table below: error 18.5% vs 13.0% true; newest-5000 said 95%).
+- Native SAMPLE is accurate (13.2% vs 13.0%) but measured no cheaper than slices when the sampling key is not the leading sort-key column, and 2x slower with a wide column (Body at 50M: 422 ms / 2.4 GiB read vs 249 ms / 1.0 GiB). Kept because requested; tables whose key leads the sort order benefit most. Switch is `decideSamplePlan` in one place.
+- Date fields: one aggregate (count, uniq, min, max) under the stats scan budget; on a time-limit miss the popover falls back to the sample, the tab keeps the sampled value.
+- High-cardinality: `total >= 100 && distinct >= 50% of total && top values < 20% of total`. `ndistinct` comes from `count() OVER ()` before the LIMIT (no extra query).
+- Footer for slices / native always says "sample ... across the time range" (even if a skewed range fills fewer than 5,000 rows).
+
+Measurements (ClickHouse local, warm = 3rd run, Timestamp range = whole table, TimestampTime prune predicate): Query = production top-values shape. old = newest 5,000; new = 10 slices x 500; full = exact GROUP BY.
+
+| table | field | old ms | new ms | full ms | old read MB | new read MB | old mem MB | new mem MB |
+|---|---|---|---|---|---|---|---|---|
+| 1m | SeverityText | 12 | 41 | 11 | 20 | 32 | 2.3 | 7.5 |
+| 1m | Map key | 14 | 44 | 42 | 22 | 46 | 2.3 | 7.6 |
+| 1m | Body | 13 | 48 | 52 | 21 | 41 | 2.4 | 7.4 |
+| 10m | SeverityText | 42 | 92 | 36 | 200 | 200 | 9 | 12.5 |
+| 10m | Map key | 39 | 100 | 274 | 202 | 217 | 17 | 12.5 |
+| 10m | Body | 42 | 86 | 397 | 201 | 210 | 17 | 12.4 |
+| 50m | SeverityText | 161 | 189 | 93 | 1000 | 1011 | 81 | 13 |
+| 50m | Map key | 151 | 208 | 1269 | 1002 | 1024 | 81 | 13 |
+| 50m | Body | 147 | 206 | 1951 | 1001 | 1019 | 81 | 13 |
+
+Cost: +30-60 ms on 1m-10m, +40-60 ms (about 1.3x) at 50M; read volume unchanged at 10M+; memory lower. Per-field batch cost scales the same way.
+
+Native SAMPLE on `tmp_r12_fstats_samp50` (50M rows, SAMPLE BY intHash32(rid), key not leading): SeverityText newest 177 ms / sliced 228 / native 188; Body newest 206 / sliced 249 / native 422 (2.4 GiB read).
+
+Accuracy on a skewed table (`tmp_r12_fstats_skew`, 3M rows, 7 days; last 6 h is an incident: 95% error): | SeverityText | full | newest 5,000 (old) | 10 slices (new) | native SAMPLE |
+|---|---|---|---|---|
+| info | 67.7% | 5.0% | 63.5% | 67.4% |
+| warn | 19.3% | 0% | 18.0% | 19.4% |
+| error | 13.0% | 95.0% | 18.5% | 13.2% |
+
+Deferred: - KQL autocomplete (500 newest rows) not changed (other agent's area).
+- Finer slices / within-slice spread to cut the end-of-slice bias.
+- `PREWHERE` / sampling-key-aware layout to make native SAMPLE cheaper on wide columns.
+
+## D87 — Field stats sample report (R12-FSAMPLE)
+
+
+What the plugin does today: - Sidebar popover (Top values): `FieldStatsPopover.tsx` -> `STATS_SAMPLE_SIZE = 5000` -> `fetchFieldValuesWithTotal` (`src/sql/kql/_values.ts`) -> `buildFieldTopValuesQuery` (`src/sql/queryBuilder.ts`).
+  SQL shape: `WITH sample AS (SELECT toString(<expr>) value FROM t WHERE <page filters + time> ORDER BY <time> DESC LIMIT 5000) SELECT value, count(), sum(count()) OVER () total FROM sample WHERE notEmpty(value) ... GROUP BY value ORDER BY count DESC LIMIT 10`.
+  Percentages are of the sample (`total` = sampled rows incl. empty values).
+- Field Statistics tab: `buildFieldStatsBatchQuery` (`src/sql/fieldStats.ts`), same 5000 newest rows, one pass per batch of fields; same constant.
+- KQL value autocomplete shares the cache but uses `DEFAULT_SAMPLE_SIZE = 500` (`_values.ts`).
+- "Scan full range" button (R5-SAMPLING, `fetchFieldStatsFullScan`, `fullScan.ts`): full time range, budget 10 s / 20M rows, topK/uniq/quantile approximations.
+- Caption: "Calculated from 5,000 sample records." only when the cap is hit.
+
+What Kibana does: - Kibana 9.5 Discover sidebar: field list and "available fields" come from the loaded documents (`discover:sampleSize`, default 500). The field popover's Top values is NOT computed from those 500: the hands-on capture in `docs/spec/10-discover.md` (DISC-SIDEBAR-02) shows `sampler(shard_size: 5000)` + `terms(size 10)` and the footer "Calculated from 5,000 sample records." So our 5,000 already equals Kibana's popover sample. The 500 figure is the loaded-docs sample (our KQL autocomplete default, and Kibana's grid page).
+- Kibana's Field statistics tab (Data Visualizer) uses an adaptive random sampler (default shard size 5,000, can go to "no sampling"), not the newest rows.
+- Kibana was not started for this report (the spec captured the exact requests earlier; no need to spend memory).
+- Difference worth noting: Kibana's sampler takes the top-scoring/first docs per shard (effectively arbitrary), ours takes the NEWEST rows. Newest-N is deterministic and cheap but is time-biased (a burst in the last minutes dominates a small sample).
+
+Measurements (ClickHouse local, warm = 3rd run, perf_logs_*, full table, no time filter, query_log `query_duration_ms`): Query = the production shape above, LIMIT = sample size; "full" = no LIMIT, plain GROUP BY.
+Latency ms (peak memory in brackets for the heavier ones).
+
+| table | field | 500 | 5k | 50k | 500k | full |
+|---|---|---|---|---|---|---|
+| 1m | SeverityText (LC) | 8 | 10 | 41 | 50 | 7 |
+| 1m | LogAttributes['http.method'] (Map) | 9 | 12 | 79 | 185 | 37 |
+| 1m | Body (high card) | 12 | 15 | 33 | 119 | 86 |
+| 10m | SeverityText | 30 | 31 | 52 | 126 | 15 |
+| 10m | Map key | 32 | 29 | 386 (579 MiB) | 694 (827 MiB) | 277 |
+| 10m | Body | 32 | 45 | 197 | 235 | 495 (486 MiB) |
+| 50m | SeverityText | 120 | 116 | 112 | 368 | 79 |
+| 50m | Map key | 112 | 115 | 1487 (734 MiB) | 2749 (2.7 GiB) | 1242 |
+| 50m | Body | 89 | 154 | 698 | 930 | 2460 (1.2 GiB) |
+
+Findings:
+- 500 and 5,000 are effectively the same cost: 5k is ~0-60 ms slower and 2-40 MiB (vs <2 MiB). At 50M rows both are ~0.1-0.15 s. Cost is dominated by locating the newest rows (read_rows reports the whole table, but the ORDER BY LIMIT is pruned cheaply), not by sample size.
+- The knee is between 5k and 50k, and only for wide/Map/String columns (value materialisation + sort): 50k on a Map key at 50M rows is 1.5 s / 734 MiB, 500k is 2.7 s / 2.7 GiB. Low-cardinality real columns stay <0.4 s even at 500k.
+- A top-N ORDER BY LIMIT sample is NOT cheaper than a full GROUP BY for low-cardinality columns (SeverityText 50m: full 79 ms vs 5k 116 ms), because the sort-by-time cannot use the table sort key (ServiceName, TimestampTime, Timestamp). High-cardinality columns are the opposite (Body full 2.5 s).
+- Multi-field batch (Field Statistics tab) multiplies the per-field cost roughly linearly in materialised columns; stay at 5k there.
+
+Accuracy of top values (10m, newest-N vs full count; synthetic stationary data, so this is the best case): | field | full | 500 | 5k | 50k |
+|---|---|---|---|---|
+| SeverityText info/warn/debug/error % | 69.98/15.00/10.00/5.02 | 69.2/13.4/11.6/5.8 | 69.66/15.08/10.56/4.70 | 69.98/15.2/9.91/4.9 |
+| http.status_code 200/500 % | 95/5 | 94.2/5.8 | 95.3/4.7 | 95.1/4.9 |
+| ServiceName (5 x 20%) | same set | same | same | same |
+| user.id (100k distinct) top5 | 0.00% each | 0.2% each (arbitrary ties) | 0.04-0.06% | 0.01% |
+| duration_ms (2k distinct) | 0.05% each | 0.6% (12x too high) | 0.16-0.22% (~4x) | 0.08% |
+
+- Low-cardinality fields: 500 gives percentages within ~1.5 points and the right ranking for dominant values; 5k within ~0.7 point; 50k within 0.2.
+- High-cardinality fields: top-5 is meaningless at any sample (every value is a near-tie); a sample only inflates the percentages (500: 12x, 5k: 4x). The honest signal there is the distinct count / "high cardinality" hint, not top values.
+- Caveat: real logs are non-stationary (deploys, incidents); newest-N of a small sample over-represents the last seconds. Observed here only in theory (the fixture is uniform in time).
+
+Recommendation: Keep 5,000 for the popover and Field Statistics tab (parity with Kibana's sampler, within ~0.7 pt on categorical fields, ~100-150 ms at 50M rows, <5-40 MiB). Do not lower to 500 (saves nothing measurable, loses accuracy); do not raise the default (50k costs 10x+ and 0.7 GiB on Map/String fields at 50M rows).
+
+Options (user picks): 1. Status quo (5,000) + keep "Scan full range" as the exact path. Zero work. (Recommended.)
+2. Adaptive: 5,000 first; when the total matched rows are small (<= ~200k from a cheap count/estimate) or the field is low-cardinality real column, auto-use the full GROUP BY (it is as fast or faster, and exact). Removes "sample" wording on small tables / narrow time ranges. Small change in `buildFieldTopValuesQuery` + caption.
+3. Setting `discover:sampleSize`-style control (500 / 5,000 / 50,000) in the popover or settings, default 5,000, clamp 50,000 and a ClickHouse `max_memory_usage` guard. Gives users the Kibana-like knob; cost warning for Map/String columns at 50k+.
+4. Replace newest-N with `ORDER BY cityHash64(...)`/`SAMPLE`-style random sample (needs a SAMPLE BY key; perf tables have none) to remove time bias; costs a full scan, so not recommended unless time bias is reported.
+5. Show a "high cardinality" hint when distinct ~ sampled rows instead of a misleading top-5 list (UX only, cheap; pairs with 1 or 2).
+
+Raw method: Local ClickHouse (`clickhouse-observe-grafana-dev-clickhouse-1`), `clickhouse-client --query_id`, durations/memory from `system.query_log`; 3 runs, last (warm) reported. Accuracy via direct aggregate on perf_logs_10m. No tables created; no code changed.
+
+## D86 — Add field fetches only the new column; delayed dim (R12-FLICK)
+- `LogsExplorer` keeps `loadedRef` (inputs of the query that produced the rows + the column ids they carry). The fetch effect calls `tryAddColumns()` first; it returns null unless search, filters, sort, raw SQL, limit, time range and config are unchanged, and then the full `fetchLogs` runs as before.
+- Merge is verified: the lookup also returns row id + time alias; a missing row or different time (part merged in between) discards the merge and re-runs the full query. Open detail row is re-pointed by content key, page/scroll untouched (no `setCurrentPage(0)`).
+- Load-more chunks only carry the current columns, so `colIds` is intersected after each chunk.
+
+Findings (Playwright, every `/api/ds/query` delayed 3 s, `tests/features/r12-flick.spec.ts`): A page-side MutationObserver watched for: grid remount / missing / empty body, histogram remount, sidebar remount or shrink, "Running query" text, spinner/skeleton, row-count caption missing, scroll reset, column width change.
+
+| Interaction | Queries fired (refId) | Mounted-state result |
+|---|---|---|
+| Add field (before) | `logs` (full grid query, 200 rows) | nothing unmounted or emptied (R12-STABLE holds); pane dims 70% |
+| Add field (after) | `cols` only (new column by row id) | same, and no search re-run |
+| Remove / reorder field (before) | `logs` | same as add |
+| Remove / reorder field (after) | none | nothing |
+| Sort (header menu) | `logs` | nothing unmounted/emptied, old order stays until data; sorted column widens ~14px (arrow), neighbours stay |
+| Filter (+/- from popover) | `logs` (windowed search may issue it twice: narrow window, then widened), `vol` | nothing unmounted/emptied; histogram bars stay |
+| Query submit | `logs`, `vol` | same as filter |
+
+So the unmount/empty-grid flicker was already gone with R12-STABLE. What remained visible on every click was the pane-wide dim: `tablePane` went to 70% opacity within 120 ms and back on arrival, a pulse on every click (and on fast queries too). On a billion-row table the extra full grid re-run on add field made it last seconds.
+
+Measurements (perf_logs_50m, 200 newest rows, adding SpanId, system.query_log): | | read_rows | read_bytes | duration |
+|---|---|---|---|
+| before: grid query re-run (full 7 days) | 50,033,344 | 764.55 MiB | 110 ms |
+| after: by `_part`/`_part_offset` (1 part) | 33,344 | 812 KiB | 8 ms |
+Note: the plugin's windowed newest-first search reads less than the unwindowed query measured here on a time-ordered table, but still orders/reads the whole grid projection; the by-id lookup is bounded by the granules of the 200 rows regardless of table size.
+
+Deferred: - Sorted-column header widens ~14px when the sort arrow appears (LogsTable header; parity-grid area).
+- Histogram's own dim/overlay while `vol` runs (r12-hist works there).
+- Lint: `LogsExplorer.tsx` ~701 set-state-in-effect error is from the base commit (fixed on feat/batch-18).
+
+## D85 — No full-pane flash while Discover re-runs (R12-STABLE)
+Stale-while-revalidate: previous rows are kept until replacement rows arrive; blocking placeholder only for empty first loads (`showBlockingPlaceholder`). No change to when queries run (a column change still re-runs the grid projection).
+
+Root cause: `LogsExplorer` rendered a full-pane overlay (`loadingOverlay`: 80% opaque canvas + xl spinner + "Running query…") over the histogram AND the grid whenever `loading && rows.length > 0`. Every list re-run (add/remove column, sort, filter, time range, query, refresh) therefore blanked the whole results pane for the length of the query. The histogram's `hasRows` also dropped to false during `loading`, and its own overlay carried a spinner.
+
+Interactions, before / after: | Interaction | Before | After |
+|---|---|---|
+| Add / remove / reorder column | list re-run: whole pane covered by spinner overlay | rows stay, grid pane dims to 70%, thin QueryProgress bar |
+| Sort | same | same as above |
+| Time range / query / filter | same (plus histogram empty-state could flip while loading) | rows + bars stay until new data arrives |
+| Histogram interval / breakdown | bars dimmed + spinner | bars dimmed lightly, no spinner |
+| Auto-refresh | full overlay every tick | dim only |
+| Open/close doc detail, tabs | no list refetch; not affected | unchanged |
+| First load / data view switch | blocking "Running query…" placeholder | unchanged (nothing to keep) |
+
+Deferred: Skipping the refetch when a newly added column is already in the loaded rows (the grid projection only selects displayed columns, so the data is not present). Browser reproduction was not run; cause found by code reading.
+
+## D84 — Search bar: Kibana-mapped autocomplete, pairing, recent searches (R12-KQL)
+- Kibana 9.5.6 DOES auto-pair `( [ { "`; the earlier assumption was wrong, our pairing now matches it.
+- Kept as supersets: numeric/date value suggestions, case-insensitive substring value match, suggestions with the caret mid-word, Map keys as a drilldown.
+- Kibana quirks not copied: doubled space after a mid-value accept; the field repeated at the top of the `field ` list.
+- Test (a): the e2e now waits for the `"auth"` row before ArrowDown (Kibana also accepts whatever row is shown, it never waits). Test (b): cap removed.
+
+Deferred: - Recent-search count shown (10) and stored (50) are guesses (Kibana showed all 10 distinct entries).
+- Kibana shows no list for a caret mid-field-name before `:`; ours does (kept).
+
 ## D83 — Background field loading on big tables (R11-FIELDSPERF)
 - `loading` = usable (columns + sample paths); new `complete` = background enrichment done. Consumers that must see every field wait for `complete`: Logs URL breakdown drop + one-shot query reconcile, Visualize (`discovering = loading || !complete`, keeps its used-fields lookup), BreakdownPicker's severity fallback. LogDetailDrawer, context/single-doc views, field stats keep `loading` (they derive from column types / row data and re-render as fields grow).
 - No metadata-only "dynamic paths" function exists (measured: `JSONDynamicPaths` is per-row, 1.2 s on 500k rows and not a union), so "dynamic paths exact" was not possible; the sampled list is the unioned sample + declared paths + types-sample paths. Rare shared-data paths can be missed; Scan all reads the exact list.

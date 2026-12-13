@@ -1,7 +1,7 @@
 # Context snapshot — read this to restart
 
 Saved after every feature (and every review-fix round). A new session can resume from this file plus `PROGRESS.md` alone.
-Last saved: 2026-12-03, #- R11-FIELDSPERF merged (PR 88, v0.83.0).
+Last saved: 2026-12-13, #- R12-PIN merged (PR 92, v0.85.0).
 
 ## Goal
 Bring Kibana Discover + Lens style exploration to Grafana on ClickHouse by extending the **ClickHouse Observe** app plugin.
@@ -93,6 +93,15 @@ Bring Kibana Discover + Lens style exploration to Grafana on ClickHouse by exten
 | - | R11-LENS: Visualize map keys and JSON lookup | 88 | src/pages/LensPage.tsx |
 | - | R11-FIELDSTATS: Field statistics histogram and distribution | 88 | src/components/FieldStats |
 | - | R11-FIELDSPERF: Background field loading on big tables | 88 | src/components/FieldsContext.tsx |
+| - | R12-KQL: Search bar: Kibana-mapped autocomplete, pairing, recent searches | 92 | src/components/SearchBar.tsx, src/sql/kql/ |
+| - | R12-STABLE: No full-pane flash while Discover re-runs | 92 | src/pages/LogsExplorer.tsx |
+| - | R12-FLICK: Add field fetches only the new column; delayed dim | 92 | src/pages/LogsExplorer.tsx, src/data/columnMerge.ts |
+| - | R12-FSAMPLE: Field stats sample report | 92 | docs |
+| - | R12-FSTATS: Field stats: time-sliced/native sample, exact dates, high-cardinality hint | 92 | src/sql/samplePlan.ts, src/sql/fieldStats.ts |
+| - | R12-BRUSH: Histogram brush zooms to the exact range | 92 | src/components/VolumeHistogram.tsx |
+| - | R12-HIST: Histogram shows the new range at once on slow tables | 92 | src/components/VolumeHistogram.tsx |
+| - | R12-DOCFIELD: Document column | 92 | src/components/LogsTable.tsx, src/sql/queryBuilder.ts |
+| - | R12-PIN: Pin fields to Popular fields | 92 | src/state/fieldUsage.ts |
 
 ## Key decisions (details in DECISIONS.md)
 - Frontend-only; queries via grafana-clickhouse-datasource (`src/data/runQuery.ts`). Plain React + @grafana/ui, no Scenes.
