@@ -1,7 +1,7 @@
 # Context snapshot — read this to restart
 
 Saved after every feature (and every review-fix round). A new session can resume from this file plus `PROGRESS.md` alone.
-Last saved: 2026-12-13, #- R12-PIN merged (PR 92, v0.85.0).
+Last saved: 2026-12-13, #- PIN-UX merged (PR 94, v0.86.0).
 
 ## Goal
 Bring Kibana Discover + Lens style exploration to Grafana on ClickHouse by extending the **ClickHouse Observe** app plugin.
@@ -102,6 +102,9 @@ Bring Kibana Discover + Lens style exploration to Grafana on ClickHouse by exten
 | - | R12-HIST: Histogram shows the new range at once on slow tables | 92 | src/components/VolumeHistogram.tsx |
 | - | R12-DOCFIELD: Document column | 92 | src/components/LogsTable.tsx, src/sql/queryBuilder.ts |
 | - | R12-PIN: Pin fields to Popular fields | 92 | src/state/fieldUsage.ts |
+| - | DOC-DEFAULT: Document column on by default, in the field list; expand row reuses the loaded row | 94 | src/data/columns.ts, src/data/documentRow.ts, src/pages/LogsExplorer.tsx |
+| - | PIN-CONFIG: Admin fixed Popular fields per data view | 94 | src/components/DataViewPicker/CreateDataViewModal.tsx, src/data/dataViews.ts |
+| - | PIN-UX: Calm pinning: fixed pin slot, no jumps, admin pins locked | 94 | src/components/FieldSidebar/FieldItem.tsx, src/components/FieldSidebar/FieldSidebar.tsx, src/state/fieldUsage.ts |
 
 ## Key decisions (details in DECISIONS.md)
 - Frontend-only; queries via grafana-clickhouse-datasource (`src/data/runQuery.ts`). Plain React + @grafana/ui, no Scenes.

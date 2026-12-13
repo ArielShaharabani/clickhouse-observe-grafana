@@ -486,6 +486,62 @@ The popover samples the 5,000 most recent matching rows (`STATS_SAMPLE_SIZE`); a
 ## D6 — Work in a fork, PR per feature, auto-merge on green
 Fork `ArielShaharabani/clickhouse-observe-grafana` (no push access upstream). One branch + PR per feature, merged once all gates pass.
 
+## D95 — Calm pinning: fixed pin slot, no jumps, admin pins locked (PIN-UX)
+
+
+Findings (v0.85.0): - The pin mark was absolutely positioned and sat under the hover action buttons.
+- On hover the name got `padding-right: 96px`, so the text shifted/re-ellipsised.
+- A pinned row left Available instantly, under the cursor.
+- Fields auto-promoted to Popular by usage re-entered Popular right after an unpin, so unpin looked like a no-op.
+- Test-harness gotcha: the field list re-renders while it loads; a pointer on a row during that is a real mouse-leave. Specs wait for "Loading..." to clear plus 1s.
+
+Design: - Fixed 22px pin slot at the row's right edge (always reserved). Pinned: mark. Hover/focus: the toggle in the same place. Hover actions sit left of the slot.
+- No width change on hover: the name tail fades with a CSS mask under the actions.
+- Mouse pin/unpin: the mark flips at once, the row stays in its old group until the pointer leaves the row (or the sidebar / the popover closes). `hold {id, prevPins}` in FieldSidebar.
+- Keyboard pin/unpin (Enter/Space, `detail === 0`): the row moves at once and focus follows it to its pin button (`data-pin-for`).
+- Order: admin pins first, then personal pins in pin order, then usage-ranked auto fields (`mergePins`, `popularWithPins`).
+- Admin pins (`config.popularFields`): shown with a lock, "X is pinned by admin", no toggle; popover button disabled.
+- Popover: Pin / Unpin button.
+- Auto-promoted fields: an explicit unpin dismisses the field from usage-based Popular for the rest of the session (in-memory, per sidebar); pinning it again clears the dismissal. Predictable: unpin always removes the row from Popular. After a reload usage ranking applies again. `popularWithPins(..., dismissed)`.
+
+Accessible names: - Row toggle: `Add <name> to popular fields` / `Remove <name> from popular fields` (aria-pressed).
+- Admin: img `<name> is pinned by admin` (no button).
+- Popover: `Pin <name> to popular fields` / `Unpin <name> from popular fields` / `<name> is pinned by admin` (disabled).
+- Removed: img `Pinned to popular fields`.
+
+Deferred: - Dismissal is session-only; not persisted.
+- Narrow-sidebar screenshot only partially shows the pin slot (crop); layout verified by bounding-box assertions.
+- Likely merge conflicts: FieldSidebar.tsx / FieldItem.tsx with doc-default (the "Document" row).
+
+## D94 — Admin fixed Popular fields per data view (PIN-CONFIG)
+- `SourceConfig.popularFields?: string[]` holds field ids in the SAME format as the per-browser pins (`FieldModel.id`, what FieldSidebar passes to `toggleFieldPin`/`popularWithPins`; e.g. `ServiceName`, `LogAttributes.http.method`, JSON paths, map keys as discovery names them). Order = display order.
+- Sanitized in `normalizeView` (src/data/dataViews.ts) with `cleanPins` from state/fieldUsage.ts: strings only, non-empty, <=300 chars, deduped, max 50; empty list removes the key. Applies to shared, provisioned, legacy and personal views.
+- Editor: MultiSelect with `allowCustomValue` (so map keys not discovered up front can be typed); saved ids discovery does not find stay listed. Selection order is the saved order.
+- Not in the display logic: pin-ux must merge `popularFields` ahead of user pins/usage and make them non-unpinnable.
+
+Deferred: - Sidebar rendering and unpin protection (pin-ux).
+- Reordering by drag; order follows selection order.
+
+## D93 — Document column on by default, in the field list; expand row reuses the loaded row (DOC-DEFAULT)
+- `defaultGridColumns(config)` = `defaultColumns(config)` + `DOCUMENT_COLUMN`; used only for `effectiveColumns` in LogsExplorer. `defaultColumns` is unchanged (context view, single document, Lens hand-off keep their narrow columns). Empty `queryState.columns` still means "defaults", so tabs / reset / URL without `cols` get Document. A URL `cols` equal to the default layout (`isDefaultGridLayout`: same ids in order, no widths) is not written, which keeps links short; any other list (incl. defaults without Document) is written, so removal persists and is never re-added.
+- ADD_COLUMN inserts before a trailing Document (Document stays last unless the user moved it; a drop target still wins).
+- Full rows are tracked by identity (`src/data/documentRow.ts`, WeakSet marked when the list / load-more chunk is fetched with Document, and kept across column merges). `fullRowFromGrid` removes the grid-only aliases (`__timestamp` unless it is the converted time, `__body/__severity/__serviceName/__traceId`, row id aliases) so the drawer sees the same keys as a hydrated 'full' row; Map / JSON columns come from the same `*`. Raw SQL is unchanged.
+- Compare still uses hydratePage. Single-document view / surrounding docs unchanged (own queries; not reused, deferred).
+- Lazy materialization: applies while LIMIT <= `query_plan_max_limit_for_lazy_materialization` (10000). Initial fetch is 200, load-more chunks max(needed - loaded, 200), "Load all" is offered up to 5,000 documents, page sizes up to 500: all below.
+
+Measurements (perf_logs_50m, 200 rows, ORDER BY __timestamp DESC, 5 runs avg, system.query_log): | window | query | ms | rows read | bytes | memory |
+|---|---|---|---|---|---|
+| full 7 days | before (aliases) | 104 (92-146) | 50.03M | 764 MiB | 2.6 MiB |
+| full 7 days | after (`*` + aliases) | 110 (101-119) | 50.03M | 768 MiB | 18.6 MiB |
+| last hour | before | 13 (6-35) | 10.52M | 84 MiB | 0.5 MiB |
+| last hour | after | 14 (11-18) | 0.64M | 12 MiB | 20 MiB |
+
+Expand row before: 1 query (`detail-row`, by `_part` + `_part_offset`): 8 ms, 8192 rows, 0.8 MiB here; fallback timestamp lookup 87 ms, 163,840 rows, 35 MiB (this is what is slow on the user's billion-row table when the id lookup misses or the table has no part ids). After: 0 queries.
+
+Deferred: - Single-document view and surrounding documents do not reuse the loaded row.
+- A saved search stored before this change with the four explicit default columns keeps showing no Document.
+- Rows loaded without Document are not upgraded when Document is added later (the add re-runs the grid query).
+
 ## D92 — Pin fields to Popular fields (R12-PIN)
 - Popularity lives in `localStorage` (`clickhouse-observe.fieldUsage`, per viewer and `database.table`), not in the data view, so pins use the same scope: new key `clickhouse-observe.fieldPins`, `{ "<db.table>": [fieldId, ...] }`. Shared data views are not affected (popularity was never shared).
 - Sanitized on load by `cleanPins`: array of non-empty strings up to 300 chars, de-duplicated, max 50; own-property lookup of the table key; corrupt or blocked storage degrades to no pins (in-memory pins still work for the page view).
