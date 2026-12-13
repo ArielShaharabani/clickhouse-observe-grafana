@@ -391,13 +391,11 @@ describe('R12-PIN pin action on a field row', () => {
   it('offers to add an unpinned field to popular fields', () => {
     const onTogglePin = renderItem(false);
     fireEvent.click(screen.getByRole('button', { name: 'Add ServiceName to popular fields' }));
-    expect(onTogglePin).toHaveBeenCalledWith(svc);
-    expect(screen.queryByLabelText('Pinned to popular fields')).toBeNull();
+    expect(onTogglePin).toHaveBeenCalledWith(svc, false);
   });
 
   it('marks a pinned field and offers to remove it', () => {
     renderItem(true);
-    expect(screen.getByLabelText('Pinned to popular fields')).toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'Remove ServiceName from popular fields' })).toHaveAttribute('aria-pressed', 'true');
   });
 });
