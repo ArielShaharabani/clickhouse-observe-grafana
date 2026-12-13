@@ -30,6 +30,7 @@ import { guessColumnMapping, TableColumn } from '../../ai/columnGuess';
 import { expandColumnCandidates, JsonPathsByColumn } from '../../ai/columnCandidates';
 import { inferFieldType, parseJsonTypedPaths } from '../../sql/fieldModel';
 import { errMsg } from '../../errMsg';
+import { cleanPins } from '../../state/fieldUsage';
 import { formatsForKind, normalizeTimestampFormat, timeColumnKind } from '../../sql/timeExpr';
 import { epochGuesser, NO_TIME_VALUE, schemaTimeRange, TimeFieldSelect } from './TimeFieldSelect';
 
@@ -116,6 +117,9 @@ export function CreateDataViewModal({ isOpen, onDismiss, editingView, onSubmit, 
   // discovered up front, so they can't be pinned here; see FieldsContext's phase list.)
   const [pinnedIds, setPinnedIds] = useState<string[]>([]);
   const [showPinned, setShowPinned] = useState(false);
+  // "Popular fields" — admin-defined list shown first in Discover's Popular fields (SourceConfig.popularFields).
+  const [popularIds, setPopularIds] = useState<string[]>([]);
+  const [showPopular, setShowPopular] = useState(false);
   // Advanced query settings — defaults match DEFAULT_SOURCE_CONFIG so a regular user creating a
   // view never has to look at this; it exists for the rare case a personal view points at a
   // multi-replica cluster with unusual latency/consistency needs.
@@ -165,6 +169,8 @@ export function CreateDataViewModal({ isOpen, onDismiss, editingView, onSubmit, 
     setError('');
     setPinnedIds([]);
     setShowPinned(false);
+    setPopularIds([]);
+    setShowPopular(false);
     setSequentialConsistency(true);
     setTimeoutText('');
     setExtraQuerySettings('');
@@ -209,6 +215,15 @@ export function CreateDataViewModal({ isOpen, onDismiss, editingView, onSubmit, 
       ],
     [pinnableFields, coreExprs, editingView]
   );
+  // Any discovered field (core included) can be a popular field; saved or typed ids discovery has
+  // not found stay listed so editing can't lose them.
+  const popularOptions: Array<SelectableValue<string>> = useMemo(() => {
+    const known = new Set(pinnableFields.map((f) => f.id));
+    return [
+      ...pinnableFields.map((f) => ({ label: f.displayName, value: f.id })),
+      ...popularIds.filter((id) => !known.has(id)).map((id) => ({ label: id, value: id })),
+    ];
+  }, [pinnableFields, popularIds]);
 
   useEffect(() => {
     if (pendingPins.length === 0 || pinnableFields.length === 0) {
@@ -241,6 +256,7 @@ export function CreateDataViewModal({ isOpen, onDismiss, editingView, onSubmit, 
       setPreset(inferViewPreset(editingView));
       setName(editingView.name);
       setPinnedIds((editingView.pinnedColumns ?? []).map((col) => col.id));
+      setPopularIds(editingView.popularFields ?? []);
       setSequentialConsistency(editingView.sequentialConsistency ?? true);
       setTimeoutText(editingView.queryTimeoutSeconds ? String(editingView.queryTimeoutSeconds) : '');
       setExtraQuerySettings(editingView.extraQuerySettings ?? '');
@@ -569,6 +585,7 @@ export function CreateDataViewModal({ isOpen, onDismiss, editingView, onSubmit, 
         timestampFormat: mapping.timestamp && timestampFormat !== 'native' ? timestampFormat : undefined,
         name: name.trim() || `${database}.${logsTable}`,
         pinnedColumns: pinnedColumns.length > 0 ? pinnedColumns : undefined,
+        popularFields: cleanPins(popularIds).length > 0 ? cleanPins(popularIds) : undefined,
         sequentialConsistency,
         queryTimeoutSeconds: timeoutSeconds !== DEFAULT_QUERY_TIMEOUT_SECONDS ? timeoutSeconds : undefined,
         extraQuerySettings: extraQuerySettings.trim() || undefined,
@@ -820,6 +837,33 @@ export function CreateDataViewModal({ isOpen, onDismiss, editingView, onSubmit, 
                         onChange={(opts) => setPinnedIds(opts.map((o) => o.value ?? '').filter(Boolean))}
                         placeholder="Select fields to pin…"
                         closeMenuOnSelect={false}
+                      />
+                    </Field>
+                  )}
+
+                  <div className={styles.blockSpacing}>
+                    <button
+                      className={styles.disclosureBtn}
+                      onClick={() => setShowPopular((v) => !v)}
+                    >
+                      {showPopular ? '▾' : '▸'} Popular fields ({popularIds.length} selected)
+                    </button>
+                  </div>
+
+                  {showPopular && (
+                    <Field
+                      label="Popular fields"
+                      description="Always shown first in Popular fields for everyone using this data view; users can pin more fields for themselves."
+                    >
+                      <MultiSelect
+                        width={36}
+                        value={popularIds}
+                        options={popularOptions}
+                        onChange={(opts) => setPopularIds(opts.map((o) => o.value ?? '').filter(Boolean))}
+                        placeholder="Select popular fields…"
+                        closeMenuOnSelect={false}
+                        allowCustomValue
+                        aria-label="Popular fields"
                       />
                     </Field>
                   )}

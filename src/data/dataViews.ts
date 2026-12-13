@@ -1,3 +1,4 @@
+import { cleanPins } from '../state/fieldUsage';
 import { DataView, AppJsonData, EMPTY_COLUMN_MAPPING } from '../types';
 
 const PERSONAL_VIEWS_KEY = 'poortuna-clickhouse-observe:data-views';
@@ -14,6 +15,13 @@ function normalizeView(view: DataView, origin: DataView['origin']): DataView {
     out.queryTimeoutSeconds = timeout;
   } else {
     delete out.queryTimeoutSeconds;
+  }
+  // Untrusted jsonData (provisioning, hand edits): strings only, de-duplicated, bounded.
+  const popular = cleanPins(view.popularFields);
+  if (popular.length > 0) {
+    out.popularFields = popular;
+  } else {
+    delete out.popularFields;
   }
   return out;
 }
