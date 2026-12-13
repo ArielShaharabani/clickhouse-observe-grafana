@@ -76,8 +76,9 @@ test('counts include the end second, like Kibana: 08:00–12:00 is 2,161 rows', 
   await logs.open({ from: '2026-01-05T08:00:00.000Z', to: '2026-01-05T12:00:00.000Z' });
   // 961 base rows (08:00:00 … 12:00:00 every 15 s) + 1,200 incident rows.
   await logs.expectRowCount(2161);
-  // The row at exactly 12:00:00 sits in a bucket starting at the range end, shown as partial.
-  await expect(page.getByTestId('histogram-partial-bucket')).toHaveCount(1);
+  // The row at exactly 12:00:00 sits in a bucket starting at the range end: counted above, but
+  // outside the chart's x domain (exactly the range), so no partial band is drawn for it.
+  await expect(page.getByTestId('histogram-partial-bucket')).toHaveCount(0);
   // The field popover counts the same window the same way.
   await page.getByTitle('ServiceName', { exact: true }).click();
   await expect(page.getByText(/2,161/).first()).toBeVisible();

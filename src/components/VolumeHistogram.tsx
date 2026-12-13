@@ -7,7 +7,14 @@ import { useTimeZoneSettings, zonedDateTime } from '../utils/timeZone';
 import { Button, Icon, IconButton, Portal, Spinner, useStyles2 } from '@grafana/ui';
 import { FilterPill, VolumeDataPoint } from '../types';
 import { BucketActionsPopover, bucketEnd } from './BucketActionsPopover';
-import { brushRange, isPartialBucket } from './_histogramInterval';
+import {
+  brushRange,
+  isPartialBucket,
+  histogramDomain,
+  domainSpan,
+  pctToTime,
+  barIndexAtTime,
+} from './_histogramInterval';
 import { AxisTick, timeTicks } from './_histogramTicks';
 import { formatAxisNumber } from '../utils/axisNumber';
 import {
@@ -136,10 +143,10 @@ function niceYTicks(max: number, targetTicks = 5): number[] {
 
 export function VolumeHistogram({
   data,
-  timeRange,
+  timeRange: liveTimeRange,
   height = 120,
   colorMode,
-  bucketMs,
+  bucketMs: liveBucketMs,
   loading,
   onSelectRange,
   breakdownTarget,
@@ -148,6 +155,18 @@ export function VolumeHistogram({
 }: VolumeHistogramProps) {
   const styles = useStyles2(getStyles);
   const { timeZone } = useTimeZoneSettings();
+  // The range and bucket width the bars were queried for. The time picker and interval change the
+  // moment a brush / bar click lands, but the bars only follow once the refetch returns; the
+  // chart keeps its old frame (old bars, old domain, old ticks) until then instead of drawing
+  // the old bars against the new range, then switches to the new range in the same render as the data.
+  const frame = useMemo(
+    () => ({ timeRange: liveTimeRange, bucketMs: liveBucketMs }),
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [data]
+  );
+  const { timeRange, bucketMs } = frame;
+  // x-axis domain = exactly the queried range (null for calendar buckets: one slot per bar).
+  const domain = useMemo(() => histogramDomain(timeRange, calendarBuckets), [timeRange, calendarBuckets]);
   const svgRef = useRef<SVGSVGElement>(null);
   const containerRef = useRef<HTMLDivElement>(null);
   // Legend interaction: click a series to isolate it (hide the rest); ctrl/cmd-
@@ -391,6 +410,9 @@ export function VolumeHistogram({
       return [];
     }
     const n = bars.length;
+    if (domain) {
+      return timeTicks(domain.t0, domain.t1, containerWidth, timeZone);
+    }
     if (!calendarBuckets) {
       return timeTicks(bars[0].time, bars[n - 1].time + bucketMs, containerWidth, timeZone);
     }
@@ -407,7 +429,7 @@ export function VolumeHistogram({
       });
     }
     return ticks;
-  }, [bars, containerWidth, bucketMs, calendarBuckets, timeZone]);
+  }, [bars, containerWidth, bucketMs, calendarBuckets, timeZone, domain]);
   const axisBand = xTicks.some((t) => t.subLabel) ? X_AXIS_BAND_TWO_LINES : X_AXIS_BAND;
 
   // A hovered bucket index is only meaningful against the `bars` array it was computed from.
@@ -433,6 +455,15 @@ export function VolumeHistogram({
 
   if (!data.length) {
     return null;
+  }
+
+  /** Percent span (0-100) bar `i` occupies across the chart: its time span clipped to the domain,
+   *  or one equal slot per bar for calendar buckets. p1 <= p0 means it lies outside the chart. */
+  function slotPct(i: number): { p0: number; p1: number } {
+    if (domain) {
+      return domainSpan(domain, bars[i].time, bars[i].time + bucketMs);
+    }
+    return { p0: (i / bars.length) * 100, p1: ((i + 1) / bars.length) * 100 };
   }
 
   /** Whether bucket `i` is only partly inside the selected range (shaded, like Kibana). */
@@ -476,6 +507,9 @@ export function VolumeHistogram({
 
   /** Bar under an x position (percent of the chart width), clamped to the bars. */
   function barIndexAtPct(pct: number): number {
+    if (domain) {
+      return barIndexAtTime(bars, pctToTime(domain, pct));
+    }
     return Math.max(0, Math.min(bars.length - 1, Math.floor((pct / 100) * bars.length)));
   }
 
@@ -579,7 +613,7 @@ export function VolumeHistogram({
     } else {
       // A drag: the exact dragged times (whole seconds, at least one second wide), not snapped
       // to buckets; the new range is then re-bucketed like any other (Kibana's brush).
-      const range = brushRange(x1, x2, bars, bucketMs, svgRef.current?.getBoundingClientRect().width ?? 0);
+      const range = brushRange(x1, x2, bars, bucketMs, svgRef.current?.getBoundingClientRect().width ?? 0, domain);
       if (range) {
         onSelectRange(range.from, range.to);
       }
@@ -588,7 +622,6 @@ export function VolumeHistogram({
 
   const hasLegend = (colorMode === 'breakdown' || colorMode === 'severity') && allLevels.length > 0;
   const usePxBars = containerWidth > 0;
-  const barPitch = usePxBars ? containerWidth / bars.length : 0;
 
   return (
     <div className={styles.wrapper}>
@@ -669,9 +702,9 @@ export function VolumeHistogram({
           {/* Hover highlight band — sits behind bars, hidden during drag */}
           {hovered !== null && !isDragging && (
             <rect
-              x={`${(hovered.index / bars.length) * 100}%`}
+              x={`${slotPct(hovered.index).p0}%`}
               y={TOP_HEADROOM}
-              width={`${(1 / bars.length) * 100}%`}
+              width={`${slotPct(hovered.index).p1 - slotPct(hovered.index).p0}%`}
               height={plotHeight}
               className={styles.highlightBand}
               style={{ pointerEvents: 'none' }}
@@ -681,13 +714,13 @@ export function VolumeHistogram({
           {/* Partial buckets (only partly inside the time range) get a grey band and faded bars,
               like Kibana, so a short edge bar isn't read as a real dip in volume. */}
           {bars.map((d, i) =>
-            isPartialBar(i) ? (
+            isPartialBar(i) && slotPct(i).p1 > slotPct(i).p0 ? (
               <rect
                 key={`p-${d.time}`}
                 data-testid="histogram-partial-bucket"
-                x={`${(i / bars.length) * 100}%`}
+                x={`${slotPct(i).p0}%`}
                 y={TOP_HEADROOM}
-                width={`${(1 / bars.length) * 100}%`}
+                width={`${slotPct(i).p1 - slotPct(i).p0}%`}
                 height={plotHeight}
                 className={styles.partialBand}
                 style={{ pointerEvents: 'none' }}
@@ -696,8 +729,12 @@ export function VolumeHistogram({
           )}
 
           {bars.map((d, i) => {
-            const x = usePxBars ? i * barPitch : (i / bars.length) * 100;
-            const w = usePxBars ? Math.max(1, barPitch - 1) : (1 / bars.length) * 100 - 0.15;
+            const { p0, p1 } = slotPct(i);
+            if (p1 <= p0) {
+              return null; // outside the domain (e.g. the bucket that starts exactly at the range end)
+            }
+            const x = usePxBars ? (p0 / 100) * containerWidth : p0;
+            const w = usePxBars ? Math.max(1, ((p1 - p0) / 100) * containerWidth - 1) : p1 - p0 - 0.15;
             let yOffset = baselineY;
             const partial = isPartialBar(i);
 
@@ -754,7 +791,13 @@ export function VolumeHistogram({
           the same gutter width as the y-axis so they stay aligned under the bars. */}
       <div className={styles.axisRow}>
         <div className={styles.yAxisSpacer} />
-        <div className={styles.axis} style={{ height: axisBand }} data-testid="histogram-x-axis">
+        <div
+          className={styles.axis}
+          style={{ height: axisBand }}
+          data-testid="histogram-x-axis"
+          data-domain-from={domain?.t0}
+          data-domain-to={domain?.t1}
+        >
           {xTicks.map((tick) => (
             <span
               key={tick.time}

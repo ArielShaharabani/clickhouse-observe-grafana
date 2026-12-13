@@ -8,8 +8,12 @@ import { fireEvent, render, screen } from '@testing-library/react';
 import { dateTime, TimeRange } from '@grafana/data';
 import { VolumeHistogram } from '../VolumeHistogram';
 import {
+  barIndexAtTime,
   brushRange,
   calcBucketInterval,
+  domainSpan,
+  histogramDomain,
+  pctToTime,
   fillEmptyBuckets,
   isPartialBucket,
   resolveInterval,
@@ -294,10 +298,75 @@ describe('VolumeHistogram: brush, click, partial buckets, axis', () => {
     expect(screen.queryAllByTestId('histogram-partial-bucket')).toHaveLength(0);
   });
 
+  // R12-BRUSH: the x domain is exactly the queried range, as in Kibana.
+  it('the x-axis domain is exactly the time range, not the bucket-aligned bars', () => {
+    renderChart(range(T0 + 30 * MIN, T0 + 23 * H + 30 * MIN));
+    const axis = screen.getByTestId('histogram-x-axis');
+    expect(axis.getAttribute('data-domain-from')).toBe(String(T0 + 30 * MIN));
+    expect(axis.getAttribute('data-domain-to')).toBe(String(T0 + 23 * H + 30 * MIN));
+  });
+
+  it('a drag maps pixels onto the range (not the bars): the brush of a brush stays exact', () => {
+    const { svg, onSelectRange } = renderChart(range(T0 + 30 * MIN, T0 + 22 * H + 30 * MIN)); // 22 h wide
+    fireEvent.mouseDown(svg, { button: 0, clientX: 0 });
+    fireEvent.mouseUp(window, { clientX: 480 }); // 0 % to 50 %
+    expect(onSelectRange).toHaveBeenCalledWith(T0 + 30 * MIN, T0 + 11 * H + 30 * MIN);
+  });
+
+  it('keeps the old frame (bars, domain) until new data arrives, then switches in the same render', () => {
+    const onSelectRange = jest.fn();
+    const oldRange = range(T0, T0 + 24 * H);
+    const props = { colorMode: 'single' as const, onSelectRange };
+    const { rerender } = render(<VolumeHistogram data={data} timeRange={oldRange} bucketMs={H} {...props} />);
+    const axis = () => screen.getByTestId('histogram-x-axis');
+    expect(axis().getAttribute('data-domain-to')).toBe(String(T0 + 24 * H));
+    // The brush landed: new range and interval, data (and loading) still the old.
+    const newRange = range(T0 + 4 * H, T0 + 8 * H);
+    rerender(<VolumeHistogram data={data} timeRange={newRange} bucketMs={5 * MIN} loading {...props} />);
+    expect(axis().getAttribute('data-domain-to')).toBe(String(T0 + 24 * H));
+    // The data for the new range arrives.
+    const fresh: VolumeDataPoint[] = Array.from({ length: 48 }, (_, i) => ({
+      time: T0 + 4 * H + i * 5 * MIN,
+      levels: { info: 1 },
+    }));
+    rerender(<VolumeHistogram data={fresh} timeRange={newRange} bucketMs={5 * MIN} {...props} />);
+    expect(axis().getAttribute('data-domain-from')).toBe(String(T0 + 4 * H));
+    expect(axis().getAttribute('data-domain-to')).toBe(String(T0 + 8 * H));
+  });
+
   it('the axis row grows to two lines when a tick has a date line, so it cannot overlap the caption', () => {
     renderChart();
     const axis = screen.getByTestId('histogram-x-axis');
     expect(axis.style.height).toBe('32px');
     expect(screen.getAllByTestId('histogram-x-tick')[0].textContent).toBe('00:00');
+  });
+});
+
+describe('histogram x domain (R12-BRUSH)', () => {
+  const r = range(JAN5 + 4 * H + 54 * MIN, JAN5 + 14 * H + 42 * MIN);
+  it('is exactly the range; none for calendar buckets or an empty range', () => {
+    expect(histogramDomain(r, false)).toEqual({ t0: JAN5 + 4 * H + 54 * MIN, t1: JAN5 + 14 * H + 42 * MIN });
+    expect(histogramDomain(r, true)).toBeNull();
+    expect(histogramDomain(range(JAN5, JAN5), false)).toBeNull();
+  });
+  it('clips edge buckets to 0-100 % and drops buckets outside', () => {
+    const d = histogramDomain(range(JAN5 + 30 * MIN, JAN5 + 2 * H + 30 * MIN), false)!; // 2 h
+    expect(domainSpan(d, JAN5, JAN5 + H)).toEqual({ p0: 0, p1: 25 });
+    expect(domainSpan(d, JAN5 + 2 * H, JAN5 + 3 * H)).toEqual({ p0: 100 - 25, p1: 100 });
+    const outside = domainSpan(d, JAN5 + 2 * H + 30 * MIN, JAN5 + 3 * H);
+    expect(outside.p1).toBeLessThanOrEqual(outside.p0);
+  });
+  it('maps percent to time linearly and time to the bar containing it', () => {
+    const d = { t0: JAN5, t1: JAN5 + 10 * H };
+    expect(pctToTime(d, 50)).toBe(JAN5 + 5 * H);
+    const bars = Array.from({ length: 10 }, (_, i) => ({ time: JAN5 + i * H }));
+    expect(barIndexAtTime(bars, JAN5 + 3 * H + 1)).toBe(3);
+    expect(barIndexAtTime(bars, JAN5 - H)).toBe(0);
+    expect(barIndexAtTime(bars, JAN5 + 99 * H)).toBe(9);
+  });
+  it('a brush with a domain maps pixels onto the range', () => {
+    const d = { t0: JAN5 + 30 * MIN, t1: JAN5 + 22 * H + 30 * MIN };
+    const bars = Array.from({ length: 23 }, (_, i) => ({ time: JAN5 + i * H }));
+    expect(brushRange(0, 50, bars, H, 960, d)).toEqual({ from: JAN5 + 30 * MIN, to: JAN5 + 11 * H + 30 * MIN });
   });
 });
