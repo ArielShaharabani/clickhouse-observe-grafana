@@ -6,7 +6,7 @@ import { Icon, Input, useStyles2 } from '@grafana/ui';
 import { useVirtualizer } from '@tanstack/react-virtual';
 import { FieldModel, FieldType } from '../../sql/fieldModel';
 import { SourceConfigContext } from '../App/App';
-import { loadFieldUsage, popularFieldIds, recordFieldUse } from '../../state/fieldUsage';
+import { loadFieldPins, loadFieldUsage, popularWithPins, recordFieldUse, toggleFieldPin } from '../../state/fieldUsage';
 import { FieldTypeFilter } from './FieldTypeFilter';
 import { useFields } from '../FieldsContext';
 import { FieldItem } from './FieldItem';
@@ -110,6 +110,14 @@ export function FieldSidebar({
   // In-memory counts per table are the source for this page view (storage only seeds them).
   const [usageByTable, setUsageByTable] = useState<Record<string, Record<string, number>>>({});
   const counts = useMemo(() => usageByTable[usageTable] ?? loadFieldUsage(usageTable), [usageByTable, usageTable]);
+  // Hand-pinned Popular fields, same scope; in-memory per table like the counts.
+  const [pinsByTable, setPinsByTable] = useState<Record<string, string[]>>({});
+  const pins = useMemo(() => pinsByTable[usageTable] ?? loadFieldPins(usageTable), [pinsByTable, usageTable]);
+  const pinSet = useMemo(() => new Set(pins), [pins]);
+  const onTogglePin = useCallback(
+    (field: FieldModel) => setPinsByTable((p) => ({ ...p, [usageTable]: toggleFieldPin(usageTable, field.id, pins) })),
+    [usageTable, pins]
+  );
   const listable = useMemo(() => listableFields(fields, selectedIds), [fields, selectedIds]);
   const listableIds = useMemo(() => new Set(listable.map((f) => f.id)), [listable]);
   // Only fields that are rows of this list count (not drilled Map keys), so Popular never fills
@@ -164,14 +172,15 @@ export function FieldSidebar({
   const { selected, popular, unselected } = useMemo(() => {
     const filtered = typeFilter.size > 0 ? nameMatched.filter((f) => typeFilter.has(f.type)) : nameMatched;
     const byId = new Map(filtered.map((f) => [f.id, f]));
-    const popularIds = popularFieldIds(counts, 5, (id) => byId.has(id) && !selectedIds.has(id));
+    // Pinned ids that no longer exist (or are filtered out) are skipped by the eligibility check.
+    const { ids: popularIds } = popularWithPins(counts, pins, 5, (id) => byId.has(id) && !selectedIds.has(id));
     const popularSet = new Set(popularIds);
     return {
       selected: filtered.filter((f) => selectedIds.has(f.id)),
       popular: popularIds.map((id) => byId.get(id)!),
       unselected: filtered.filter((f) => !selectedIds.has(f.id) && !popularSet.has(f.id)),
     };
-  }, [nameMatched, typeFilter, selectedIds, counts]);
+  }, [nameMatched, typeFilter, selectedIds, counts, pins]);
 
   const groupHeader = (g: Group, label: string, n: number, info: string) => (
     <button
@@ -201,6 +210,8 @@ export function FieldSidebar({
     onAddFilter: onFilterFromList,
     onSetBreakdown,
     onVisualize,
+    pinnedIds: pinSet,
+    onTogglePin,
   };
 
   // The unselected list is the one that scales with schema width — a table with hundreds of
@@ -250,7 +261,7 @@ export function FieldSidebar({
 
       {popular.length > 0 && (
         <section className={styles.section} aria-label="Popular fields">
-          {groupHeader('popular', 'Popular fields', popular.length, 'Fields you use most often in this table')}
+          {groupHeader('popular', 'Popular fields', popular.length, 'Fields you pinned or use most often in this table')}
           {!collapsed.popular && popular.map((f) => <FieldItem key={f.id} field={f} isSelected={false} {...itemProps} />)}
         </section>
       )}

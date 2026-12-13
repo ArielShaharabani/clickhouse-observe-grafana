@@ -1,7 +1,7 @@
 # Context snapshot — read this to restart
 
 Saved after every feature (and every review-fix round). A new session can resume from this file plus `PROGRESS.md` alone.
-Last saved: 2026-12-03, #- R11-FIELDSPERF merged (PR 88, v0.83.0).
+Last saved: 2026-12-13, #- R12-PIN merged (PR 92, v0.85.0).
 
 ## Goal
 Bring Kibana Discover + Lens style exploration to Grafana on ClickHouse by extending the **ClickHouse Observe** app plugin.
@@ -93,6 +93,15 @@ Bring Kibana Discover + Lens style exploration to Grafana on ClickHouse by exten
 | - | R11-LENS: Visualize map keys and JSON lookup | 88 | src/pages/LensPage.tsx |
 | - | R11-FIELDSTATS: Field statistics histogram and distribution | 88 | src/components/FieldStats |
 | - | R11-FIELDSPERF: Background field loading on big tables | 88 | src/components/FieldsContext.tsx |
+| - | R12-KQL: Search bar: Kibana-mapped autocomplete, pairing, recent searches | 92 | src/components/SearchBar.tsx, src/sql/kql/ |
+| - | R12-STABLE: No full-pane flash while Discover re-runs | 92 | src/pages/LogsExplorer.tsx |
+| - | R12-FLICK: Add field fetches only the new column; delayed dim | 92 | src/pages/LogsExplorer.tsx, src/data/columnMerge.ts |
+| - | R12-FSAMPLE: Field stats sample report | 92 | docs |
+| - | R12-FSTATS: Field stats: time-sliced/native sample, exact dates, high-cardinality hint | 92 | src/sql/samplePlan.ts, src/sql/fieldStats.ts |
+| - | R12-BRUSH: Histogram brush zooms to the exact range | 92 | src/components/VolumeHistogram.tsx |
+| - | R12-HIST: Histogram shows the new range at once on slow tables | 92 | src/components/VolumeHistogram.tsx |
+| - | R12-DOCFIELD: Document column | 92 | src/components/LogsTable.tsx, src/sql/queryBuilder.ts |
+| - | R12-PIN: Pin fields to Popular fields | 92 | src/state/fieldUsage.ts |
 
 ## Key decisions (details in DECISIONS.md)
 - Frontend-only; queries via grafana-clickhouse-datasource (`src/data/runQuery.ts`). Plain React + @grafana/ui, no Scenes.
@@ -175,3 +184,6 @@ Branch `feat/batch-17`. User list: 1 single-row load on big tables, 2 data view 
 ## Row-id lookup (v0.84.0, 2026-12-08)
 Expand row = point lookup by ClickHouse virtual columns. App.tsx detects the engine (`system.tables`, cached + per-browser hint `row-id-hints`) and sets runtime `config.rowId` ({shard, block}); pages wait for it like the prune column (max PRUNE_WAIT_MS). Discover's list/load-more/reconcile queries pass `rowIds: true` (grid projection only; exports/panels/raw seed don't). `buildLogDetailQueries` order: part id → block id → 1 ms window, each verified by content; `hydrateRow` runs them in order, then hydratePage. Measured on CH 26.3 / perf_logs_50m: 8192 rows read vs 10M. Granule pruning by `_part_offset` needs a recent ClickHouse; older versions still prune to the one part. Views have no `_part` (no row id). The rowId test for a merged part: tests/features/rowid-lookup.spec.ts rewrites the part name.
 
+
+## Round 12 (in progress, 2026-12-13)
+Branch `feat/batch-18` (off v0.84.0; merged also r12-flick: add field fetches only the new column by row id, dim delayed 400 ms; r12-kql: Kibana DOES auto-pair, docs/spec/kql-interactions.md, recent searches, arrow wrap, Tab closes, no 12-row cap), brief `co-wt/r12-BRIEF.md`. User list: 1 KQL autocomplete in ()/[]/phrases + auto-pair brackets, map real Kibana KQL interactions; 2 no flash on interactions; 3 field stats sample vs Kibana; 4 brush zoom like Kibana; 5 "Document" column + latency; 6 pin fields to Popular. Merged: r12-stable (no full-pane overlay), r12-pin, r12-brush (axis = queried range, brush/bar click pushes history; Back applies the URL range via lastWrittenUrlRef), r12-docfield (opt-in `__document` column, `SELECT *` only while shown; lazy materialization keeps reads to the LIMITed rows), #1 (SearchBar pairing; caret set synchronously so fast typing lands right), r12-hist (user bug on billion-row tables: chart kept old bars/axis until the slow vol query returned; now shows the new range at once, 1 vol request per brush). User decisions: histogram query perf NOT needed (runs fine), only smooth zoom at any scale; field stats = time-sliced ~10x500 sample + native SAMPLE when the table has a sampling key + exact date counts + high-cardinality hint (Kibana is sampler 5000 per shard, spread). Agents can't `docker run`: the coordinator starts `co-<id>` containers. Running: r12-flick (:3062, add field fetches only the new column by row id), r12-kql (Kibana :5601 -> docs/spec/kql-interactions.md), r12-fstats (:3063). Status line in PROGRESS.md.

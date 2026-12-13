@@ -296,6 +296,16 @@ describe('field popover', () => {
     expect(sampleCaption('Calculated', 1, STATS_SAMPLE_SIZE)).toBe('Calculated from 1 record.');
   });
 
+  it('a sliced plan under one slice cap used every row: exact caption; native is always a sample', () => {
+    expect(sampleCaption('Calculated', 384, STATS_SAMPLE_SIZE, 'sliced')).toBe('Calculated from 384 records.');
+    expect(sampleCaption('Calculated', 2000, STATS_SAMPLE_SIZE, 'sliced')).toBe(
+      'Calculated from 2,000 sample records across the time range.'
+    );
+    expect(sampleCaption('Calculated', 384, STATS_SAMPLE_SIZE, 'native')).toBe(
+      'Calculated from 384 sample records across the time range.'
+    );
+  });
+
   it('every value row has filter for / out buttons and a gauge; the back link is inside the panel', async () => {
     mockRunQueryRows.mockResolvedValue([
       { v: 'payments', c: 6, total: 8 },
@@ -355,6 +365,40 @@ describe('field list entry for a field a core column already shows', () => {
     );
     expect(screen.getByLabelText('Body is shown as the Message column')).toBeInTheDocument();
     expect(screen.queryByRole('button', { name: 'Add Body as column' })).toBeNull();
+  });
+});
+
+describe('R12-PIN pin action on a field row', () => {
+  const svc: FieldModel = { id: 'col:ServiceName', name: 'ServiceName', displayName: 'ServiceName', sqlExpr: 'ServiceName', type: 'string', source: 'column' };
+  const renderItem = (pinned: boolean, onTogglePin = jest.fn()) => {
+    render(
+      withProviders(
+        <FieldItem
+          field={svc}
+          isSelected={false}
+          queryState={DEFAULT_LOGS_QUERY_STATE}
+          timeRange={timeRange}
+          onToggleColumn={jest.fn()}
+          onAddFilter={jest.fn()}
+          pinnedIds={new Set(pinned ? [svc.id] : [])}
+          onTogglePin={onTogglePin}
+        />
+      )
+    );
+    return onTogglePin;
+  };
+
+  it('offers to add an unpinned field to popular fields', () => {
+    const onTogglePin = renderItem(false);
+    fireEvent.click(screen.getByRole('button', { name: 'Add ServiceName to popular fields' }));
+    expect(onTogglePin).toHaveBeenCalledWith(svc);
+    expect(screen.queryByLabelText('Pinned to popular fields')).toBeNull();
+  });
+
+  it('marks a pinned field and offers to remove it', () => {
+    renderItem(true);
+    expect(screen.getByLabelText('Pinned to popular fields')).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Remove ServiceName from popular fields' })).toHaveAttribute('aria-pressed', 'true');
   });
 });
 

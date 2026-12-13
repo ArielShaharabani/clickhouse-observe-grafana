@@ -138,6 +138,11 @@ export function isSafeColumnExpr(expr: unknown): expr is string {
 }
 
 /** `expr AS key` for the user-added (non-core) columns that pass both checks; others are skipped. */
+/** Id of the virtual "Document" grid column (every field of the row, like Kibana's Document /
+ *  _source column). It has no SQL expression of its own: selecting it makes the grid projection
+ *  also carry `*`, so the row has every field to render. */
+export const DOCUMENT_COLUMN_ID = '__document';
+
 function extraColumnSelects(columns: SelectedColumn[]): string[] {
   return columns
     .filter((col) => !col.isCore && isSafeAlias(col.key) && isSafeColumnExpr(col.sqlExpr))
@@ -606,7 +611,14 @@ export function buildLogsQuery(
   // carry the raw epoch / text value. Alias the converted value in every projection so grid and
   // hydrated rows share the same time value (logRowKey, detail panel, compare).
   const convertedTime = !isGrid && isConvertedTimestamp(config) ? [`${timeExpr(config)} AS ${CORE_ALIAS.timestamp}`] : [];
-  const selectParts = isGrid && gridSelect.length > 0 ? gridSelect : ['*', ...convertedTime, ...extraSelect];
+  // The Document column needs every field of the row: grid projection keeps its aliases (sort,
+  // level, time) and adds `*` in front.
+  const wantsDocument = isGrid && (state.columns ?? []).some((col) => col.id === DOCUMENT_COLUMN_ID);
+  const selectParts = wantsDocument
+    ? ['*', ...gridSelect]
+    : isGrid && gridSelect.length > 0
+      ? gridSelect
+      : ['*', ...convertedTime, ...extraSelect];
   const conditions = buildWhereConditions(config, state, index);
 
   // The sort column comes from the URL / saved searches: only a plain identifier (a CORE_ALIAS or
@@ -838,6 +850,62 @@ export function buildLogDetailQueries(config: SourceConfig, row: Record<string, 
   return out;
 }
 
+/** Most rows one add-column lookup covers; more loaded rows re-run the grid query instead. */
+export const COLUMN_LOOKUP_MAX_ROWS = 1000;
+/** Most distinct data parts one add-column lookup names. */
+const COLUMN_LOOKUP_MAX_PARTS = 100;
+
+/** `part|offset` key of a grid row's id, or null when it has none. */
+export function rowIdKey(config: SourceConfig, row: Record<string, unknown>): string | null {
+  const id = readRowId(config.rowId, row);
+  return id ? `${id.part}|${id.offset}` : null;
+}
+
+/**
+ * Fetches only the given extra columns for rows the grid already loaded, by row id
+ * (`_part` + `_part_offset`): ClickHouse reads just those granules instead of re-running the whole
+ * search. Also selects the row id and the time alias so the caller can check every row is the one
+ * it asked for (a merge between the two queries moves rows). Null when it cannot be built (no row
+ * ids, Distributed table, raw rows without ids, too many rows/parts, nothing to select): the
+ * caller re-runs the grid query.
+ */
+export function buildColumnsByRowIdQuery(
+  config: SourceConfig,
+  columns: SelectedColumn[],
+  rows: Array<Record<string, unknown>>
+): string | null {
+  const extra = extraColumnSelects(columns);
+  if (!config.rowId || config.rowId.shard || extra.length === 0 || extra.length !== columns.length) {
+    return null;
+  }
+  if (rows.length === 0 || rows.length > COLUMN_LOOKUP_MAX_ROWS || !config.columns.timestamp) {
+    return null;
+  }
+  const byPart = new Map<string, string[]>();
+  for (const row of rows) {
+    const id = readRowId(config.rowId, row);
+    if (!id) {
+      return null;
+    }
+    const list = byPart.get(id.part) ?? [];
+    list.push(id.offset);
+    byPart.set(id.part, list);
+  }
+  if (byPart.size > COLUMN_LOOKUP_MAX_PARTS) {
+    return null;
+  }
+  const where = [...byPart].map(([part, offsets]) => `(_part = ${quoteString(part)} AND _part_offset IN (${offsets.join(', ')}))`);
+  return withSettings(
+    [
+      `SELECT ${[...rowIdSelects({ shard: false, block: false }), `${timeExpr(config)} AS ${CORE_ALIAS.timestamp}`, ...extra].join(', ')}`,
+      `FROM ${tableRef(config, config.logsTable)}`,
+      `WHERE ${where.join(' OR ')}`,
+      `LIMIT ${rows.length}`,
+    ],
+    [...queryTimeoutFragments(config), ...configSettingsFragments(config)]
+  );
+}
+
 export type CHIntervalUnit = 'MILLISECOND' | 'SECOND' | 'MINUTE' | 'HOUR' | 'DAY' | 'WEEK' | 'MONTH' | 'YEAR';
 
 export type VolumeBreakdown =
@@ -1003,6 +1071,98 @@ export function resolveVolumeBreakdown(breakdown: BreakdownSel, config: SourceCo
   }
 }
 
+/** How a field-statistics sample is drawn (see buildSampleSource). */
+export type SamplePlan =
+  /** The newest rows (`ORDER BY time DESC LIMIT n`). Exact when fewer than n rows match. */
+  | { kind: 'newest' }
+  /** The time range cut into `slices` equal slices, the newest ~n / slices rows of each. */
+  | { kind: 'sliced'; slices: number }
+  /** ClickHouse `SAMPLE <fraction>` on the table's sampling key (needs SAMPLE BY). */
+  | { kind: 'native'; fraction: number };
+
+export const SAMPLE_SLICES = 10;
+
+/** SAMPLE fraction as a plain decimal literal (never exponent notation), 3 significant digits. */
+export function sampleFractionLiteral(fraction: number): string {
+  const f = Math.min(1, Math.max(1e-9, fraction));
+  return Number(f.toPrecision(3)).toFixed(10).replace(/\.?0+$/, '');
+}
+
+export interface SampleSourceOpts {
+  table: string;
+  /** Select list of the sample (e.g. `toString(x) AS value`). Built by the caller, never user text. */
+  select: string;
+  /** Pre-built WHERE conditions (buildWhereConditions), time range included. */
+  conditions: string[];
+  sampleSize: number;
+  plan?: SamplePlan;
+  /** Indent of the generated lines. */
+  indent?: string;
+}
+
+/**
+ * The SELECT (no outer parentheses) every field-statistics query draws its rows from. All the
+ * stats queries of one request use the same plan, so a summary and its distribution bars describe
+ * the same rows.
+ * - newest (default): `ORDER BY time DESC LIMIT n`; without a time field, `LIMIT n`.
+ * - sliced: the range [$__fromTime, $__toTime] cut into equal slices (bounds are constant
+ *   expressions of the macros, so ClickHouse prunes partitions / granules per slice), newest rows
+ *   of each slice, UNION ALL. Covers the whole range at about the cost of newest-n.
+ * - native: `SAMPLE f` on the sampling key, capped at n rows. No ORDER BY: deterministic for a
+ *   given table state, so the bars query sees the same rows as the summary.
+ */
+export function buildSampleSource(config: SourceConfig, o: SampleSourceOpts): string[] {
+  const ind = o.indent ?? '  ';
+  const tbl = tableRef(config, o.table);
+  const ts = timeExpr(config);
+  const n = Math.max(1, Math.floor(o.sampleSize));
+  const plan = o.plan ?? { kind: 'newest' };
+  const where = (extra: string[]) => {
+    const all = [...o.conditions, ...extra];
+    return all.length > 0 ? `WHERE ${all.join(' AND ')}` : null;
+  };
+  const lines = (l: Array<string | null>) => l.filter((x): x is string => x !== null);
+  if (plan.kind === 'native') {
+    const w = where([]);
+    return lines([`${ind}SELECT ${o.select}`, `${ind}FROM ${tbl} SAMPLE ${sampleFractionLiteral(plan.fraction)}`, w && `${ind}${w}`, `${ind}LIMIT ${n}`]);
+  }
+  if (plan.kind === 'sliced' && ts && plan.slices > 1) {
+    const slices = Math.floor(plan.slices);
+    const per = Math.ceil(n / slices);
+    const from = 'toUnixTimestamp($__fromTime)';
+    const span = '(toUnixTimestamp($__toTime) - toUnixTimestamp($__fromTime))';
+    const edge = (k: number) => `toDateTime(${from} + intDiv(${span} * ${k}, ${slices}))`;
+    const out: string[] = [];
+    for (let k = 0; k < slices; k++) {
+      const extra: string[] = [];
+      if (k > 0) {
+        extra.push(`${ts} >= ${edge(k)}`);
+      }
+      if (k < slices - 1) {
+        extra.push(`${ts} < ${edge(k + 1)}`);
+      }
+      // The slice's own bounds on the coarse (partition) column, so a slice reads only its parts.
+      const prune = pruneBetween(config, k > 0 ? edge(k) : null, k < slices - 1 ? edge(k + 1) : null);
+      if (prune) {
+        extra.push(prune);
+      }
+      const w = where(extra);
+      out.push(
+        ...lines([
+          k > 0 ? `${ind}UNION ALL` : null,
+          `${ind}(SELECT ${o.select}`,
+          `${ind} FROM ${tbl}`,
+          w && `${ind} ${w}`,
+          `${ind} ORDER BY ${ts} DESC LIMIT ${per})`,
+        ])
+      );
+    }
+    return out;
+  }
+  const w = where([]);
+  return lines([`${ind}SELECT ${o.select}`, `${ind}FROM ${tbl}`, w && `${ind}${w}`, ts ? `${ind}ORDER BY ${ts} DESC` : null, `${ind}LIMIT ${n}`]);
+}
+
 export interface FieldTopValuesOpts {
   /** Table to sample from (e.g. config.logsTable). */
   table: string;
@@ -1010,6 +1170,8 @@ export interface FieldTopValuesOpts {
   conditions: string[];
   limit?: number;
   sampleSize?: number;
+  /** How the sample is drawn; default: the newest `sampleSize` rows. */
+  plan?: SamplePlan;
 }
 
 export function buildFieldTopValuesQuery(
@@ -1018,24 +1180,17 @@ export function buildFieldTopValuesQuery(
   opts: FieldTopValuesOpts
 ): string {
   const { table, conditions, limit = 10, sampleSize = 500 } = opts;
-  const tbl = tableRef(config, table);
-  const tsCol = timeExpr(config);
 
-  // Sample the most-recent sampleSize rows then aggregate within the sample.
-  // Keeps query cost O(sampleSize) regardless of table size.
-  // The scalar subquery returns total sampled rows so the UI can show
-  // "Calculated from N records" with real percentages.
-  const condClause = conditions.length > 0 ? `  WHERE ${conditions.join(' AND ')}` : null;
+  // Aggregate within a bounded sample (see buildSampleSource): query cost is O(sampleSize)
+  // regardless of table size. `total` = sampled rows with a value so the UI can show
+  // "Calculated from N records" with real percentages; `ndistinct` = distinct values in the
+  // sample (window over the groups, before LIMIT) for the high-cardinality hint.
   return withSettings(
     [
       `WITH sample AS (`,
-      `  SELECT toString(${sqlExpr}) AS value`,
-      `  FROM ${tbl}`,
-      condClause,
-      tsCol ? `  ORDER BY ${tsCol} DESC` : null,
-      `  LIMIT ${sampleSize}`,
+      ...buildSampleSource(config, { table, select: `toString(${sqlExpr}) AS value`, conditions, sampleSize, plan: opts.plan }),
       `)`,
-      `SELECT value, count() AS count, sum(count()) OVER () AS total`,
+      `SELECT value, count() AS count, sum(count()) OVER () AS total, count() OVER () AS ndistinct`,
       `FROM sample`,
       // notEmpty() alone lets through non-null-but-meaningless stand-ins for "absent" — a JSON
       // path missing from a given row's dynamic structure can stringify to '{}', '[]', or the
@@ -1055,6 +1210,7 @@ export interface NumericStatsOpts {
   /** Pre-built WHERE conditions (from buildWhereConditions). */
   conditions: string[];
   sampleSize: number;
+  plan?: SamplePlan;
 }
 
 /**
@@ -1067,9 +1223,6 @@ export interface NumericStatsOpts {
  * division itself (`if(hi > lo, …, 0)` inside floor), so a constant field never reaches a NaN.
  */
 export function buildNumericStatsQuery(config: SourceConfig, sqlExpr: string, opts: NumericStatsOpts): string {
-  const tbl = tableRef(config, opts.table);
-  const tsCol = timeExpr(config);
-  const condClause = opts.conditions.length > 0 ? `    WHERE ${opts.conditions.join(' AND ')}` : null;
   return withSettings(
     [
       `SELECT lo, hi, med, n,`,
@@ -1077,11 +1230,14 @@ export function buildNumericStatsQuery(config: SourceConfig, sqlExpr: string, op
       `FROM (`,
       `  SELECT min(v) AS lo, max(v) AS hi, quantileExact(0.5)(v) AS med, count(v) AS n, groupArray(v) AS vals`,
       `  FROM (`,
-      `    SELECT toFloat64OrNull(toString(${sqlExpr})) AS v`,
-      `    FROM ${tbl}`,
-      condClause,
-      tsCol ? `    ORDER BY ${tsCol} DESC` : null,
-      `    LIMIT ${Math.max(1, Math.floor(opts.sampleSize))}`,
+      ...buildSampleSource(config, {
+        table: opts.table,
+        select: `toFloat64OrNull(toString(${sqlExpr})) AS v`,
+        conditions: opts.conditions,
+        sampleSize: opts.sampleSize,
+        plan: opts.plan,
+        indent: '    ',
+      }),
       `  )`,
       `  WHERE v IS NOT NULL`,
       `)`,

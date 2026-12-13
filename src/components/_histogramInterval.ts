@@ -210,7 +210,8 @@ export function brushRange(
   pct2: number,
   bars: Array<{ time: number }>,
   bucketMs: number,
-  widthPx: number
+  widthPx: number,
+  domain?: HistogramDomain | null
 ): { from: number; to: number } | null {
   const n = bars.length;
   if (n === 0 || !(bucketMs > 0)) {
@@ -218,13 +219,16 @@ export function brushRange(
   }
   const slotEnd = (i: number) => (i + 1 < n ? bars[i + 1].time : bars[i].time + bucketMs);
   const timeAt = (pct: number) => {
+    if (domain) {
+      return pctToTime(domain, pct);
+    }
     const pos = Math.max(0, Math.min(n, (pct / 100) * n));
     const i = Math.min(n - 1, Math.floor(pos));
     return bars[i].time + (pos - i) * (slotEnd(i) - bars[i].time);
   };
   const lo = timeAt(Math.min(pct1, pct2));
   const hi = timeAt(Math.max(pct1, pct2));
-  const extentMs = slotEnd(n - 1) - bars[0].time;
+  const extentMs = domain ? domain.t1 - domain.t0 : slotEnd(n - 1) - bars[0].time;
   const pxMs = widthPx > 0 ? extentMs / widthPx : 0;
   const minMs = Math.max(1000, Math.ceil(pxMs / 1000) * 1000);
   let from = Math.floor(lo / 1000) * 1000;
@@ -235,4 +239,48 @@ export function brushRange(
     to = from + minMs;
   }
   return { from, to };
+}
+
+/**
+ * The histogram's x-axis domain (R12-BRUSH): exactly the queried time range, as Kibana's chart,
+ * so after a brush or bar-click zoom the selection fills the whole chart width (the edge buckets,
+ * which start before `from` / end after `to`, are clipped to it). Null for calendar buckets
+ * (week/month/year), which are laid out one slot per bar because their widths vary.
+ */
+export interface HistogramDomain {
+  t0: number;
+  t1: number;
+}
+
+export function histogramDomain(timeRange: TimeRange, calendar: boolean): HistogramDomain | null {
+  const t0 = timeRange.from.valueOf();
+  const t1 = timeRange.to.valueOf();
+  return calendar || !(t1 > t0) ? null : { t0, t1 };
+}
+
+/** The percent span a bucket `[start, end)` occupies in the domain, clamped to 0-100 (an empty span, p1 <= p0, means it is outside the chart). */
+export function domainSpan(domain: HistogramDomain, start: number, end: number): { p0: number; p1: number } {
+  const span = domain.t1 - domain.t0;
+  const clamp = (v: number) => Math.max(0, Math.min(100, v));
+  return { p0: clamp(((start - domain.t0) / span) * 100), p1: clamp(((end - domain.t0) / span) * 100) };
+}
+
+/** Time at a percent position of the domain (not clamped, so a drag past the edge overshoots). */
+export function pctToTime(domain: HistogramDomain, pct: number): number {
+  return domain.t0 + (pct / 100) * (domain.t1 - domain.t0);
+}
+
+/** Index of the bar containing time `t` (the last bar starting at or before it), clamped to the bars. Bars are sorted. */
+export function barIndexAtTime(bars: Array<{ time: number }>, t: number): number {
+  let lo = 0;
+  let hi = bars.length - 1;
+  while (lo < hi) {
+    const mid = (lo + hi + 1) >> 1;
+    if (bars[mid].time <= t) {
+      lo = mid;
+    } else {
+      hi = mid - 1;
+    }
+  }
+  return Math.max(0, lo);
 }

@@ -8,6 +8,8 @@ npx playwright test                                   # e2e + integration, needs
                                                       # (1 worker, 1 retry, 15 s expect timeout locally: the stack shares a small Docker VM; retried tests show as "flaky")
 ```
 
+**Full local run (verified stable 2026-12-13, round 12):** chunks of 10 spec files (`co-wt/b18-run2.sh` pattern) with `--workers=2`, only `clickhouse` + `poortuna-clickhouse-observe-app` (:3000) running, nothing else in Docker (no Kibana, no agent `co-*` containers). Host 15.6 GB RAM kept ~2.6–3 GB free; Docker VM ~3 GB. About 1.2–1.7 min per chunk against 2.2–3 min with 1 worker (full suite ~15 min instead of ~25). Known load-sensitive test: parity-grid "surrounding documents: highlighted anchor" (passes when re-run alone). Run one suite at a time: stopping a runner's background task leaves its bash script running, so kill the whole process tree before starting another, or two suites share :3000 and fail each other.
+
 ## Layers
 | Layer | Where | What |
 | --- | --- | --- |
@@ -622,3 +624,44 @@ e2e: r6-view-switch, r6-remove-y, r6-timezone, r6-popovers, r6-panels, disc-nav-
 | Case | Status |
 | --- | --- |
 
+### R12-KQL (PR 92)
+| Case | Status |
+| --- | --- |
+
+### R12-STABLE (PR 92)
+| Case | Status |
+| --- | --- |
+
+### R12-FLICK (PR 92)
+| Case | Status |
+| --- | --- |
+
+### R12-FSAMPLE (PR 92)
+| Case | Status |
+| --- | --- |
+
+### R12-FSTATS (PR 92)
+| Case | Status |
+| --- | --- |
+| jest: sample_plan.test.ts (builders, plan decision, high-card, sampling-key cache) | passing |
+| e2e r12-fstats.spec.ts (4 tests) + disc-sidebar-02, disc-fieldstats-01 (expected numbers updated to the spread sample), r5-sampling, r11-fieldstats, r11-fieldsperf, parity-fields | passing on :3063 |
+
+### R12-BRUSH (PR 92)
+| Case | Status |
+| --- | --- |
+| jest `src/components` (38 suites, 337 tests; typecheck, lint 0 errors, build green) | pass |
+| e2e `tests/features/r12-brush.spec.ts`, `parity-histogram.spec.ts` | not run (coordinator) |
+
+### R12-HIST (PR 92)
+| Case | Status |
+| --- | --- |
+
+### R12-DOCFIELD (PR 92)
+| Case | Status |
+| --- | --- |
+
+### R12-PIN (PR 92)
+| Case | Status |
+| --- | --- |
+| jest `src/state/__tests__/fieldUsage.test.ts` (pin toggle, sanitize, blocked storage, cap/ordering) | pass (104 tests across state + FieldSidebar + parityGrid suites) |
+| e2e `tests/features/r12-pin.spec.ts` | not run (coordinator) |

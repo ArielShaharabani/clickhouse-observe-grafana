@@ -3,7 +3,7 @@ import { css, cx } from '@emotion/css';
 import { AppEvents, dateTime, GrafanaTheme2, PageLayoutType, rangeUtil, TimeRange } from '@grafana/data';
 import { getAppEvents, locationService, PluginPage } from '@grafana/runtime';
 import { buildContextUrl, buildSingleDocUrl, resolveContextAnchor } from '../data/surrounding';
-import { Alert, Button, Icon, LinkButton, RadioButtonGroup, Spinner, useStyles2, RefreshPicker, useSplitter } from '@grafana/ui';
+import { Alert, Button, Icon, LinkButton, RadioButtonGroup, useStyles2, RefreshPicker, useSplitter } from '@grafana/ui';
 import { GridDisplay, GridDisplayOptions, loadGridDisplay, saveGridDisplay } from '../components/GridDisplayOptions';
 import { useSearchParams } from 'react-router-dom';
 import { QueryProgress } from '../components/QueryProgress/QueryProgress';
@@ -20,7 +20,7 @@ import { DEFAULT_QUERY_TIMEOUT_SECONDS } from '../sql/settings';
 import { LogsHistogramPanel, VolumeStatus } from '../components/LogsHistogramPanel';
 import { FieldSidebar, fieldToColumn } from '../components/FieldSidebar/FieldSidebar';
 import { discoveryKey, FieldsContext, useFieldDiscovery } from '../components/FieldsContext';
-import { fieldsAreStale, rowsAreStale, viewDataKey } from './_viewData';
+import { fieldsAreStale, isRefreshingRows, rowsAreStale, showBlockingPlaceholder, viewDataKey } from './_viewData';
 import { PaginationBar } from '../components/PaginationBar';
 import { FieldStatsTab } from '../components/FieldStatsTab/FieldStatsTab';
 import { AddToDashboardModal } from '../components/AddToDashboard/AddToDashboardModal';
@@ -32,7 +32,8 @@ import { useAbortOnUnmount } from '../data/abortOnUnmount';
 import { fetchNewestFirst, isNewestFirstSort, narrowTimeRange } from '../data/windowedSearch';
 import { startAction } from '../diag/tracer';
 import { SpanHandle } from '../diag/types';
-import { buildCountQuery, buildLogsQuery, buildLogDetailQueries, buildVolumeQuery, resolveVolumeBreakdown, logRowKey } from '../sql/queryBuilder';
+import { buildColumnsByRowIdQuery, buildCountQuery, buildLogsQuery, buildLogDetailQueries, buildVolumeQuery, resolveVolumeBreakdown, logRowKey } from '../sql/queryBuilder';
+import { mergeColumnRows, missingColumns } from '../data/columnMerge';
 import { buildFieldIndex } from '../sql/fields';
 import { isConvertedTimestamp } from '../sql/timeExpr';
 import { addFilterPill, makeFilter, sanitizeFilterPills } from '../sql/filters';
@@ -61,7 +62,7 @@ import { compileColumnHighlighter, extractHighlightTerms } from '../sql/kql/high
 import { errMsg } from '../errMsg';
 import { useAvailableHeight } from '../utils/useAvailableHeight';
 import { lensContextFor, lensFieldOf, lensForField, lensForHistogram, visualizeUrl } from '../lens/handoff';
-import { defaultColumns, sanitizeColumns, stripColumnWidths } from '../data/columns';
+import { defaultColumns, DOCUMENT_COLUMN, isDocumentColumn, sanitizeColumns, stripColumnWidths } from '../data/columns';
 // Re-exported for existing importers (tests).
 type ResultsTab = 'documents' | 'fieldStats';
 const RESULTS_TABS: Array<{ label: string; value: ResultsTab }> = [
@@ -169,6 +170,10 @@ export function LogsExplorer({ tabId, tabStrip, onTitle }: LogsExplorerProps = {
     }
   );
   const [timeRange, setTimeRange] = useState<TimeRange>(() => initialUrlState.timeRange ?? resolveDefaultTimeRange(defaultTime));
+  // R12-BRUSH history: set by a histogram brush so the next URL write pushes instead of replacing;
+  // lastWrittenUrlRef tells our own URL writes apart from Back/Forward (applied below).
+  const pushHistoryRef = useRef(false);
+  const lastWrittenUrlRef = useRef<string | null>(null);
   const getTraceHref = useTraceExploreLink(config.datasourceUid, timeRange);
 
   // Discovered once here (not just via <FieldsProvider> in descendants) so executeQuery below can
@@ -671,11 +676,33 @@ export function LogsExplorer({ tabId, tabStrip, onTitle }: LogsExplorerProps = {
       next.set(TAB_PARAM, tabId);
     }
     // Skip no-op navigations (discovery phases re-run this effect with an unchanged URL).
+    const push = pushHistoryRef.current;
+    pushHistoryRef.current = false;
+    lastWrittenUrlRef.current = next.toString();
     if (next.toString() !== new URLSearchParams(window.location.search).toString()) {
-      setSearchParams(next, { replace: true });
+      setSearchParams(next, { replace: !push });
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [queryState.search, queryState.filters, queryState.sort, queryState.columns, effectiveColumns, timeRange, activeView?.id, intervalMode, breakdownChoice, pendingBreakdownFieldId, pendingBreakdownField?.id, refreshInterval, savedSearchId, resultsTab]);
+
+  // R12-BRUSH: Back/Forward to an entry a brush pushed changes only the URL; apply its time range
+  // (the rest of the state is read once at mount). Our own writes are recognised and skipped.
+  useEffect(() => {
+    const last = lastWrittenUrlRef.current;
+    if (last === null || searchParams.toString() === last) {
+      return;
+    }
+    const prev = new URLSearchParams(last);
+    if (searchParams.get('from') === prev.get('from') && searchParams.get('to') === prev.get('to')) {
+      return;
+    }
+    const decoded = decodeLogsState(searchParams).timeRange;
+    if (decoded) {
+      // Syncing from an external system (browser history), once per Back/Forward.
+      // eslint-disable-next-line react-hooks/set-state-in-effect
+      setTimeRange(decoded);
+    }
+  }, [searchParams]);
 
 
   const resolvedInterval = useMemo<ResolvedInterval>(
@@ -720,6 +747,86 @@ export function LogsExplorer({ tabId, tabStrip, onTitle }: LogsExplorerProps = {
     },
     [config, timeRange]
   );
+
+  // R12-FLICK: what the loaded rows were fetched with, so adding a column can fetch just that
+  // column by row id instead of re-running the search (see tryAddColumns).
+  const loadedRef = useRef<{
+    config: typeof config; run: unknown; search: string; filters: unknown; rawSql: string; useRawSql: boolean;
+    limit: number; sort: unknown; colIds: Set<string>;
+  } | null>(null);
+  const rowsRef = useRef<LogRow[]>([]);
+  useEffect(() => {
+    rowsRef.current = rawRows;
+  }, [rawRows]);
+
+  // Column add/remove/reorder with everything else unchanged: the rows on screen are the answer, so
+  // fetch only the missing columns for them by row id (`_part` + `_part_offset`) and merge. Returns
+  // null when that is not possible (raw SQL, no row ids, Document column, too many rows, anything
+  // else changed): the caller runs the whole list query as before. A failed or mismatching lookup
+  // (a merge moved a part) also falls back to the whole query.
+  const tryAddColumns = useCallback((): Promise<void> | null => {
+    const last = loadedRef.current;
+    const cur = fetchState;
+    if (
+      !last || cur.useRawSql || last.config !== config || last.run !== runListQuery || last.search !== cur.search ||
+      last.filters !== cur.filters || last.rawSql !== cur.rawSql || last.useRawSql !== cur.useRawSql ||
+      last.limit !== cur.limit || last.sort !== cur.sort || !config.datasourceUid || rowsKey !== viewDataKey(config)
+    ) {
+      return null;
+    }
+    const missing = missingColumns(cur.columns, last.colIds);
+    if (!missing) {
+      return null;
+    }
+    const rowsNow = rowsRef.current;
+    if (missing.length === 0) {
+      // Only removed / reordered / resized: nothing to fetch.
+      runAbortRef.current?.abort();
+      ++runRef.current;
+      setLoading(false);
+      return Promise.resolve();
+    }
+    const sql = buildColumnsByRowIdQuery(config, missing, rowsNow);
+    if (!sql) {
+      return null;
+    }
+    const runId = ++runRef.current;
+    runAbortRef.current?.abort();
+    const abortController = new AbortController();
+    runAbortRef.current = abortController;
+    setLoading(true);
+    return (async () => {
+      let merged: LogRow[] | null = null;
+      try {
+        const fetched = await runQueryRows({
+          datasourceUid: config.datasourceUid, sql, refId: 'cols', op: 'logs', signal: abortController.signal, timeRange,
+        });
+        merged = mergeColumnRows(config, rowsNow, fetched, missing);
+      } catch {
+        merged = null;
+      }
+      if (runRef.current !== runId) {
+        return;
+      }
+      if (!merged) {
+        await fetchLogs();
+        return;
+      }
+      const out = merged;
+      setRows(out);
+      last.colIds = new Set([...last.colIds, ...missing.map((c) => c.id)]);
+      setSelectedRow((prev) => {
+        if (!prev) {
+          return prev;
+        }
+        const key = logRowKey(prev, config);
+        return out.find((r) => logRowKey(r, config) === key) ?? null;
+      });
+      setLoading(false);
+    })();
+    // fetchLogs is declared below; the closure only calls it later, never during render.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [config, fetchState, runListQuery, rowsKey, timeRange]);
 
   // Logs/grid query only. Deps intentionally include effectiveColumns (a column add/remove does
   // need to re-run this — the grid projection's SELECT list is exactly the displayed columns) but
@@ -788,6 +895,11 @@ export function LogsExplorer({ tabId, tabStrip, onTitle }: LogsExplorerProps = {
       // exactly where "we have the data, now we have to paint it" begins.
       pendingRenderSpanRef.current = action?.child('render', 'render') ?? null;
       setRows(logRows);
+      loadedRef.current = {
+        config, run: runListQuery, search: fetchState.search, filters: fetchState.filters, rawSql: fetchState.rawSql,
+        useRawSql: fetchState.useRawSql, limit: fetchState.limit, sort: fetchState.sort,
+        colIds: new Set(fetchState.columns.map((c) => c.id)),
+      };
       setRowsKey(viewDataKey(config));
       setCurrentPage(0);
       setHasMore(!fetchState.useRawSql && logRows.length === INITIAL_FETCH);
@@ -810,6 +922,7 @@ export function LogsExplorer({ tabId, tabStrip, onTitle }: LogsExplorerProps = {
         setError(msg);
         // Stale rows must not look like the answer to the failed query.
         setLogsError(msg);
+        loadedRef.current = null;
         setRows([]);
         setRowsKey(viewDataKey(config));
         setHasMore(false);
@@ -1252,7 +1365,7 @@ export function LogsExplorer({ tabId, tabStrip, onTitle }: LogsExplorerProps = {
     // clearing it right after is safe (same window executeQuery relies on).
     const t = window.setTimeout(() => {
       actionRef.current = joinGroupAction();
-      const p = fetchLogs();
+      const p = tryAddColumns() ?? fetchLogs();
       actionRef.current = null;
       trackGroupPromise(p);
     }, MUTATION_DEBOUNCE_MS);
@@ -1348,7 +1461,11 @@ export function LogsExplorer({ tabId, tabStrip, onTitle }: LogsExplorerProps = {
     [queryState.search, queryState.filters, queryState.useRawSql, config, fieldIndex]
   );
   const highlighterFor = useCallback(
-    (col: SelectedColumn) => compileColumnHighlighter(highlightTerms, col, config.columns.body),
+    (col: SelectedColumn) =>
+      // The Document column shows every field: a match on any field's term is marked.
+      isDocumentColumn(col)
+        ? compileColumnHighlighter(highlightTerms.map((t) => ({ ...t, sqlExprs: [''] })), DOCUMENT_COLUMN, '')
+        : compileColumnHighlighter(highlightTerms, col, config.columns.body),
     [highlightTerms, config.columns.body]
   );
 
@@ -1468,6 +1585,9 @@ export function LogsExplorer({ tabId, tabStrip, onTitle }: LogsExplorerProps = {
   };
 
   const onHistogramSelectRange = (fromMs: number, toMs: number) => {
+    // R12-BRUSH: a brush / bar click is a navigation (Kibana): its URL write pushes a history
+    // entry, so browser Back returns to the previous range.
+    pushHistoryRef.current = true;
     setTimeRange({
       from: dateTime(fromMs),
       to: dateTime(toMs),
@@ -1572,6 +1692,11 @@ export function LogsExplorer({ tabId, tabStrip, onTitle }: LogsExplorerProps = {
         }
         const merged = [...currentRows, ...chunk];
         setRows(merged);
+        if (loadedRef.current) {
+          // The new chunk carries only today's columns: an older extra column is no longer everywhere.
+          const now = new Set(fetchState.columns.map((c) => c.id));
+          loadedRef.current.colIds = new Set([...loadedRef.current.colIds].filter((id) => now.has(id)));
+        }
         setHasMore(chunk.length === chunkSize);
         return merged;
       } catch {
@@ -1859,19 +1984,8 @@ export function LogsExplorer({ tabId, tabStrip, onTitle }: LogsExplorerProps = {
           )}
 
           <div {...(sidebarCollapsed ? {} : resultsPaneProps)} className={cx(sidebarCollapsed ? undefined : resultsPaneProps.className, styles.results)}>
-            {/* Only overlay when we already have rows to show underneath (a refetch) —
-                the initial-load case is handled by LogsTable's own loading state, so the
-                two never show at once. */}
-            {loading && rows.length > 0 && (
-              <div className={styles.loadingOverlay}>
-                <div className={styles.loadingContent}>
-                  <Spinner size="xl" />
-                  <span className={styles.loadingText}>Running query…</span>
-                </div>
-              </div>
-            )}
             <div className={styles.tableDetailSplit}>
-              <div className={styles.tablePane}>
+              <div className={styles.tablePane} data-testid="results-pane" data-refreshing={isRefreshingRows(loading, rows.length) ? 'true' : 'false'}>
                 {/* Histogram + toolbar live inside the table pane (not the results pane as a
                     whole) so they shrink along with the table when the detail panel opens,
                     instead of spanning the full width behind it. */}
@@ -1886,7 +2000,7 @@ export function LogsExplorer({ tabId, tabStrip, onTitle }: LogsExplorerProps = {
                   volumeData={volumeData}
                   volLoading={volLoading}
                   volStatus={volStatus}
-                  hasRows={!loading && rows.length > 0 && !fetchState.useRawSql}
+                  hasRows={rows.length > 0 && !fetchState.useRawSql}
                   onRetry={() => latestExecuteQuery.current('Retry')}
                   totalEvents={totalEvents}
                   resolvedInterval={resolvedInterval}
@@ -1945,7 +2059,7 @@ export function LogsExplorer({ tabId, tabStrip, onTitle }: LogsExplorerProps = {
                   <>
                   <LogsTable
                     rows={invalidQuery ? [] : pageRows}
-                    loading={(loading || rowsStale) && rows.length === 0 && !invalidQuery}
+                    loading={showBlockingPlaceholder(loading, rowsStale, rows.length, !!invalidQuery)}
                     emptyState={
                       <NoResults
                         error={invalidQuery ?? logsError}
@@ -1966,6 +2080,7 @@ export function LogsExplorer({ tabId, tabStrip, onTitle }: LogsExplorerProps = {
                     onSort={(col, dir) => dispatch({ type: 'SET_SORT', col, dir })}
                     onResizeColumn={(id, width) => dispatch({ type: 'SET_COLUMN_WIDTH', id, width, columns: effectiveColumns })}
                     onRemoveColumn={(col) => dispatch({ type: 'REMOVE_COLUMN', id: col.id, columns: effectiveColumns })}
+                    onAddDocument={() => dispatch({ type: 'ADD_COLUMN', col: DOCUMENT_COLUMN, columns: effectiveColumns })}
                     onMoveColumn={(id, direction) => dispatch({ type: 'REORDER_COLUMN', id, direction, columns: effectiveColumns })}
                     onMoveColumnTo={(id, targetId) => dispatch({ type: 'MOVE_COLUMN_TO', id, targetId, columns: effectiveColumns })}
                     selectedRow={selectedRow}
@@ -2177,6 +2292,13 @@ const getStyles = (theme: GrafanaTheme2) => ({
     display: flex;
     flex-direction: column;
     gap: ${theme.spacing(1)};
+    transition: opacity 120ms ease-out;
+    /* Re-run over existing rows: keep them mounted and just dim slightly (progress bar is above).
+       The dim starts only after a delay, so a fast re-run does not pulse the whole pane. */
+    &[data-refreshing='true'] {
+      opacity: 0.7;
+      transition: opacity 150ms ease-in 400ms;
+    }
   `,
   // The document panel pushes the histogram and the grid aside (Kibana's flyout on a wide page);
   // the grid scrolls sideways. On a narrow page there is no room for both: it goes over them.
@@ -2222,26 +2344,6 @@ const getStyles = (theme: GrafanaTheme2) => ({
       color: ${theme.colors.text.primary};
       background: ${theme.colors.action.hover};
     }
-  `,
-  loadingOverlay: css`
-    position: absolute;
-    inset: 0;
-    z-index: 10;
-    background: ${theme.colors.background.canvas}CC;
-    display: flex;
-    align-items: center;
-    justify-content: center;
-    border-radius: ${theme.shape.radius.default};
-  `,
-  loadingContent: css`
-    display: flex;
-    flex-direction: column;
-    align-items: center;
-    gap: ${theme.spacing(1.5)};
-  `,
-  loadingText: css`
-    font-size: ${theme.typography.body.fontSize};
-    color: ${theme.colors.text.secondary};
   `,
 });
 

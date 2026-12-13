@@ -4,7 +4,7 @@ import { test } from '../fixtures';
 import { LogsPage } from '../pages/LogsPage';
 
 // DISC-SIDEBAR-02 field statistics popover (docs/spec/10-discover.md).
-// Expected numbers: the 5,000 most recent rows of the fixture (see docs/dev/TESTING.md).
+// Expected numbers: the 5,000-row sample spread over the fixture range (10 time slices x 500) (see docs/dev/TESTING.md).
 
 async function openFieldStats(page: Page, field: string) {
   await page.getByTitle(field, { exact: true }).click();
@@ -14,12 +14,12 @@ test('keyword field: top values with percentages from a 5,000-record sample', as
   const logs = new LogsPage(page);
   await logs.open();
   await openFieldStats(page, 'SeverityText');
-  await expect(page.getByText('Calculated from 5,000 sample records.')).toBeVisible();
+  await expect(page.getByText('Calculated from 5,000 sample records across the time range.')).toBeVisible();
   for (const [value, pct] of [
-    ['info', '69.7%'],
-    ['warn', '15.8%'],
-    ['debug', '9.7%'],
-    ['error', '4.8%'],
+    ['info', '69.9%'],
+    ['warn', '15.3%'],
+    ['debug', '10.2%'],
+    ['error', '4.6%'],
   ]) {
     await expect(page.getByRole('button', { name: `Filter for SeverityText: ${value}` })).toBeVisible();
     await expect(page.getByText(pct, { exact: true })).toBeVisible();
@@ -31,8 +31,8 @@ test('stats reflect the current filters (IT-A consumer)', async ({ page }) => {
   const logs = new LogsPage(page);
   await logs.open({ filters: JSON.stringify([payments]) });
   await openFieldStats(page, 'SeverityText');
-  await expect(page.getByText('27.4%', { exact: true })).toBeVisible(); // payments errors in the sample
-  await expect(page.getByText('53.3%', { exact: true })).toBeVisible();
+  await expect(page.getByText('4.8%', { exact: true })).toBeVisible(); // payments errors in the sample
+  await expect(page.getByText('70.8%', { exact: true })).toBeVisible();
 });
 
 test('numeric field: distribution toggle shows min / median / max and buckets', async ({ page }) => {
@@ -44,8 +44,8 @@ test('numeric field: distribution toggle shows min / median / max and buckets', 
   await expect(dist.getByText('min 5')).toBeVisible();
   await expect(dist.getByText('median 9')).toBeVisible();
   await expect(dist.getByText('max 17')).toBeVisible();
-  await expect(dist.getByLabel(/: 3483 records$/)).toBeVisible(); // info (9) bucket
-  await expect(dist.getByText('Calculated from 5,000 sample records.')).toBeVisible();
+  await expect(dist.getByLabel(/: 3496 records$/)).toBeVisible(); // info (9) bucket
+  await expect(dist.getByText('Calculated from 5,000 sample records across the time range.')).toBeVisible();
 });
 
 test('break down the histogram by a field from its popover', async ({ page }) => {

@@ -11,7 +11,8 @@
  */
 
 import { TimeRange } from '@grafana/data';
-import { buildFieldTopValuesQuery, buildNumericStatsQuery, isQuotedIdentifier, isSafeColumnExpr } from '../queryBuilder';
+import { buildFieldTopValuesQuery, buildNumericStatsQuery, isQuotedIdentifier, isSafeColumnExpr, SamplePlan } from '../queryBuilder';
+import { resolveSamplePlan } from '../samplePlan';
 import { buildPrefixValuesQuery, normalizeValuePrefix } from '../fullScan';
 import { runQueryRows } from '../../data/runQuery';
 import { coarseTimeBucket } from '../timeBucket';
@@ -33,6 +34,10 @@ export interface FieldValue {
 export interface FieldValuesWithTotal {
   values: FieldValue[];
   total: number;
+  /** Distinct values in the sample (absent for results that did not report it). */
+  ndistinct?: number;
+  /** How the sample was drawn (absent = the newest rows). */
+  plan?: SamplePlan['kind'];
 }
 
 export interface LoadFieldValuesOpts {
@@ -48,6 +53,8 @@ export interface LoadFieldValuesOpts {
    *  Part of the cache key: the two surfaces deliberately sample different amounts (autocomplete
    *  runs per keystroke, the popover is a one-off profile), so their entries are separate. */
   sampleSize?: number;
+  /** Draw the sample across the whole time range (samplePlan.ts) instead of the newest rows. */
+  spread?: boolean;
 }
 
 // Module-level cache, keyed and shared the same way regardless of caller — FieldStatsPopover and
@@ -106,11 +113,14 @@ export async function fetchFieldValuesWithTotal(
   opts: LoadFieldValuesOpts
 ): Promise<FieldValuesWithTotal> {
   const limit = opts.limit ?? 20;
+  const sampleSize = opts.sampleSize ?? DEFAULT_SAMPLE_SIZE;
+  const plan = opts.spread ? await resolveSamplePlan(config, { ...opts, sampleSize }) : undefined;
   const sql = buildFieldTopValuesQuery(config, sqlExpr, {
     table: opts.table,
     conditions: opts.conditions,
     limit,
-    sampleSize: opts.sampleSize ?? DEFAULT_SAMPLE_SIZE,
+    sampleSize,
+    plan,
   });
   const rows = await runQueryRows({ datasourceUid: config.datasourceUid, sql, timeRange: opts.timeRange, op: 'fieldValues' });
   const values: FieldValue[] = rows.map((r) => ({
@@ -119,7 +129,8 @@ export async function fetchFieldValuesWithTotal(
   }));
   // total is the same for every row — from buildFieldTopValuesQuery's CTE scalar subquery.
   const total = rows.length > 0 ? Number(rows[0]['total'] ?? 0) : 0;
-  return { values, total };
+  const ndistinct = rows.length > 0 && rows[0]['ndistinct'] !== undefined ? Number(rows[0]['ndistinct']) : undefined;
+  return { values, total, ndistinct, plan: plan?.kind };
 }
 
 /**
@@ -197,10 +208,13 @@ export async function fetchNumericStats(
   sqlExpr: string,
   opts: LoadFieldValuesOpts
 ): Promise<NumericStats> {
+  const sampleSize = opts.sampleSize ?? DEFAULT_SAMPLE_SIZE;
+  const plan = opts.spread ? await resolveSamplePlan(config, { ...opts, sampleSize }) : undefined;
   const sql = buildNumericStatsQuery(config, sqlExpr, {
     table: opts.table,
     conditions: opts.conditions,
-    sampleSize: opts.sampleSize ?? DEFAULT_SAMPLE_SIZE,
+    sampleSize,
+    plan,
   });
   const rows = await runQueryRows({ datasourceUid: config.datasourceUid, sql, timeRange: opts.timeRange, op: 'fieldValues' });
   const row = rows[0];

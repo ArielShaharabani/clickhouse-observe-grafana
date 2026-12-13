@@ -11,6 +11,11 @@ import { DEFAULT_LOGS_QUERY_STATE, DEFAULT_SOURCE_CONFIG, SourceConfig } from '.
 import { FieldModel } from '../../../sql/fieldModel';
 
 jest.mock('../../../data/runQuery');
+// The sample plan's own estimate / sampling-key queries are covered in samplePlan.test.ts; here the sample is the newest rows.
+jest.mock('../../../sql/samplePlan', () => ({
+  ...jest.requireActual('../../../sql/samplePlan'),
+  resolveSamplePlan: jest.fn(async () => ({ kind: 'newest' })),
+}));
 const mockRun = runQueryRows as jest.MockedFunction<typeof runQueryRows>;
 
 const config: SourceConfig = {

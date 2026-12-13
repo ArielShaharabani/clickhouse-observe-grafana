@@ -3,7 +3,7 @@
  * Discover hand-off. No React / page imports, so any module can use them without import cycles.
  */
 import { FieldModel } from '../sql/fieldModel';
-import { CORE_ALIAS, isSafeColumnExpr, looksLikeMapAccessor } from '../sql/queryBuilder';
+import { CORE_ALIAS, DOCUMENT_COLUMN_ID, isSafeColumnExpr, looksLikeMapAccessor } from '../sql/queryBuilder';
 import { ColumnType, SelectedColumn, SourceConfig } from '../types';
 
 /** Sanitize a field id into a SQL-safe alias. Shared with LogDetailDrawer's "add as column" action. */
@@ -20,6 +20,43 @@ export function fieldToColumn(field: FieldModel): SelectedColumn {
     type: field.type as ColumnType,
     isCore: false,
   };
+}
+
+/**
+ * The virtual "Document" column: every field of the row as compact `field: value` pairs (Kibana's
+ * Document / _source column). Removable like a user-added column (isCore false); its query
+ * effect lives in buildLogsQuery (DOCUMENT_COLUMN_ID adds `*` to the grid projection).
+ */
+export const DOCUMENT_COLUMN: SelectedColumn = {
+  id: DOCUMENT_COLUMN_ID,
+  key: DOCUMENT_COLUMN_ID,
+  sqlExpr: '',
+  displayName: 'Document',
+  type: 'text',
+  isCore: false,
+};
+
+export const isDocumentColumn = (col: Pick<SelectedColumn, 'id'>): boolean => col.id === DOCUMENT_COLUMN_ID;
+
+/** Longest value shown per field in the Document column; the full row stays in the expand popover. */
+export const DOCUMENT_VALUE_MAX = 200;
+
+/** Value as shown in the Document column: objects as JSON, one line, cut at DOCUMENT_VALUE_MAX. */
+export function documentValueText(v: unknown): string {
+  const text = (v !== null && typeof v === 'object' ? JSON.stringify(v) : String(v)).replace(/\s+/g, ' ');
+  return text.length > DOCUMENT_VALUE_MAX ? text.slice(0, DOCUMENT_VALUE_MAX) + '…' : text;
+}
+
+/** Non-empty `[field, value]` pairs of a row, internal `__` aliases left out; values are cut. */
+export function documentEntries(row: Record<string, unknown>): Array<[string, string]> {
+  const out: Array<[string, string]> = [];
+  for (const [k, v] of Object.entries(row)) {
+    if (k.startsWith('__') || v === null || v === undefined || v === '') {
+      continue;
+    }
+    out.push([k, documentValueText(v)]);
+  }
+  return out;
 }
 
 export function defaultColumns(config: SourceConfig): SelectedColumn[] {
@@ -110,7 +147,9 @@ export function sanitizeColumns(raw: unknown, config: SourceConfig, fields?: Fie
       continue;
     }
     let trusted: SelectedColumn | undefined;
-    if (col.isCore) {
+    if (col.id === DOCUMENT_COLUMN_ID) {
+      trusted = DOCUMENT_COLUMN;
+    } else if (col.isCore) {
       trusted = defaults.find((d) => d.isCore && d.id === col.id);
     } else {
       const field = fields?.find((f) => f.id === col.id);

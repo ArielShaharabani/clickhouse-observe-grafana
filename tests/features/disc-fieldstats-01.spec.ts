@@ -5,7 +5,7 @@ import { LogsPage } from '../pages/LogsPage';
 import { FIXTURE } from '../fixture';
 
 // DISC-FIELDSTATS-01 Field statistics tab (docs/spec/10-discover.md).
-// Numbers: the 5,000 most recent fixture rows, same sample as the field popover (docs/dev/TESTING.md).
+// Numbers: the 5,000-row sample spread over the fixture range (10 time slices x 500), same sample as the field popover (docs/dev/TESTING.md).
 
 async function openStatsTab(page: Page) {
   await page.getByRole('radio', { name: 'Field statistics' }).click();
@@ -37,8 +37,8 @@ test('expanded row: summary, top values, distribution; filter for a value (IT-A 
   await page.getByRole('button', { name: 'Expand SeverityNumber' }).click();
   const panel = page.getByTestId('field-stats-expanded-SeverityNumber');
   await expect(panel).toContainText('median');
-  await expect(panel).toContainText('3,483 (69.7%)');
-  await expect(panel.getByLabel(/: 3483 records$/)).toBeVisible();
+  await expect(panel).toContainText('3,496 (69.9%)');
+  await expect(panel.getByLabel(/: 3496 records$/)).toBeVisible();
 
   await page.getByRole('button', { name: 'Expand SeverityText' }).click();
   await page.getByRole('button', { name: 'Filter for SeverityText: error' }).click();
@@ -54,7 +54,7 @@ test('stats reflect the current filters (IT-A consumer)', async ({ page }) => {
   await openStatsTab(page);
   await expect(row(page, 'ServiceName')).toContainText('1 category');
   await page.getByRole('button', { name: 'Expand SeverityText' }).click();
-  await expect(page.getByTestId('field-stats-expanded-SeverityText')).toContainText('(27.4%)');
+  await expect(page.getByTestId('field-stats-expanded-SeverityText')).toContainText('(4.8%)');
 });
 
 test('name filter narrows the list', async ({ page }) => {

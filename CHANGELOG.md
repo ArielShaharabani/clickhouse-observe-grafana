@@ -10,6 +10,31 @@ Versions track the plugin's release history. `Unreleased` collects commits not y
 
 ---
 
+## [0.85.0] — 2026-12-13
+
+- Discover field list: every field row has an "Add to popular fields" / "Remove from popular fields" action (pin icon, shown on hover/focus). Pinned fields are listed first under Popular fields with a pin mark, are remembered per browser and table, and do not count against the automatic top-5 cap.
+- Discover: new "Document" column (Kibana's Document / _source column). Header menu "Add Document column" adds it; it shows every non-empty field of the row as `field:` badge plus value, objects/maps as JSON, long values cut at 200 chars, search matches highlighted, internal `__` aliases hidden. It is removable and survives URL/storage round trips (sanitizeColumns treats it as a trusted virtual column).
+- A data view with no mapped columns shows the Document column instead of the old "Summary" column.
+- Discover histogram: after a brush, bar click or range change the chart immediately shows the new range (axis, ticks, loading dim) with no old bars; the new buckets replace it when the query returns, even on very large tables.
+- Discover histogram: after a brush or a bar click the x axis is exactly the new time range (edge buckets clipped to it, like Kibana), re-bucketed for the new range.
+- Discover histogram: a brush or bar click adds a browser history entry; Back returns to the previous range.
+- Field popover and Field statistics tab: the 5,000-record sample now covers the whole time range instead of the newest rows (a 7-day range on a big table used to show only the last seconds).
+- Footer says how it was computed: "Calculated from 5,000 sample records across the time range."
+- Date fields: count and earliest / latest are exact over all matching records ("Calculated from N records."), no sampling.
+- High-cardinality hint when most sampled values are unique (top values of a sample are not meaningful); "Scan full range" stays the exact path.
+- Tables with a sampling key (SAMPLE BY) use native `SAMPLE <fraction>`.
+- Adding a column in Discover no longer re-runs the search: only the new column is read, for the rows already loaded, by row id (`_part` + `_part_offset`). Removing or reordering columns runs no query. Raw SQL, tables without row ids, Distributed tables, the Document column, more than 1000 loaded rows, or a row moved by a background merge fall back to the full query.
+- The "refreshing" dim of the results pane starts after 400 ms, so fast re-runs do not pulse the grid and histogram.
+- Discover no longer flashes a full-screen spinner when a field is added or the sort, query or time range changes: the grid and histogram stay on screen, dimmed, under the thin progress bar.
+- KQL bar: recent searches are listed after the suggestions (newest first, substring match, accept fills the bar without running).
+- KQL bar: ArrowDown/ArrowUp wrap; ArrowUp with nothing highlighted moves the caret; ArrowDown on a closed list no longer reopens it; Tab no longer accepts (closes the list, focus moves on) as in Kibana.
+- KQL bar: field lists are no longer cut at 12 rows (scrolls); the `not` row is gone (Kibana never offers it).
+- KQL bar: after `field ` the list is operators (Kibana order `: <= >= < > :*`) then and/or; a stray word after a value suggests nothing.
+- KQL bar: `(` `[` `"` auto-pair (typing the closer steps over it, Backspace in an empty pair removes both, a selection gets wrapped), and suggestions work inside value lists `field:( … )`, ranges and phrases; mapped against Kibana 9.5 in docs/spec/kql-interactions.md.
+- KQL bar: `{` pairs like `( [ "`; brackets pair even right before a word.
+
+---
+
 ## [0.84.0] — 2026-12-08
 
 - Discover: Expand row fetches the document by its ClickHouse row id instead of scanning a 1 ms timestamp window. The grid query also selects `_part` + `_part_offset` (plus `_shard_num` on Distributed tables, and the merge-stable `_block_number` + `_block_offset` when the table has `enable_block_number_column` / `enable_block_offset_column`), and the lookup reads one granule: on a 50M-row table, 8,192 rows read instead of 10M (about 1/100 of the bytes). Each id lookup also checks the row's timestamp/body/severity/service, so after a background merge moves the row it finds nothing and falls back to the block id, then the timestamp lookup. Views and non-MergeTree tables keep the timestamp lookup. The table engine is read once from `system.tables` and remembered per browser.
@@ -216,7 +241,6 @@ Versions track the plugin's release history. `Unreleased` collects commits not y
 ### Fixed
 - Search suggestions no longer reopen after Enter (or Clear) when a value lookup was still pending (round 3 #20; the shared search bar, so Discover too).
 - Metric tiles by category fit the chart area: rows shrink from 140 px down to 110 px before the grid scrolls (the third row was cut by 8 px; round 3 #23).
-
 
 ### Fixed (coordinator, batch 11)
 - Saved pie and donut panels show each slice's value ("payments"), not "Count of records" for every slice (the metric field is no longer renamed for pies, as for metric tiles in 0.69.2).
@@ -620,7 +644,6 @@ Versions track the plugin's release history. `Unreleased` collects commits not y
 - CSV cells are formula-injection safe: a value starting with `=`, `+`, `-`, `@`, tab or carriage return is prefixed with `'` before RFC 4180 quoting.
 - The alert query reuses Discover's escaped WHERE clause; `$` inside string literals is written as `\x24` so the ClickHouse datasource's `$__` macros can't be injected through a search value.
 
-
 ### Fixed
 - **Export tab results (CSV) saved the file under a random name** (same cause as the Inspector download; same helper).
 ---
@@ -630,7 +653,6 @@ Versions track the plugin's release history. `Unreleased` collects commits not y
 ### Added
 - **Discover session tabs** (#31 DISC-NAV-01; spec 10-discover.md "Discover tabs"). A tab strip above the Discover toolbar keeps several explorations open in one browser tab, each with its own query, filters, columns, sort, time, data view, interval and breakdown. `+` opens a tab on the current data view; each tab has a ⋮ menu (Rename, Duplicate, Move left / right, Close) and a close button; double-click renames; tabs drag-reorder. The ⌄ menu lists Opened tabs and Recently closed tabs (with "17 seconds ago"-style times; click to restore) and Clear recently closed. The active tab is in the URL (`_tab`), so reload and back / forward land on it. Up to 20 tabs, 10 recently closed.
 - Grafana's side-menu Discover entry (a URL with no state) reopens the active tab instead of an empty search. A link with Discover state but no `_tab` (shared link, Explore in Discover, trace deep link) loads into the active tab; a link with another session's `_tab` opens as a new tab.
-
 
 ### Fixed
 - **Rename from a tab's ⋮ menu closed immediately.** The menu returned focus to its button on close, which blurred (and committed) the new name field; the editor now opens after the menu has closed and focuses a frame later.
@@ -646,7 +668,6 @@ Versions track the plugin's release history. `Unreleased` collects commits not y
 
 ### Security
 - CSV export never writes a log value a spreadsheet would run as a formula: text starting with `= + - @`, tab or CR is prefixed with `'` (CSV injection); fields are RFC 4180-quoted. File names are reduced to `[A-Za-z0-9_.-]`.
-
 
 ### Fixed
 - **Inspector Download CSV saved the file under a random name.** Grafana routes bubbling `<a>` clicks through its router, so the blob link was navigated to, not downloaded. Downloads now go through one helper (`src/utils/download.ts`) that dispatches a non-bubbling click (shared with Discover's CSV export).
@@ -756,7 +777,6 @@ Versions track the plugin's release history. `Unreleased` collects commits not y
 ### Changed
 - `useFieldDiscovery` also returns `fieldsFor` (the `discoveryKey` of the table `fields` belong to); Visualize waits until it matches the active view, so a switch never compiles the new table with the previous table's fields.
 - The Lens draft is saved only once the view's fields are in (sanitized chart), never mid-switch.
-
 
 ### Fixed
 - **Discover link to a different data view lost its query and filters** (pre-existing): opening a link whose `ds` differed from the stored active view was treated as a user view switch, which resets query and filters to the pins. The reset now waits until the link's view is active.
@@ -1344,8 +1364,6 @@ Versions track the plugin's release history. `Unreleased` collects commits not y
 - Discovered Map keys and JSON paths (populating the fields sidebar and filter autocomplete) were interpolated into SQL unescaped — a Map key containing `'`, or a JSON path segment that isn't a valid bare identifier (`user-id`, `k8s.io/name`), produced broken or silently different SQL instead of the intended field reference.
 - `hasToken()` (used in free-text/body search) throws a ClickHouse error on any search term containing a separator character — `-`, `.`, `:`, `/`, or a space, all common in log search (`req-59`, `1.2.3.4`) — failing the whole search instead of matching. Removed: it was also redundant whenever it didn't throw, since the adjacent case-insensitive `ILIKE` match already covers everything a case-sensitive whole-token `hasToken` match could find.
 - The ClickHouse datasource resolves (never rejects) its query response even when a query failed server-side — the failure surfaces via `DataQueryResponse.error`/`.errors` alongside an empty/partial result, not by throwing. Nothing in this plugin checked those fields, so every ClickHouse error (bad SQL, a query hitting its execution-time budget, permissions) silently looked like "0 results" instead of a catchable error — including every timeout guardrail already in this codebase, whose whole point was to fail loudly rather than return a wrong-looking answer. Fixed at the single chokepoint all queries run through.
-
-
 
 ---
 
