@@ -7,7 +7,7 @@ import { Button, Icon, RadioButtonGroup, useStyles2, useTheme2 } from '@grafana/
 import { FieldModel, isBreakdownField } from '../../sql/fieldModel';
 import { FIELD_TYPE_ICONS } from './fieldIcons';
 import { fieldTypeColor } from './fieldTypeColors';
-import { buildWhereConditions, SamplePlan } from '../../sql/queryBuilder';
+import { buildWhereConditions, SamplePlan, SAMPLE_SLICES } from '../../sql/queryBuilder';
 import { buildFieldIndex } from '../../sql/fields';
 import {
   buildValuesCacheKey,
@@ -56,10 +56,14 @@ export const STATS_SAMPLE_SIZE = 5000;
 
 /** "Calculated from N sample records." only when the sample cap was reached; fewer rows means
  *  every matching row was used, so the caption says so ("N records"). A sample drawn across the
- *  range (plan sliced / native) is always a sample and says so: "... across the time range." */
+ *  range says so: "... across the time range." A sliced plan that returned fewer rows than one
+ *  slice's cap truncated no slice, so it used every matching row (the plan is chosen from a
+ *  row estimate that can't see filter selectivity) and is captioned exact. Native SAMPLE never is. */
 export function sampleCaption(verb: string, n: number, sampleSize: number, plan?: SamplePlan['kind']): string {
-  const spread = plan === 'sliced' || plan === 'native';
-  const noun = spread || n >= sampleSize ? 'sample records' : n === 1 ? 'record' : 'records';
+  const exact =
+    plan === 'native' ? false : plan === 'sliced' ? n < sampleSize / SAMPLE_SLICES : n < sampleSize;
+  const spread = !exact && (plan === 'sliced' || plan === 'native');
+  const noun = !exact ? 'sample records' : n === 1 ? 'record' : 'records';
   return `${verb} from ${n.toLocaleString()} ${noun}${spread ? samplePlanSuffix(plan) : ''}.`;
 }
 

@@ -296,6 +296,16 @@ describe('field popover', () => {
     expect(sampleCaption('Calculated', 1, STATS_SAMPLE_SIZE)).toBe('Calculated from 1 record.');
   });
 
+  it('a sliced plan under one slice cap used every row: exact caption; native is always a sample', () => {
+    expect(sampleCaption('Calculated', 384, STATS_SAMPLE_SIZE, 'sliced')).toBe('Calculated from 384 records.');
+    expect(sampleCaption('Calculated', 2000, STATS_SAMPLE_SIZE, 'sliced')).toBe(
+      'Calculated from 2,000 sample records across the time range.'
+    );
+    expect(sampleCaption('Calculated', 384, STATS_SAMPLE_SIZE, 'native')).toBe(
+      'Calculated from 384 sample records across the time range.'
+    );
+  });
+
   it('every value row has filter for / out buttons and a gauge; the back link is inside the panel', async () => {
     mockRunQueryRows.mockResolvedValue([
       { v: 'payments', c: 6, total: 8 },

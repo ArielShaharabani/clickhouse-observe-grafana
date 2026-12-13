@@ -8,6 +8,8 @@ npx playwright test                                   # e2e + integration, needs
                                                       # (1 worker, 1 retry, 15 s expect timeout locally: the stack shares a small Docker VM; retried tests show as "flaky")
 ```
 
+**Full local run (verified stable 2026-12-13, round 12):** chunks of 10 spec files (`co-wt/b18-run2.sh` pattern) with `--workers=2`, only `clickhouse` + `poortuna-clickhouse-observe-app` (:3000) running, nothing else in Docker (no Kibana, no agent `co-*` containers). Host 15.6 GB RAM kept ~2.6–3 GB free; Docker VM ~3 GB. About 1.2–1.7 min per chunk against 2.2–3 min with 1 worker (full suite ~15 min instead of ~25). Known load-sensitive test: parity-grid "surrounding documents: highlighted anchor" (passes when re-run alone). Run one suite at a time: stopping a runner's background task leaves its bash script running, so kill the whole process tree before starting another, or two suites share :3000 and fail each other.
+
 ## Layers
 | Layer | Where | What |
 | --- | --- | --- |
