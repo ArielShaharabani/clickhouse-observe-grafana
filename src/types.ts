@@ -66,6 +66,9 @@ export interface SourceConfig {
   datasourceUid: string;
   database: string;
   logsTable: string;
+  /** Field ids (same format as the personal pins, e.g. `col:ServiceName`) the admin pins into
+   *  "Popular fields" for every user: listed first, locked (users cannot unpin them). */
+  popularFields?: string[];
   /** How `columns.timestamp` is read (see TimestampFormat). Unset = native. */
   timestampFormat?: TimestampFormat;
   // Legacy flag, no longer read by SQL generation — all paths use columns.* mapping.

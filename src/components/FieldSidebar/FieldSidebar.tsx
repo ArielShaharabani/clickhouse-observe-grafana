@@ -1,12 +1,12 @@
 import { MAX_MAP_KEY_FIELDS } from '../../sql/keys';
-import React, { useCallback, useContext, useMemo, useRef, useState } from 'react';
+import React, { useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react';
 import { css } from '@emotion/css';
 import { GrafanaTheme2, TimeRange } from '@grafana/data';
 import { Icon, Input, useStyles2 } from '@grafana/ui';
 import { useVirtualizer } from '@tanstack/react-virtual';
 import { FieldModel, FieldType } from '../../sql/fieldModel';
 import { SourceConfigContext } from '../App/App';
-import { loadFieldPins, loadFieldUsage, popularWithPins, recordFieldUse, toggleFieldPin } from '../../state/fieldUsage';
+import { cleanPins, loadFieldPins, loadFieldUsage, mergePins, popularWithPins, recordFieldUse, toggleFieldPin } from '../../state/fieldUsage';
 import { FieldTypeFilter } from './FieldTypeFilter';
 import { useFields } from '../FieldsContext';
 import { DocumentFieldItem, FieldItem } from './FieldItem';
@@ -113,11 +113,52 @@ export function FieldSidebar({
   // Hand-pinned Popular fields, same scope; in-memory per table like the counts.
   const [pinsByTable, setPinsByTable] = useState<Record<string, string[]>>({});
   const pins = useMemo(() => pinsByTable[usageTable] ?? loadFieldPins(usageTable), [pinsByTable, usageTable]);
-  const pinSet = useMemo(() => new Set(pins), [pins]);
+  const adminPins = useMemo(() => cleanPins(config.popularFields), [config.popularFields]);
+  const adminSet = useMemo(() => new Set(adminPins), [adminPins]);
+  // A pin the user toggles with the mouse keeps its row where it is (the pin mark changes at once)
+  // until the pointer leaves the row, so nothing moves out from under the cursor. `prevPins` is the
+  // list the groups were built from before the click.
+  const [hold, setHold] = useState<{ id: string; prevPins: string[] } | null>(null);
+  // Fields the user explicitly unpinned this session: not auto-promoted back into Popular by usage.
+  const [dismissed, setDismissed] = useState<ReadonlySet<string>>(new Set());
+  const [focusPinId, setFocusPinId] = useState<string | null>(null);
+  const sidebarRef = useRef<HTMLDivElement>(null);
   const onTogglePin = useCallback(
-    (field: FieldModel) => setPinsByTable((p) => ({ ...p, [usageTable]: toggleFieldPin(usageTable, field.id, pins) })),
-    [usageTable, pins]
+    (field: FieldModel, viaKeyboard: boolean) => {
+      if (adminSet.has(field.id)) {
+        return;
+      }
+      setPinsByTable((p) => ({ ...p, [usageTable]: toggleFieldPin(usageTable, field.id, pins) }));
+      setDismissed((d) => {
+        const n = new Set(d);
+        if (pins.includes(field.id)) {
+          n.add(field.id);
+        } else {
+          n.delete(field.id);
+        }
+        return n;
+      });
+      if (viaKeyboard) {
+        // Keyboard: the row moves at once and focus follows it to its pin button in the new group.
+        setHold(null);
+        setFocusPinId(field.id);
+      } else {
+        setHold((h) => (h && h.id === field.id ? h : { id: field.id, prevPins: pins }));
+      }
+    },
+    [usageTable, pins, adminSet]
   );
+  const onRowRelease = useCallback((id: string) => setHold((h) => (h && h.id === id ? null : h)), []);
+  useEffect(() => {
+    if (!focusPinId) {
+      return;
+    }
+    const el = sidebarRef.current?.querySelector<HTMLElement>(`[data-pin-for="${CSS.escape(focusPinId)}"]`);
+    el?.focus();
+    setFocusPinId(null);
+  }, [focusPinId, pins]);
+  const groupPins = useMemo(() => mergePins(adminPins, hold ? hold.prevPins : pins), [adminPins, hold, pins]);
+  const allPinSet = useMemo(() => new Set(mergePins(adminPins, pins)), [adminPins, pins]);
   const listable = useMemo(() => listableFields(fields, selectedIds), [fields, selectedIds]);
   const listableIds = useMemo(() => new Set(listable.map((f) => f.id)), [listable]);
   // Only fields that are rows of this list count (not drilled Map keys), so Popular never fills
@@ -173,14 +214,14 @@ export function FieldSidebar({
     const filtered = typeFilter.size > 0 ? nameMatched.filter((f) => typeFilter.has(f.type)) : nameMatched;
     const byId = new Map(filtered.map((f) => [f.id, f]));
     // Pinned ids that no longer exist (or are filtered out) are skipped by the eligibility check.
-    const { ids: popularIds } = popularWithPins(counts, pins, 5, (id) => byId.has(id) && !selectedIds.has(id));
+    const { ids: popularIds } = popularWithPins(counts, groupPins, 5, (id) => byId.has(id) && !selectedIds.has(id), dismissed);
     const popularSet = new Set(popularIds);
     return {
       selected: filtered.filter((f) => selectedIds.has(f.id)),
       popular: popularIds.map((id) => byId.get(id)!),
       unselected: filtered.filter((f) => !selectedIds.has(f.id) && !popularSet.has(f.id)),
     };
-  }, [nameMatched, typeFilter, selectedIds, counts, pins]);
+  }, [nameMatched, typeFilter, selectedIds, counts, groupPins, dismissed]);
 
   // The virtual Document entry: top of Selected while it is a column, else top of Available. It
   // follows the name search ("doc") and hides under a type filter (it has no type).
@@ -217,8 +258,10 @@ export function FieldSidebar({
     onAddFilter: onFilterFromList,
     onSetBreakdown,
     onVisualize,
-    pinnedIds: pinSet,
+    pinnedIds: allPinSet,
+    adminPinnedIds: adminSet,
     onTogglePin,
+    onRowRelease,
   };
 
   // The unselected list is the one that scales with schema width — a table with hundreds of
@@ -235,7 +278,7 @@ export function FieldSidebar({
   });
 
   return (
-    <div className={styles.sidebar}>
+    <div className={styles.sidebar} ref={sidebarRef} onMouseLeave={() => setHold(null)}>
       <div className={styles.header}>
         <span className={styles.title}>Fields</span>
         {(loading || complete === false) && <Icon name="sync" size="xs" className={styles.spinner} />}

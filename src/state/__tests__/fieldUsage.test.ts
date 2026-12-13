@@ -1,4 +1,4 @@
-import { cleanPins, loadFieldPins, loadFieldUsage, popularFieldIds, popularWithPins, recordFieldUse, toggleFieldPin } from '../fieldUsage';
+import { cleanPins, mergePins, loadFieldPins, loadFieldUsage, popularFieldIds, popularWithPins, recordFieldUse, toggleFieldPin } from '../fieldUsage';
 
 describe('DISC-SIDEBAR-01 Popular fields usage counts', () => {
   beforeEach(() => localStorage.clear());
@@ -72,5 +72,20 @@ describe('R12-PIN manually pinned Popular fields', () => {
     expect(ids).toEqual(['z', 'a', 'b', 'c', 'd', 'e', 'f']);
     expect([...pinned]).toEqual(['z', 'a']);
     expect(ids).not.toContain('gone');
+  });
+});
+
+describe('PIN-UX admin + personal pins', () => {
+  it('lists admin pins first, then personal pins in pin order, de-duplicated', () => {
+    expect(mergePins(['a', 'b'], ['c', 'a', 'd'])).toEqual(['a', 'b', 'c', 'd']);
+    expect(mergePins([], [])).toEqual([]);
+  });
+  it('does not auto-promote a dismissed (unpinned) field', () => {
+    const r = popularWithPins({ x: 9, y: 1 }, [], 5, () => true, new Set(['x']));
+    expect(r.ids).toEqual(['y']);
+  });
+  it('keeps pin order (not usage order) in popularWithPins', () => {
+    const r = popularWithPins({ x: 9, y: 1 }, ['y', 'x'], 5);
+    expect(r.ids).toEqual(['y', 'x']);
   });
 });

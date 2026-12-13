@@ -105,16 +105,23 @@ export function toggleFieldPin(table: string, fieldId: string, base?: string[]):
   return next;
 }
 
+/** Admin pins first (they are locked), then the viewer's own pins in the order they were pinned. */
+export function mergePins(admin: string[], personal: string[]): string[] {
+  return cleanPins([...admin, ...personal]);
+}
+
 /** Popular ids: pinned first (pin order, only ids `eligible` accepts), then the most-used others
  *  up to `limit` — pins never take an automatic slot. */
 export function popularWithPins(
   counts: Record<string, number>,
   pins: string[],
   limit = 5,
-  eligible: (id: string) => boolean = () => true
+  eligible: (id: string) => boolean = () => true,
+  /** Ids an explicit unpin dismissed: never auto-promoted (pins still list them). */
+  dismissed?: ReadonlySet<string>
 ): { ids: string[]; pinned: Set<string> } {
   const pinnedIds = pins.filter(eligible);
   const pinned = new Set(pinnedIds);
-  const auto = popularFieldIds(counts, limit, (id) => eligible(id) && !pinned.has(id));
+  const auto = popularFieldIds(counts, limit, (id) => eligible(id) && !pinned.has(id) && !dismissed?.has(id));
   return { ids: [...pinnedIds, ...auto], pinned };
 }
