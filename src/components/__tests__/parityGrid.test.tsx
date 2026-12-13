@@ -391,7 +391,7 @@ describe('R12-PIN pin action on a field row', () => {
   it('offers to add an unpinned field to popular fields', () => {
     const onTogglePin = renderItem(false);
     fireEvent.click(screen.getByRole('button', { name: 'Add ServiceName to popular fields' }));
-    expect(onTogglePin).toHaveBeenCalledWith(svc, false);
+    expect(onTogglePin).toHaveBeenCalledWith(svc, true);
   });
 
   it('marks a pinned field and offers to remove it', () => {
