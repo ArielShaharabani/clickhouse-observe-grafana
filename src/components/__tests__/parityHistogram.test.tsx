@@ -313,7 +313,7 @@ describe('VolumeHistogram: brush, click, partial buckets, axis', () => {
     expect(onSelectRange).toHaveBeenCalledWith(T0 + 30 * MIN, T0 + 11 * H + 30 * MIN);
   });
 
-  it('keeps the old frame (bars, domain) until new data arrives, then switches in the same render', () => {
+  it('shows the new range at once (no old bars), then switches to the new data (R12-HIST)', () => {
     const onSelectRange = jest.fn();
     const oldRange = range(T0, T0 + 24 * H);
     const props = { colorMode: 'single' as const, onSelectRange };
@@ -323,7 +323,8 @@ describe('VolumeHistogram: brush, click, partial buckets, axis', () => {
     // The brush landed: new range and interval, data (and loading) still the old.
     const newRange = range(T0 + 4 * H, T0 + 8 * H);
     rerender(<VolumeHistogram data={data} timeRange={newRange} bucketMs={5 * MIN} loading {...props} />);
-    expect(axis().getAttribute('data-domain-to')).toBe(String(T0 + 24 * H));
+    expect(axis().getAttribute('data-domain-to')).toBe(String(T0 + 8 * H));
+    expect(screen.queryAllByTestId('histogram-bar')).toHaveLength(0);
     // The data for the new range arrives.
     const fresh: VolumeDataPoint[] = Array.from({ length: 48 }, (_, i) => ({
       time: T0 + 4 * H + i * 5 * MIN,

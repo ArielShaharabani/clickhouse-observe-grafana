@@ -141,6 +141,16 @@ function niceYTicks(max: number, targetTicks = 5): number[] {
   return [...new Set(ticks)];
 }
 
+/** True when `next` is a different window than `prev` (an edge moved by over 10% of the span),
+ *  as opposed to a relative range sliding forward by an auto-refresh. */
+export function isRangeChange(prev: TimeRange, next: TimeRange): boolean {
+  const span = Math.max(1, prev.to.valueOf() - prev.from.valueOf());
+  return (
+    Math.abs(next.from.valueOf() - prev.from.valueOf()) > span * 0.1 ||
+    Math.abs(next.to.valueOf() - prev.to.valueOf()) > span * 0.1
+  );
+}
+
 export function VolumeHistogram({
   data,
   timeRange: liveTimeRange,
@@ -164,7 +174,12 @@ export function VolumeHistogram({
     // eslint-disable-next-line react-hooks/exhaustive-deps
     [data]
   );
-  const { timeRange, bucketMs } = frame;
+  // R12-HIST: a refetch for a clearly different range (brush, bar click, picker) must not leave
+  // the old full-scale chart on screen for as long as the query runs (minutes on a huge table):
+  // show the new range's axis at once with no bars (the dim overlay marks it as loading) and
+  // swap the buckets in when they arrive. Same-span refreshes (auto-refresh) keep their bars.
+  const stale = !!loading && isRangeChange(frame.timeRange, liveTimeRange);
+  const { timeRange, bucketMs } = stale ? { timeRange: liveTimeRange, bucketMs: liveBucketMs } : frame;
   // x-axis domain = exactly the queried range (null for calendar buckets: one slot per bar).
   const domain = useMemo(() => histogramDomain(timeRange, calendarBuckets), [timeRange, calendarBuckets]);
   const svgRef = useRef<SVGSVGElement>(null);
@@ -252,7 +267,7 @@ export function VolumeHistogram({
   const plotHeight = Math.max(0, svgHeight - TOP_HEADROOM);
 
   const { bars, maxTotal, allLevels, colorMap } = useMemo(() => {
-    if (!data.length) {
+    if (!data.length || stale) {
       return { bars: [], maxTotal: 0, allLevels: [] as string[], colorMap: {} as Record<string, string> };
     }
 
@@ -323,7 +338,7 @@ export function VolumeHistogram({
     }
 
     return { bars, maxTotal, allLevels, colorMap };
-  }, [data, colorMode]);
+  }, [data, colorMode, stale]);
 
   const visibleLevels = useMemo(() => allLevels.filter((l) => !hiddenLevels.has(l)), [allLevels, hiddenLevels]);
 
@@ -406,6 +421,9 @@ export function VolumeHistogram({
   // buckets (week/month/year) fall back to labelling every k-th bar by its date.
   // Computed before the early return below so hook order stays stable across renders.
   const xTicks = useMemo<AxisTick[]>(() => {
+    if (domain && stale) {
+      return timeTicks(domain.t0, domain.t1, containerWidth, timeZone);
+    }
     if (bars.length === 0) {
       return [];
     }
@@ -429,7 +447,7 @@ export function VolumeHistogram({
       });
     }
     return ticks;
-  }, [bars, containerWidth, bucketMs, calendarBuckets, timeZone, domain]);
+  }, [bars, containerWidth, bucketMs, calendarBuckets, timeZone, domain, stale]);
   const axisBand = xTicks.some((t) => t.subLabel) ? X_AXIS_BAND_TWO_LINES : X_AXIS_BAND;
 
   // A hovered bucket index is only meaningful against the `bars` array it was computed from.
@@ -737,7 +755,7 @@ export function VolumeHistogram({
             const partial = isPartialBar(i);
 
             return (
-              <g key={d.time} opacity={partial ? 0.45 : undefined}>
+              <g key={d.time} data-testid="histogram-bar" opacity={partial ? 0.45 : undefined}>
                 {visibleLevels.map((level) => {
                   const count = d.levels[level] ?? 0;
                   if (!count) {
