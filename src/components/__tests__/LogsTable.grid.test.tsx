@@ -33,8 +33,49 @@ function setup(extra: Partial<React.ComponentProps<typeof LogsTable>> = {}) {
 describe('no mapped columns (no-time data view)', () => {
   it('shows a Summary column with every field instead of blank rows', () => {
     render(<LogsTable rows={[{ a: 'one', b: 2, __hidden: 'x', c: '' }]} loading={false} columns={[]} onRowClick={jest.fn()} />);
-    expect(screen.getByText('Summary')).toBeTruthy();
-    expect(screen.getByText('a: one b: 2')).toBeTruthy();
+    expect(screen.getByText('Document')).toBeTruthy();
+    const fields = screen.getAllByTestId('doc-field').map((e) => e.textContent);
+    expect(fields).toEqual(['a:', 'b:']);
+    expect(screen.getByText('one')).toBeTruthy();
+    expect(screen.getByText('2')).toBeTruthy();
+  });
+});
+
+describe('Document column', () => {
+  const doc = { id: '__document', key: '__document', sqlExpr: '', displayName: 'Document', type: 'text' as const, isCore: false };
+  const long = 'x'.repeat(500);
+  const rows = [{ a: 'one', m: { k: 'v' }, long, __part: 'p', empty: '' }];
+
+  it('renders badges, JSON for maps, cuts long values and hides internal aliases', () => {
+    render(<LogsTable rows={rows} loading={false} columns={[doc]} onRowClick={jest.fn()} />);
+    expect(screen.getAllByTestId('doc-field').map((e) => e.textContent)).toEqual(['a:', 'm:', 'long:']);
+    expect(screen.getByText('{"k":"v"}')).toBeTruthy();
+    expect(screen.queryByText('x'.repeat(500))).toBeNull();
+    expect(screen.getByText('x'.repeat(200) + '…')).toBeTruthy();
+  });
+
+  it('marks search matches inside values', () => {
+    render(<LogsTable rows={rows} loading={false} columns={[doc]} onRowClick={jest.fn()} highlighterFor={() => /one/gi} />);
+    expect(screen.getByTestId('match-highlight').textContent).toBe('one');
+  });
+
+  it('header menu adds it only while absent, and removes it', () => {
+    const onAddDocument = jest.fn();
+    const onRemoveColumn = jest.fn();
+    const base = { id: 'ts', key: 'ts', sqlExpr: 'ts', displayName: 'T', type: 'string' as const, isCore: false };
+    const { rerender } = render(
+      <LogsTable rows={rows} loading={false} columns={[base]} onRowClick={jest.fn()} onAddDocument={onAddDocument} onRemoveColumn={onRemoveColumn} />
+    );
+    fireEvent.click(document.querySelector('[data-col-menu="ts"]')!);
+    fireEvent.click(screen.getByText('Add Document column'));
+    expect(onAddDocument).toHaveBeenCalled();
+    rerender(
+      <LogsTable rows={rows} loading={false} columns={[base, doc]} onRowClick={jest.fn()} onAddDocument={onAddDocument} onRemoveColumn={onRemoveColumn} />
+    );
+    fireEvent.click(document.querySelector('[data-col-menu="__document"]')!);
+    expect(screen.queryByText('Add Document column')).toBeNull();
+    fireEvent.click(screen.getByText('Remove column'));
+    expect(onRemoveColumn).toHaveBeenCalledWith(expect.objectContaining({ id: '__document' }));
   });
 });
 

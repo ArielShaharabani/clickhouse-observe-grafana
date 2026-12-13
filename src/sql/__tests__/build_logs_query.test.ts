@@ -35,6 +35,18 @@ const arbitraryConfig: SourceConfig = {
   },
 };
 
+describe('Document column in the grid projection', () => {
+  const docCol = { id: '__document', key: '__document', sqlExpr: '', displayName: 'Document', type: 'text' as const, isCore: false };
+  it('adds * (and keeps the core aliases) only while the Document column is selected', () => {
+    const withDoc = buildLogsQuery(otelConfig, { ...DEFAULT_LOGS_QUERY_STATE, columns: [docCol] }, undefined, { projection: 'grid' });
+    expect(withDoc).toMatch(/^SELECT \*, /);
+    expect(withDoc).toContain(`AS ${CORE_ALIAS.timestamp}`);
+    expect(withDoc).not.toContain('__document');
+    const without = buildLogsQuery(otelConfig, DEFAULT_LOGS_QUERY_STATE, undefined, { projection: 'grid' });
+    expect(without).not.toMatch(/SELECT \*/);
+  });
+});
+
 describe('buildLogsQuery core SELECT list — grid projection (still aliased, no `*` to fall back on)', () => {
   it('emits all four optional aliases (under CORE_ALIAS names) when fully mapped (OTel)', () => {
     const sql = buildLogsQuery(otelConfig, DEFAULT_LOGS_QUERY_STATE, undefined, { projection: 'grid' });

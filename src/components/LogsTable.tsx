@@ -4,7 +4,7 @@ import { copyToClipboard, valueActions } from '../actions/registry';
 import { ActionIconButton } from '../actions/ActionIconButton';
 import { CellExpandPopover } from './CellExpandPopover';
 import { ColumnHeaderMenu, ColumnMenuItem } from './ColumnHeaderMenu';
-import { MAX_COLUMN_WIDTH, MIN_COLUMN_WIDTH } from '../data/columns';
+import { DOCUMENT_COLUMN, documentEntries, isDocumentColumn, MAX_COLUMN_WIDTH, MIN_COLUMN_WIDTH } from '../data/columns';
 import { DEFAULT_GRID_DISPLAY, GridDisplay } from './GridDisplayOptions';
 import { css, cx } from '@emotion/css';
 import { GrafanaTheme2, DateTime, toUtc } from '@grafana/data';
@@ -25,6 +25,9 @@ interface LogsTableProps {
    *  hide the handles. */
   onResizeColumn?: (id: string, width: number | undefined) => void;
   onRemoveColumn?: (col: SelectedColumn) => void;
+  /** Header menu "Add Document column" (every field of the row, like Kibana's Document column);
+   *  shown while no Document column is in `columns`. Omit to hide the item. */
+  onAddDocument?: () => void;
   onMoveColumn?: (id: string, direction: 'left' | 'right') => void;
   /** Drag-and-drop reorder: fired on drop with the dragged column's id and the id of the column
    *  it was dropped on. Omit to disable dragging (columns fall back to the move-left/right
@@ -136,21 +139,14 @@ function highlighted(
 
 const upper = (s: string) => s.toUpperCase();
 
-/**
- * A data view with no mapped columns (e.g. no time field) has nothing to show by default: the grid
- * would be blank until a column is added. Kibana shows a "Summary" column with every field, so
- * this does too. The rows already carry every field (the grid query falls back to SELECT *).
- */
-const SUMMARY_COLUMN: SelectedColumn = {
-  id: '__summary',
-  key: '__summary',
-  sqlExpr: '',
-  displayName: 'Summary',
-  type: 'text',
-  isCore: true,
-};
+/** The Document column stands in when nothing else is selected (a data view with no mapped
+ *  columns has nothing to show by default; Kibana does the same). It is also an ordinary column
+ *  the user can add / remove (column header menu). The rows carry every field: the grid query
+ *  adds `*` while the column is selected (buildLogsQuery) or falls back to it. */
+const SUMMARY_COLUMN = DOCUMENT_COLUMN;
 
-/** `key: value` for every non-empty field of the row (internal `__` aliases left out). */
+/** `key: value` for every non-empty field of the row (internal `__` aliases left out), values
+ *  uncut: what the expand popover and "Copy column" use. */
 export function summarizeRow(row: LogRow): string {
   const parts: string[] = [];
   for (const [k, v] of Object.entries(row)) {
@@ -162,9 +158,30 @@ export function summarizeRow(row: LogRow): string {
   return parts.join('  ');
 }
 
-const cellRaw = (col: SelectedColumn, row: LogRow): unknown => (col === SUMMARY_COLUMN ? summarizeRow(row) : row[col.key]);
+const cellRaw = (col: SelectedColumn, row: LogRow): unknown => (isDocumentColumn(col) ? summarizeRow(row) : row[col.key]);
 
-function renderCell(col: SelectedColumn, row: LogRow, matcher: RegExp | null | undefined, markClass: string): React.ReactNode {
+/** Document cell: each field as a name badge plus its (cut) value, search matches marked. */
+function renderDocument(row: LogRow, matcher: RegExp | null | undefined, markClass: string, badgeClass: string): React.ReactNode {
+  return documentEntries(row).map(([k, v]) => (
+    <React.Fragment key={k}>
+      <span className={badgeClass} data-testid="doc-field">
+        {k}:
+      </span>{' '}
+      <span>{highlighted(v, matcher, markClass)}</span>{' '}
+    </React.Fragment>
+  ));
+}
+
+function renderCell(
+  col: SelectedColumn,
+  row: LogRow,
+  matcher: RegExp | null | undefined,
+  markClass: string,
+  badgeClass: string
+): React.ReactNode {
+  if (isDocumentColumn(col)) {
+    return renderDocument(row, matcher, markClass, badgeClass);
+  }
   const raw = cellRaw(col, row);
   if (col.type === 'time') {
     return String(formatTimestamp(raw));
@@ -188,6 +205,7 @@ export function LogsTable({
   onSort,
   onResizeColumn,
   onRemoveColumn,
+  onAddDocument,
   onMoveColumn,
   onMoveColumnTo,
   selectedRow,
@@ -210,7 +228,7 @@ export function LogsTable({
   const styles = useStyles2(getStyles);
   // One compiled matcher per column, not per cell per render (the grid re-renders on hover).
   const matchers = useMemo(
-    () => new Map(columns.map((c) => [c.id, highlighterFor && c !== SUMMARY_COLUMN ? highlighterFor(c) : null])),
+    () => new Map(columns.map((c) => [c.id, highlighterFor ? highlighterFor(c) : null])),
     [columns, highlighterFor]
   );
   // Roving keyboard focus on one cell (row index within this page, column index), independent of
@@ -478,13 +496,13 @@ export function LogsTable({
     setLiveWidth(null);
     onResizeColumn?.(r.id, r.width);
   };
-  const hasMenu = Boolean(onSort || onMoveColumn || onRemoveColumn);
+  const hasMenu = Boolean(onSort || onMoveColumn || onRemoveColumn || onAddDocument);
   const menuCol = menu ? columns.find((c) => c.id === menu.colId) : undefined;
   const menuItems = (col: SelectedColumn): ColumnMenuItem[] => {
     const idx = columns.findIndex((c) => c.id === col.id);
     const sorted = sort?.col === col.key ? sort.dir : undefined;
     const items: ColumnMenuItem[] = [];
-    if (onSort && col !== SUMMARY_COLUMN) {
+    if (onSort && !isDocumentColumn(col)) {
       items.push(
         { id: 'asc', label: 'Sort ascending', icon: 'arrow-up', active: sorted === 'asc', run: () => onSort(col.key, 'asc') },
         { id: 'desc', label: 'Sort descending', icon: 'arrow-down', active: sorted === 'desc', run: () => onSort(col.key, 'desc') }
@@ -507,6 +525,9 @@ export function LogsTable({
         icon: 'copy',
         run: () => void copyToClipboard(rows.map((r) => cellTextValue(cellRaw(col, r))).join('\n')),
       });
+    }
+    if (onAddDocument && !columns.some(isDocumentColumn)) {
+      items.push({ id: 'add-document', label: 'Add Document column', icon: 'file-alt', run: onAddDocument });
     }
     if (onRemoveColumn && !col.isCore) {
       items.push({ id: 'remove', label: 'Remove column', icon: 'times', run: () => onRemoveColumn(col) });
@@ -749,7 +770,7 @@ export function LogsTable({
                       !col.sqlExpr.includes('[') &&
                       !col.sqlExpr.includes('.');
                     const filterable =
-                      onAddFilter && col !== SUMMARY_COLUMN && rawValue !== null && rawValue !== undefined && !isRawContainer &&
+                      onAddFilter && !isDocumentColumn(col) && rawValue !== null && rawValue !== undefined && !isRawContainer &&
                       (timeFilterable || col.type !== 'time');
                     const expandable = cellTextValue(rawValue) !== '';
                     return (
@@ -811,7 +832,7 @@ export function LogsTable({
                             ...contentWidthStyle(col),
                           }}
                         >
-                          {renderCell(col, row, matchers.get(col.id), styles.matchHighlight)}
+                          {renderCell(col, row, matchers.get(col.id), styles.matchHighlight, styles.docField)}
                         </span>
                         {isExpanded && (
                           <CellExpandPopover
@@ -894,6 +915,14 @@ const getStyles = (theme: GrafanaTheme2) => ({
     padding: 0,
     borderRadius: theme.shape.radius.default,
     boxShadow: `0 0 0 1px ${theme.colors.warning.border}`,
+  }),
+  /** Field name in the Document column (Kibana's highlighted field badge). */
+  docField: css({
+    background: theme.colors.background.secondary,
+    color: theme.colors.text.secondary,
+    fontWeight: theme.typography.fontWeightMedium,
+    padding: '0 4px',
+    borderRadius: theme.shape.radius.default,
   }),
   tableWrapper: css`
     overflow-x: auto;

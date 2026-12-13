@@ -61,7 +61,7 @@ import { compileColumnHighlighter, extractHighlightTerms } from '../sql/kql/high
 import { errMsg } from '../errMsg';
 import { useAvailableHeight } from '../utils/useAvailableHeight';
 import { lensContextFor, lensFieldOf, lensForField, lensForHistogram, visualizeUrl } from '../lens/handoff';
-import { defaultColumns, sanitizeColumns, stripColumnWidths } from '../data/columns';
+import { defaultColumns, DOCUMENT_COLUMN, isDocumentColumn, sanitizeColumns, stripColumnWidths } from '../data/columns';
 // Re-exported for existing importers (tests).
 type ResultsTab = 'documents' | 'fieldStats';
 const RESULTS_TABS: Array<{ label: string; value: ResultsTab }> = [
@@ -1348,7 +1348,11 @@ export function LogsExplorer({ tabId, tabStrip, onTitle }: LogsExplorerProps = {
     [queryState.search, queryState.filters, queryState.useRawSql, config, fieldIndex]
   );
   const highlighterFor = useCallback(
-    (col: SelectedColumn) => compileColumnHighlighter(highlightTerms, col, config.columns.body),
+    (col: SelectedColumn) =>
+      // The Document column shows every field: a match on any field's term is marked.
+      isDocumentColumn(col)
+        ? compileColumnHighlighter(highlightTerms.map((t) => ({ ...t, sqlExprs: [''] })), DOCUMENT_COLUMN, '')
+        : compileColumnHighlighter(highlightTerms, col, config.columns.body),
     [highlightTerms, config.columns.body]
   );
 
@@ -1966,6 +1970,7 @@ export function LogsExplorer({ tabId, tabStrip, onTitle }: LogsExplorerProps = {
                     onSort={(col, dir) => dispatch({ type: 'SET_SORT', col, dir })}
                     onResizeColumn={(id, width) => dispatch({ type: 'SET_COLUMN_WIDTH', id, width, columns: effectiveColumns })}
                     onRemoveColumn={(col) => dispatch({ type: 'REMOVE_COLUMN', id: col.id, columns: effectiveColumns })}
+                    onAddDocument={() => dispatch({ type: 'ADD_COLUMN', col: DOCUMENT_COLUMN, columns: effectiveColumns })}
                     onMoveColumn={(id, direction) => dispatch({ type: 'REORDER_COLUMN', id, direction, columns: effectiveColumns })}
                     onMoveColumnTo={(id, targetId) => dispatch({ type: 'MOVE_COLUMN_TO', id, targetId, columns: effectiveColumns })}
                     selectedRow={selectedRow}
