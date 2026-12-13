@@ -39,3 +39,14 @@ Read bytes are essentially equal (e.g. 50m: 768 MiB vs 764 MiB); the extra cost 
 ## Deferred
 - Per-field highlight of the searched field only (all fields are matched now).
 - Making Document the default column set (Kibana does when no columns are selected); here it is opt-in via the menu except for data views without mapped columns.
+
+## Scaling (perf_logs_50m, 11.4 GiB uncompressed / 1.55 GiB compressed, measured with clickhouse-client, system.query_log)
+`EXPLAIN PLAN` of `SELECT *, aliases ... ORDER BY Timestamp DESC LIMIT 100` shows `JoinLazyColumnsStep` + `LazilyReadFromMergeTree`: ClickHouse (26.3, `query_plan_optimize_lazy_materialization=1`, applies while LIMIT <= `query_plan_max_limit_for_lazy_materialization` = 10000) reads only the sort/filter columns for the whole range, then the remaining columns just for the LIMITed rows' granules. So `*` does NOT read every column over the time range (that would be 11.4 GiB; measured 768 MiB, same as the selected-columns query).
+
+| window on 50m, LIMIT 100 | Doc ms / rows read / bytes / mem | Sel ms / rows read / bytes / mem |
+|---|---|---|
+| full 7 days | 103 / 50.0M / 768 MiB / 22 MiB | 86 / 50.0M / 764 MiB / 1.8 MiB |
+| last day | 41 / 21.5M / 223 MiB / 23 MiB | 18 / 7.2M / 110 MiB / 0.5 MiB |
+| last hour | 24 / 17.1M / 138 MiB / 21 MiB | 7 / 0.66M / 8.7 MiB / 0.3 MiB |
+
+Caveat for billion-row tables: on narrow windows the Document query reads more rows/bytes than the narrow query (the lazy second stage fetches granules of the 100 winners, which are spread across parts because the sort key starts with ServiceName), i.e. a cost that grows with the number of parts/granules touched, not with the window size. Absolute cost stayed 20-100 ms here. Guard: the grid page size must stay <= 10000 for lazy materialization (the page sizes in the UI are far below). Not measured on billion rows; the Document column is opt-in so the default query is unaffected.
