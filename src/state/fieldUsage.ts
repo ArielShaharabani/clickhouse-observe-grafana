@@ -51,3 +51,70 @@ export function popularFieldIds(
     .slice(0, limit)
     .map(([id]) => id);
 }
+
+/** Fields pinned by hand into "Popular fields". Same scope as the usage counts (per viewer and
+ *  table, localStorage); pinned ids are listed first and never count against the automatic cap. */
+const PINS_KEY = 'clickhouse-observe.fieldPins';
+const MAX_PINS = 50;
+const MAX_ID_LEN = 300;
+
+/** Untrusted storage: keep only a bounded, de-duplicated list of short strings. */
+export function cleanPins(raw: unknown): string[] {
+  if (!Array.isArray(raw)) {
+    return [];
+  }
+  const out: string[] = [];
+  for (const v of raw) {
+    if (typeof v === 'string' && v.length > 0 && v.length <= MAX_ID_LEN && !out.includes(v)) {
+      out.push(v);
+    }
+    if (out.length >= MAX_PINS) {
+      break;
+    }
+  }
+  return out;
+}
+
+function readPinStore(): Record<string, unknown> {
+  try {
+    const raw = JSON.parse(localStorage.getItem(PINS_KEY) ?? '{}');
+    return raw && typeof raw === 'object' && !Array.isArray(raw) ? raw : {};
+  } catch {
+    return {};
+  }
+}
+
+/** Pinned field ids for one table (`database.table`), in pin order. */
+export function loadFieldPins(table: string): string[] {
+  const store = readPinStore();
+  return Object.prototype.hasOwnProperty.call(store, table) ? cleanPins(store[table]) : [];
+}
+
+/** Pins or unpins a field and returns the table's updated pins. `base` is the caller's in-memory
+ *  list, so pinning still works for the page view when storage is blocked. */
+export function toggleFieldPin(table: string, fieldId: string, base?: string[]): string[] {
+  const store = readPinStore();
+  const current = cleanPins(base ?? store[table]);
+  const next = current.includes(fieldId) ? current.filter((id) => id !== fieldId) : cleanPins([...current, fieldId]);
+  store[table] = next;
+  try {
+    localStorage.setItem(PINS_KEY, JSON.stringify(store));
+  } catch {
+    // Storage blocked — the pin still applies for this page view.
+  }
+  return next;
+}
+
+/** Popular ids: pinned first (pin order, only ids `eligible` accepts), then the most-used others
+ *  up to `limit` — pins never take an automatic slot. */
+export function popularWithPins(
+  counts: Record<string, number>,
+  pins: string[],
+  limit = 5,
+  eligible: (id: string) => boolean = () => true
+): { ids: string[]; pinned: Set<string> } {
+  const pinnedIds = pins.filter(eligible);
+  const pinned = new Set(pinnedIds);
+  const auto = popularFieldIds(counts, limit, (id) => eligible(id) && !pinned.has(id));
+  return { ids: [...pinnedIds, ...auto], pinned };
+}

@@ -358,6 +358,40 @@ describe('field list entry for a field a core column already shows', () => {
   });
 });
 
+describe('R12-PIN pin action on a field row', () => {
+  const svc: FieldModel = { id: 'col:ServiceName', name: 'ServiceName', displayName: 'ServiceName', sqlExpr: 'ServiceName', type: 'string', source: 'column' };
+  const renderItem = (pinned: boolean, onTogglePin = jest.fn()) => {
+    render(
+      withProviders(
+        <FieldItem
+          field={svc}
+          isSelected={false}
+          queryState={DEFAULT_LOGS_QUERY_STATE}
+          timeRange={timeRange}
+          onToggleColumn={jest.fn()}
+          onAddFilter={jest.fn()}
+          pinnedIds={new Set(pinned ? [svc.id] : [])}
+          onTogglePin={onTogglePin}
+        />
+      )
+    );
+    return onTogglePin;
+  };
+
+  it('offers to add an unpinned field to popular fields', () => {
+    const onTogglePin = renderItem(false);
+    fireEvent.click(screen.getByRole('button', { name: 'Add ServiceName to popular fields' }));
+    expect(onTogglePin).toHaveBeenCalledWith(svc);
+    expect(screen.queryByLabelText('Pinned to popular fields')).toBeNull();
+  });
+
+  it('marks a pinned field and offers to remove it', () => {
+    renderItem(true);
+    expect(screen.getByLabelText('Pinned to popular fields')).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Remove ServiceName from popular fields' })).toHaveAttribute('aria-pressed', 'true');
+  });
+});
+
 // Silence act() warnings from the async popover load finishing after a test ends.
 afterEach(async () => {
   await act(async () => {});
