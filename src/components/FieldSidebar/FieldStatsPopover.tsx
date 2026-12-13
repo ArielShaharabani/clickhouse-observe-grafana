@@ -85,6 +85,8 @@ interface FieldStatsPopoverProps {
   onVisualize?: (field: FieldModel) => void;
   /** A drilled Map key: back to the key list of `label` (rendered inside the panel). */
   back?: { label: string; onBack: () => void };
+  /** Pin to / unpin from "Popular fields"; `locked` = pinned by the admin (shown, not toggleable). */
+  pin?: { pinned: boolean; locked: boolean; onToggle: () => void };
 }
 
 export function FieldStatsPopover({
@@ -97,6 +99,7 @@ export function FieldStatsPopover({
   onSetBreakdown,
   onVisualize,
   back,
+  pin,
 }: FieldStatsPopoverProps) {
   const styles = useStyles2(getStyles);
   const theme = useTheme2();
@@ -322,6 +325,25 @@ export function FieldStatsPopover({
         {headerActions.map((a) => (
           <ActionIconButton key={a.id} action={a} />
         ))}
+        {pin && (
+          <button
+            type="button"
+            className={`${styles.colBtn} ${pin.pinned ? styles.colBtnActive : ''}`}
+            onClick={pin.onToggle}
+            disabled={pin.locked}
+            aria-pressed={pin.pinned}
+            aria-label={
+              pin.locked
+                ? `${field.displayName} is pinned by admin`
+                : pin.pinned
+                  ? `Unpin ${field.displayName} from popular fields`
+                  : `Pin ${field.displayName} to popular fields`
+            }
+            title={pin.locked ? 'Pinned by admin' : pin.pinned ? 'Unpin from popular fields' : 'Pin to popular fields'}
+          >
+            <Icon name={pin.locked ? 'lock' : 'gf-pin'} size="sm" />
+          </button>
+        )}
         <button
           className={`${styles.colBtn} ${isSelected ? styles.colBtnActive : ''}`}
           onClick={onAddColumn}

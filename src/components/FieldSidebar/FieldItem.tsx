@@ -1,4 +1,4 @@
-import React, { useMemo, useRef, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { css } from '@emotion/css';
 import { GrafanaTheme2, TimeRange } from '@grafana/data';
 import { Icon, useStyles2, useTheme2, Portal } from '@grafana/ui';
@@ -25,7 +25,12 @@ interface FieldItemProps {
   coreShownAs?: Map<string, string>;
   /** Ids pinned into "Popular fields" by hand, and the toggle (omitted: no pin action). */
   pinnedIds?: Set<string>;
-  onTogglePin?: (field: FieldModel) => void;
+  /** Ids pinned by the admin in the data view config: always listed first, locked for the user. */
+  adminPinnedIds?: Set<string>;
+  /** `viaKeyboard`: the toggle was activated from the keyboard (focus follows the row). */
+  onTogglePin?: (field: FieldModel, viaKeyboard: boolean) => void;
+  /** The pointer left the row (or its popover closed): a held pin move may now happen. */
+  onRowRelease?: (fieldId: string) => void;
 }
 
 export function FieldItem({
@@ -39,9 +44,12 @@ export function FieldItem({
   onVisualize,
   coreShownAs,
   pinnedIds,
+  adminPinnedIds,
   onTogglePin,
+  onRowRelease,
 }: FieldItemProps) {
-  const isPinned = !!pinnedIds?.has(field.id);
+  const isLocked = !!adminPinnedIds?.has(field.id);
+  const isPinned = isLocked || !!pinnedIds?.has(field.id);
   // e.g. the Body field while the core "Message" column shows Body: adding it would duplicate it.
   const shownAs = isSelected ? undefined : coreShownAs?.get(field.sqlExpr);
   const styles = useStyles2(getStyles);
@@ -101,6 +109,13 @@ export function FieldItem({
     [onSetBreakdown]
   );
 
+  // A pin toggled from the popover keeps the row where it is until the popover closes.
+  useEffect(() => {
+    if (!popoverOpen) {
+      onRowRelease?.(field.id);
+    }
+  }, [popoverOpen, onRowRelease, field.id]);
+
   const existsActions = useMemo(
     () => fieldActions({ field: field.sqlExpr }, { addFilter: onAddFilter, copyText: copyToClipboard }),
     [field.sqlExpr, onAddFilter]
@@ -113,6 +128,7 @@ export function FieldItem({
         className={`${styles.row} field-item-row ${isSelected ? styles.rowSelected : ''}`}
         title={field.sqlExpr}
         onClick={openPopover}
+        onMouseLeave={() => onRowRelease?.(field.id)}
         draggable
         onDragStart={(e) => {
           e.dataTransfer.setData(FIELD_DRAG_MIME, field.id);
@@ -127,11 +143,6 @@ export function FieldItem({
           style={{ color: fieldTypeColor(theme, field.type) }}
           title={typeTooltip}
         />
-        {isPinned && (
-          <span className={styles.pinMark} role="img" aria-label="Pinned to popular fields" title="Pinned to popular fields">
-            <Icon name="gf-pin" size="xs" />
-          </span>
-        )}
         {/* SHARED-A11Y-01: the keyboard way into the field popover (a click bubbles to the row). */}
         <button
           ref={previewRef}
@@ -145,20 +156,6 @@ export function FieldItem({
           {field.displayName}
         </button>
         <div className={`${styles.actions} field-item-actions`}>
-          {onTogglePin && (
-            <button
-              className={`${styles.actionBtn} ${isPinned ? styles.actionBtnActive : ''}`}
-              title={isPinned ? 'Remove from popular fields' : 'Add to popular fields'}
-              aria-label={isPinned ? `Remove ${field.displayName} from popular fields` : `Add ${field.displayName} to popular fields`}
-              aria-pressed={isPinned}
-              onClick={(e) => {
-                e.stopPropagation();
-                onTogglePin(field);
-              }}
-            >
-              <Icon name="gf-pin" size="xs" />
-            </button>
-          )}
           {existsActions.map((a) => (
             <button
               key={a.id}
@@ -193,6 +190,38 @@ export function FieldItem({
             </button>
           )}
         </div>
+        {/* Fixed pin slot (always reserved, so nothing shifts): the mark while pinned, the toggle in
+            the same place on hover / focus. Admin pins show a lock and cannot be toggled. */}
+        <span className={styles.pinSlot}>
+          {isLocked ? (
+            <span
+              className={`${styles.pinBtn} ${styles.pinBtnOn}`}
+              role="img"
+              aria-label={`${field.displayName} is pinned by admin`}
+              title="Pinned by admin"
+              data-pin-for={field.id}
+            >
+              <Icon name="lock" size="xs" />
+            </span>
+          ) : (
+            onTogglePin && (
+              <button
+                type="button"
+                className={`${styles.pinBtn} ${isPinned ? styles.pinBtnOn : ''} field-item-pin`}
+                title={isPinned ? 'Remove from popular fields' : 'Add to popular fields'}
+                aria-label={isPinned ? `Remove ${field.displayName} from popular fields` : `Add ${field.displayName} to popular fields`}
+                aria-pressed={isPinned}
+                data-pin-for={field.id}
+                onClick={(e) => {
+                  e.stopPropagation();
+                  onTogglePin(field, e.detail === 0);
+                }}
+              >
+                <Icon name="gf-pin" size="xs" />
+              </button>
+            )
+          )}
+        </span>
       </div>
 
       {popoverOpen && (
@@ -249,6 +278,7 @@ export function FieldItem({
               {!isKeyBrowsable && (
                 <FieldStatsPopover
                   field={field}
+                  pin={onTogglePin ? { pinned: isPinned, locked: isLocked, onToggle: () => onTogglePin(field, false) } : undefined}
                   queryState={queryState}
                   timeRange={timeRange}
                   isSelected={isSelected}
@@ -327,23 +357,50 @@ const getStyles = (theme: GrafanaTheme2) => ({
       opacity: 1;
       pointer-events: auto;
     }
-    /* Only shrink the name's available width (earlier ellipsis) while the actions are actually
-     * revealed — the previous fixed-width flex sibling reserved this room on every row, all the
-     * time; this claims it only on hover, and via padding (which text-overflow respects) rather
-     * than the actions overlapping the text on top of it. */
+    /* No layout shift on hover: the name keeps its width and the revealed actions sit over its tail,
+     * which fades out under them (a mask, so no background colour has to match the row). */
     &:hover .field-item-name,
     &:focus-within .field-item-name {
-      padding-right: 96px;
+      -webkit-mask-image: linear-gradient(to right, #000 calc(100% - 104px), transparent calc(100% - 84px));
+      mask-image: linear-gradient(to right, #000 calc(100% - 104px), transparent calc(100% - 84px));
+    }
+    &:hover .field-item-pin,
+    & .field-item-pin:focus-visible {
+      opacity: 1;
     }
   `,
   rowSelected: css`
     background: ${theme.colors.action.selected};
   `,
-  pinMark: css`
-    flex-shrink: 0;
+  pinSlot: css`
+    flex: 0 0 22px;
+    width: 22px;
+    height: 22px;
     display: flex;
+    align-items: center;
+    justify-content: center;
+  `,
+  pinBtn: css`
+    width: 22px;
+    height: 22px;
+    padding: 0;
+    border: none;
+    background: transparent;
+    border-radius: ${theme.shape.radius.default};
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    cursor: pointer;
+    color: ${theme.colors.text.secondary};
+    opacity: 0;
+    &:hover {
+      background: ${theme.colors.action.focus};
+      color: ${theme.colors.text.primary};
+    }
+  `,
+  pinBtnOn: css`
+    opacity: 1;
     color: ${theme.colors.primary.text};
-    order: 3;
   `,
   typeIcon: css`
     flex-shrink: 0;
@@ -356,7 +413,6 @@ const getStyles = (theme: GrafanaTheme2) => ({
     text-overflow: ellipsis;
     white-space: nowrap;
     font-family: ${theme.typography.fontFamilyMonospace};
-    transition: padding-right 0.1s;
   `,
   // Absolutely positioned (not a flex sibling of .name) so it doesn't permanently reserve layout
   // width on every row — that reserved-but-invisible space was silently stealing room from the
@@ -366,7 +422,7 @@ const getStyles = (theme: GrafanaTheme2) => ({
   actions: css`
     position: absolute;
     top: 50%;
-    right: ${theme.spacing(0.75)};
+    right: calc(${theme.spacing(0.75)} + 24px); /* left of the pin slot */
     transform: translateY(-50%);
     display: flex;
     gap: 2px;

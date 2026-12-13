@@ -105,6 +105,11 @@ export function toggleFieldPin(table: string, fieldId: string, base?: string[]):
   return next;
 }
 
+/** Admin pins first (they are locked), then the viewer's own pins in the order they were pinned. */
+export function mergePins(admin: string[], personal: string[]): string[] {
+  return cleanPins([...admin, ...personal]);
+}
+
 /** Popular ids: pinned first (pin order, only ids `eligible` accepts), then the most-used others
  *  up to `limit` — pins never take an automatic slot. */
 export function popularWithPins(
