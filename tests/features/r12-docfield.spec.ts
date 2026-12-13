@@ -1,7 +1,7 @@
 import { expect } from '@grafana/plugin-e2e';
 import type { Page } from '@playwright/test';
 import { test } from '../fixtures';
-import { LogsPage } from '../pages/LogsPage';
+import { LogsPage, NO_DOCUMENT_COLS } from '../pages/LogsPage';
 import { FIXTURE } from '../fixture';
 
 // R12-DOCFIELD: Kibana's Document column — every field of the row as `field: value` pairs
@@ -14,9 +14,9 @@ async function openHeaderMenu(page: Page, logs: LogsPage, name: string) {
   return page.getByRole('menu', { name: `Column actions: ${name}` });
 }
 
-test('Document column: add from the header menu, shows every field, remove brings the defaults back', async ({ page }) => {
+test('Document column: add from the header menu, shows every field, remove it again', async ({ page }) => {
   const logs = new LogsPage(page);
-  await logs.open();
+  await logs.open({ cols: NO_DOCUMENT_COLS });
   await logs.expectRowCount(FIXTURE.counts.total);
   await expect(header(logs, 'Document')).toHaveCount(0);
 
@@ -41,7 +41,7 @@ test('Document column: add from the header menu, shows every field, remove bring
 
 test('Document column keeps the expand-row detail', async ({ page }) => {
   const logs = new LogsPage(page);
-  await logs.open();
+  await logs.open({ cols: NO_DOCUMENT_COLS });
   await logs.expectRowCount(FIXTURE.counts.total);
   const menu = await openHeaderMenu(page, logs, 'Message');
   await menu.getByRole('menuitem', { name: 'Add Document column' }).click();

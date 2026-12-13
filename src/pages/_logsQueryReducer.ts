@@ -6,7 +6,7 @@
  */
 import { FilterPill, LogsQueryState, SelectedColumn } from '../types';
 import { addFilterPill } from '../sql/filters';
-import { clampColumnWidth } from '../data/columns';
+import { clampColumnWidth, isDocumentColumn } from '../data/columns';
 
 export type LogsQueryAction =
   | { type: 'SET_SEARCH'; value: string }
@@ -53,6 +53,11 @@ export function logsQueryReducer(state: LogsQueryState, action: LogsQueryAction)
       }
       const targetIdx = action.targetId ? action.columns.findIndex((c) => c.id === action.targetId) : -1;
       if (targetIdx === -1) {
+        // New fields go before a trailing Document column, which stays last (the default layout).
+        const last = action.columns[action.columns.length - 1];
+        if (last && isDocumentColumn(last) && !isDocumentColumn(action.col)) {
+          return { ...state, columns: [...action.columns.slice(0, -1), action.col, last] };
+        }
         return { ...state, columns: [...action.columns, action.col] };
       }
       const next = [...action.columns];

@@ -16,15 +16,17 @@ test('pin a field into Popular fields and unpin it, remembered across reloads', 
 
   await page.getByRole('region', { name: 'Available fields' }).getByTitle('ServiceName', { exact: true }).hover();
   await page.getByRole('button', { name: 'Add ServiceName to popular fields' }).click();
+  await page.mouse.move(900, 400); // the row stays put until the pointer leaves it
   const popular = page.getByRole('region', { name: 'Popular fields' });
   await expect(popular.getByTitle('ServiceName', { exact: true })).toBeVisible();
-  await expect(popular.getByLabel('Pinned to popular fields')).toBeVisible();
+  await expect(popular.getByRole('button', { name: 'Remove ServiceName from popular fields' })).toHaveAttribute('aria-pressed', 'true');
 
   await page.reload();
   await expect(page.getByRole('region', { name: 'Popular fields' }).getByTitle('ServiceName', { exact: true })).toBeVisible();
 
   await page.getByRole('region', { name: 'Popular fields' }).getByTitle('ServiceName', { exact: true }).hover();
   await page.getByRole('button', { name: 'Remove ServiceName from popular fields' }).click();
+  await page.mouse.move(900, 400);
   await expect(page.getByRole('region', { name: 'Popular fields' })).toHaveCount(0);
 });
 

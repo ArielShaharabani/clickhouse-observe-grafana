@@ -10,6 +10,21 @@ Versions track the plugin's release history. `Unreleased` collects commits not y
 
 ---
 
+## [0.86.0] — 2026-12-13
+
+- Pinning a field no longer overlaps the hover buttons or shifts the row: the pin has its own fixed slot at the row's right edge.
+- Pinning or unpinning with the mouse keeps the row in place until the pointer leaves it; keyboard pinning moves the row and keeps focus on it.
+- Pinned fields are listed in the order they were pinned; Pin / Unpin is also in the field popover.
+- Fields pinned by an admin (data view `popularFields`) are listed first and locked.
+- Unpinning a field that was also auto-promoted by usage now removes it from Popular for the session.
+- Data view editor (Advanced > "Popular fields"): admins pick a fixed, ordered list of fields that Discover always lists first in "Popular fields" for everyone using the view. Saved as `popularFields` in the data view (personal and shared/provisioned).
+- Discover: the Document column is on by default, as the last column after Time, Level, Service, Message (and any pinned columns). Adding fields keeps it (new fields are placed before it); remove it from the header menu or the field list. A link / saved search whose columns omit Document shows none; the default layout adds no `cols` to the URL.
+- Field list: "Document" entry at the top of Selected fields while shown, top of Available fields otherwise, with "Add Document as column" / "Remove Document column" buttons. Header menu "Add Document column" stays (offered only when absent).
+- Expand row: a row loaded with `*` opens the detail drawer instantly from the loaded data (no row-id lookup, no page fetch). Rows without full columns (Document removed, then reloaded) use the existing lookups.
+- CSV export and "Add to dashboard" table ignore the virtual Document column.
+
+---
+
 ## [0.85.0] — 2026-12-13
 
 - Discover field list: every field row has an "Add to popular fields" / "Remove from popular fields" action (pin icon, shown on hover/focus). Pinned fields are listed first under Popular fields with a pin mark, are remembered per browser and table, and do not count against the automatic top-5 cap.

@@ -1,6 +1,6 @@
 import { expect } from '@grafana/plugin-e2e';
 import { test } from '../fixtures';
-import { LogsPage } from '../pages/LogsPage';
+import { LogsPage, NO_DOCUMENT_COLS } from '../pages/LogsPage';
 import { FIXTURE } from '../fixture';
 
 // R11 items 1 and 11 (Discover): the Expand-row control stays reachable at a narrow width, and the
@@ -33,7 +33,7 @@ test('the expand-row button stays visible and clickable at a narrow width, even 
 
 test('the document panel never shows the old blocking spinner for a slow row fetch', async ({ page }) => {
   const logs = new LogsPage(page);
-  await logs.open();
+  await logs.open({ cols: NO_DOCUMENT_COLS });
   await logs.expectRowCount(FIXTURE.counts.total);
   // Hold back the single-row query so the pending state is observable.
   let release: () => void = () => undefined;

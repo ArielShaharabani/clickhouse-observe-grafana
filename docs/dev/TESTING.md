@@ -665,3 +665,16 @@ e2e: r6-view-switch, r6-remove-y, r6-timezone, r6-popovers, r6-panels, disc-nav-
 | --- | --- |
 | jest `src/state/__tests__/fieldUsage.test.ts` (pin toggle, sanitize, blocked storage, cap/ordering) | pass (104 tests across state + FieldSidebar + parityGrid suites) |
 | e2e `tests/features/r12-pin.spec.ts` | not run (coordinator) |
+
+### DOC-DEFAULT (PR 94)
+| Case | Status |
+| --- | --- |
+
+### PIN-CONFIG (PR 94)
+| Case | Status |
+| --- | --- |
+
+### PIN-UX (PR 94)
+| Case | Status |
+| --- | --- |
+

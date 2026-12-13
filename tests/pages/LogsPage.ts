@@ -3,6 +3,11 @@ import { expect } from '@grafana/plugin-e2e';
 import pluginJson from '../../src/plugin.json';
 import { FIXTURE } from '../fixture';
 
+/** `cols` URL param: the default columns without Document (Document is on by default). */
+export const NO_DOCUMENT_COLS = JSON.stringify(
+  ['timestamp', 'severity', 'serviceName', 'body'].map((id) => ({ id, isCore: true }))
+);
+
 /** Page object for the Logs explorer (Discover-equivalent) page. */
 export class LogsPage {
   constructor(readonly page: Page) {}
