@@ -96,7 +96,7 @@ test('header menu: sort with a time tie-break, move, remove, copy name', async (
   await logs.open();
   await logs.expectRowCount(FIXTURE.counts.total);
   let menu = await openHeaderMenu(page, logs, 'Level');
-  await expect(menu.getByRole('menuitem')).toHaveText(['Sort ascending', 'Sort descending', 'Move left', 'Move right', 'Copy name', 'Copy column', 'Add Document column']);
+  await expect(menu.getByRole('menuitem')).toHaveText(['Sort ascending', 'Sort descending', 'Move left', 'Move right', 'Copy name', 'Copy column']);
   await menu.getByRole('menuitem', { name: 'Sort ascending' }).click();
   await expect(logs.grid.getByRole('columnheader', { name: /Level/ })).toHaveAttribute('aria-sort', 'ascending');
   // Ties on Level keep time order, newest first.

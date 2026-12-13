@@ -9,12 +9,12 @@ import { SourceConfigContext } from '../App/App';
 import { loadFieldPins, loadFieldUsage, popularWithPins, recordFieldUse, toggleFieldPin } from '../../state/fieldUsage';
 import { FieldTypeFilter } from './FieldTypeFilter';
 import { useFields } from '../FieldsContext';
-import { FieldItem } from './FieldItem';
+import { DocumentFieldItem, FieldItem } from './FieldItem';
 import { FilterPill, LogsQueryState, SelectedColumn } from '../../types';
 
 // Moved to src/data/columns.ts (shared with the Lens hand-off); re-exported for existing importers.
 export { makeColumnKey, fieldToColumn } from '../../data/columns';
-import { fieldToColumn } from '../../data/columns';
+import { DOCUMENT_COLUMN, fieldToColumn, isDocumentColumn } from '../../data/columns';
 
 interface FieldSidebarProps {
   queryState: LogsQueryState;
@@ -182,6 +182,13 @@ export function FieldSidebar({
     };
   }, [nameMatched, typeFilter, selectedIds, counts, pins]);
 
+  // The virtual Document entry: top of Selected while it is a column, else top of Available. It
+  // follows the name search ("doc") and hides under a type filter (it has no type).
+  const documentShown = queryState.columns.some(isDocumentColumn);
+  const documentListed = typeFilter.size === 0 && 'document'.includes(nameFilter.trim().toLowerCase());
+  const documentRow = (
+    <DocumentFieldItem isSelected={documentShown} onToggle={() => onToggleColumn(DOCUMENT_COLUMN)} />
+  );
   const groupHeader = (g: Group, label: string, n: number, info: string) => (
     <button
       type="button"
@@ -252,9 +259,10 @@ export function FieldSidebar({
         <FieldTypeFilter counts={typeCounts} selected={typeFilter} onChange={setTypeFilter} />
       </div>
 
-      {selected.length > 0 && (
+      {selected.length + (documentShown && documentListed ? 1 : 0) > 0 && (
         <section className={styles.section} aria-label="Selected fields">
-          {groupHeader('selected', 'Selected fields', selected.length, 'Fields shown as table columns')}
+          {groupHeader('selected', 'Selected fields', selected.length + (documentShown && documentListed ? 1 : 0), 'Fields shown as table columns')}
+          {!collapsed.selected && documentShown && documentListed && documentRow}
           {!collapsed.selected && selected.map((f) => <FieldItem key={f.id} field={f} isSelected {...itemProps} />)}
         </section>
       )}
@@ -267,7 +275,8 @@ export function FieldSidebar({
       )}
 
       <section className={styles.availableSection} aria-label="Available fields">
-        {groupHeader('available', 'Available fields', unselected.length, 'All other fields in this table')}
+        {groupHeader('available', 'Available fields', unselected.length + (!documentShown && documentListed ? 1 : 0), 'All other fields in this table')}
+        {!collapsed.available && !documentShown && documentListed && documentRow}
         {loading && fields.length === 0 && <div className={styles.empty}>Loading fields…</div>}
         {!loading && complete === false && (
           <div className={styles.empty} role="status" data-testid="fields-loading-more">
@@ -285,7 +294,7 @@ export function FieldSidebar({
           </div>
         )}
         {!loading && fields.length === 0 && <div className={styles.empty}>No fields discovered yet</div>}
-        {!loading && fields.length > 0 && selected.length + popular.length + unselected.length === 0 && (
+        {!loading && fields.length > 0 && selected.length + popular.length + unselected.length === 0 && !documentListed && (
           <div className={styles.empty}>No fields match</div>
         )}
         <div ref={listScrollRef} className={styles.availableScroll} hidden={collapsed.available}>

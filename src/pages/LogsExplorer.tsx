@@ -62,7 +62,8 @@ import { compileColumnHighlighter, extractHighlightTerms } from '../sql/kql/high
 import { errMsg } from '../errMsg';
 import { useAvailableHeight } from '../utils/useAvailableHeight';
 import { lensContextFor, lensFieldOf, lensForField, lensForHistogram, visualizeUrl } from '../lens/handoff';
-import { defaultColumns, DOCUMENT_COLUMN, isDocumentColumn, sanitizeColumns, stripColumnWidths } from '../data/columns';
+import { defaultGridColumns, DOCUMENT_COLUMN, isDefaultGridLayout, isDocumentColumn, sanitizeColumns, stripColumnWidths } from '../data/columns';
+import { fullRowFromGrid, isFullRow, markFullRows } from '../data/documentRow';
 // Re-exported for existing importers (tests).
 type ResultsTab = 'documents' | 'fieldStats';
 const RESULTS_TABS: Array<{ label: string; value: ResultsTab }> = [
@@ -536,7 +537,7 @@ export function LogsExplorer({ tabId, tabStrip, onTitle }: LogsExplorerProps = {
 
   // Effective columns: use state if set, else derive defaults from config
   const effectiveColumns = useMemo<SelectedColumn[]>(() => {
-    return queryState.columns.length > 0 ? queryState.columns : defaultColumns(config);
+    return queryState.columns.length > 0 ? queryState.columns : defaultGridColumns(config);
   }, [queryState.columns, config]);
   // Column widths are display-only: queries read a width-free copy whose identity changes only
   // when the query-relevant columns do, so resizing a column never re-runs a query.
@@ -660,7 +661,9 @@ export function LogsExplorer({ tabId, tabStrip, onTitle }: LogsExplorerProps = {
       // in this file — encodeLogsState's own `columns.length > 0` guard (urlState.ts) then omits
       // the param entirely, and decodeLogsState leaves it unset on the receiving end, which
       // correctly falls back to that view's own defaultColumns() too.
-      columns: queryState.columns.length > 0 ? effectiveColumns : [],
+      // The default layout (view columns + Document) is also omitted, so default links stay short;
+      // a list without Document is not the default and is written out (the removal persists).
+      columns: queryState.columns.length > 0 && !isDefaultGridLayout(effectiveColumns, config) ? effectiveColumns : [],
       sort: queryState.sort,
       timeRange,
       viewId: activeView?.id,
@@ -813,6 +816,8 @@ export function LogsExplorer({ tabId, tabStrip, onTitle }: LogsExplorerProps = {
         return;
       }
       const out = merged;
+      // The merge copies rows; copies of full rows are full rows.
+      markFullRows(out.filter((_, i) => isFullRow(rowsNow[i])));
       setRows(out);
       last.colIds = new Set([...last.colIds, ...missing.map((c) => c.id)]);
       setSelectedRow((prev) => {
@@ -894,6 +899,9 @@ export function LogsExplorer({ tabId, tabStrip, onTitle }: LogsExplorerProps = {
       // fetchLogs, since the query time above is already covered by its own span — this one starts
       // exactly where "we have the data, now we have to paint it" begins.
       pendingRenderSpanRef.current = action?.child('render', 'render') ?? null;
+      if (!fetchState.useRawSql && fetchState.columns.some(isDocumentColumn)) {
+        markFullRows(logRows);
+      }
       setRows(logRows);
       loadedRef.current = {
         config, run: runListQuery, search: fetchState.search, filters: fetchState.filters, rawSql: fetchState.rawSql,
@@ -1216,6 +1224,10 @@ export function LogsExplorer({ tabId, tabStrip, onTitle }: LogsExplorerProps = {
   const hydrateRow = useCallback(
     async (targetRow: LogRow) => {
       if (queryState.useRawSql || !config.datasourceUid) {
+        return;
+      }
+      // Loaded with `*` (Document column shown): the row already is the full row, nothing to fetch.
+      if (isFullRow(targetRow)) {
         return;
       }
       const key = logRowKey(targetRow, config);
@@ -1690,6 +1702,9 @@ export function LogsExplorer({ tabId, tabStrip, onTitle }: LogsExplorerProps = {
         if (runRef.current !== runId) {
           return currentRows;
         }
+        if (stateWithCols.columns.some(isDocumentColumn)) {
+          markFullRows(chunk);
+        }
         const merged = [...currentRows, ...chunk];
         setRows(merged);
         if (loadedRef.current) {
@@ -1844,6 +1859,9 @@ export function LogsExplorer({ tabId, tabStrip, onTitle }: LogsExplorerProps = {
     // it as pre-hydrated instead of leaving the drawer waiting on a hydration that will never run.
     if (queryState.useRawSql) {
       return selectedRow;
+    }
+    if (isFullRow(selectedRow)) {
+      return fullRowFromGrid(selectedRow, config);
     }
     return hydratedRows.get(logRowKey(selectedRow, config));
   }, [selectedRow, hydratedRows, queryState.useRawSql, config]);

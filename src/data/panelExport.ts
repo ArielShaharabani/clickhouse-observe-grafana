@@ -10,6 +10,7 @@ import { LogsQueryState, SelectedColumn, SourceConfig } from '../types';
 import { buildLogsQuery, buildVolumeQuery, CORE_ALIAS, VolumeBreakdown } from '../sql/queryBuilder';
 import { FieldIndex } from '../sql/fields';
 import { DISCOVER_SOURCE_KEY } from './discoverSource';
+import { isDocumentColumn } from './columns';
 import { withEditLink } from '../lens/panelSource';
 
 export const CH_DATASOURCE_TYPE = 'grafana-clickhouse-datasource';
@@ -180,6 +181,8 @@ export function buildTablePanel(
   index?: FieldIndex
 ): ExportedPanel {
   const datasource = chDatasourceRef(config.datasourceUid);
+  // The virtual Document column has no counterpart in a Grafana table.
+  state = { ...state, columns: state.columns.filter((c) => !isDocumentColumn(c)) };
   // Grid projection only when there are columns to lay out (raw SQL mode keeps the user's SQL).
   const grid = state.columns.length > 0 && !state.useRawSql;
   const rawSql = escapeDollarInLiterals(

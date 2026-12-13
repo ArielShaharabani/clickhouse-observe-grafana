@@ -272,6 +272,38 @@ export function FieldItem({
   );
 }
 
+/**
+ * The virtual Document entry of the field list: not a discovered field (no stats, filters or pins),
+ * only the add / remove column toggle, with the same accessible names as other fields.
+ */
+export function DocumentFieldItem({ isSelected, onToggle }: { isSelected: boolean; onToggle: () => void }) {
+  const styles = useStyles2(getStyles);
+  return (
+    <div
+      className={`${styles.row} ${isSelected ? styles.rowSelected : ''}`}
+      data-testid="field-item-document"
+      title="Every field of the row"
+      onClick={onToggle}
+    >
+      <Icon name="file-alt" size="xs" className={styles.typeIcon} />
+      <span className={`${styles.name} field-item-name`}>Document</span>
+      <div className={`${styles.actions} field-item-actions`}>
+        <button
+          className={`${styles.actionBtn} ${isSelected ? styles.actionBtnActive : ''}`}
+          title={isSelected ? 'Remove from table' : 'Add field as column'}
+          aria-label={isSelected ? 'Remove Document column' : 'Add Document as column'}
+          onClick={(e) => {
+            e.stopPropagation();
+            onToggle();
+          }}
+        >
+          <Icon name={isSelected ? 'minus' : 'plus'} size="xs" />
+        </button>
+      </div>
+    </div>
+  );
+}
+
 /** The positioned field popover as a dialog (SHARED-A11Y-01): hint, Escape, focus in and back. */
 function FieldPopoverDialog({
   label,

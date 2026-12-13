@@ -82,6 +82,21 @@ export function defaultColumns(config: SourceConfig): SelectedColumn[] {
   return [...core, ...pinned];
 }
 
+/**
+ * Discover's default grid layout: the view's default columns plus the Document column last. Adding
+ * fields keeps it (unlike Kibana); the user removes it explicitly. A view with no mapped columns
+ * shows Document alone. An empty `cols` (URL, tab, reset) means exactly this list.
+ */
+export function defaultGridColumns(config: SourceConfig): SelectedColumn[] {
+  return [...defaultColumns(config), DOCUMENT_COLUMN];
+}
+
+/** True when `cols` is exactly the default grid layout (ids in order, no custom width). */
+export function isDefaultGridLayout(cols: SelectedColumn[], config: SourceConfig): boolean {
+  const defaults = defaultGridColumns(config);
+  return cols.length === defaults.length && cols.every((c, i) => c.id === defaults[i].id && c.width === undefined);
+}
+
 /** Column width bounds (px) for header resizing. */
 export const MIN_COLUMN_WIDTH = 60;
 export const MAX_COLUMN_WIDTH = 1200;
