@@ -12,6 +12,7 @@ import { AppEvents, TimeRange } from '@grafana/data';
 import { getAppEvents } from '@grafana/runtime';
 import { Alert, Button, Dropdown, Menu } from '@grafana/ui';
 import { LogsQueryState, SourceConfig } from '../../types';
+import { isDocumentColumn } from '../../data/columns';
 import { FieldIndex } from '../../sql/fields';
 import { buildLogsQuery } from '../../sql/queryBuilder';
 import { runQueryRows } from '../../data/runQuery';
@@ -69,9 +70,10 @@ export function SessionActions({
     }
     setExporting(true);
     try {
+      const exportState = { ...queryState, columns: queryState.columns.filter((c) => !isDocumentColumn(c)) };
       const sql = buildLogsQuery(
         config,
-        queryState,
+        exportState,
         { limit: CSV_EXPORT_LIMIT, offset: 0 },
         { projection: 'grid' },
         index
@@ -83,7 +85,7 @@ export function SessionActions({
         op: 'export',
         refId: 'export',
       });
-      downloadCsv(csvFileName(viewName), rowsToCsv(queryState.columns, rows));
+      downloadCsv(csvFileName(viewName), rowsToCsv(exportState.columns, rows));
       notify(
         'success',
         rows.length >= CSV_EXPORT_LIMIT

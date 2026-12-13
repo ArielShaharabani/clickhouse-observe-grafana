@@ -1,7 +1,7 @@
 import { expect } from '@grafana/plugin-e2e';
 import type { Page } from '@playwright/test';
 import { test } from '../fixtures';
-import { LogsPage } from '../pages/LogsPage';
+import { LogsPage, NO_DOCUMENT_COLS } from '../pages/LogsPage';
 import { FIXTURE } from '../fixture';
 
 // Expand row fetches the document by its ClickHouse row id (`_part` + `_part_offset`, see
@@ -30,7 +30,7 @@ test('the grid selects the row id and Expand fetches the row by it', async ({ pa
   });
   const detail = detailSqls(page);
   const logs = new LogsPage(page);
-  await logs.open();
+  await logs.open({ cols: NO_DOCUMENT_COLS });
   await logs.expectRowCount(FIXTURE.counts.total);
   expect(listSqls.some((b) => b.includes('_part_offset AS __part_offset'))).toBe(true);
 
@@ -54,7 +54,7 @@ test('a stale row id (part merged away) falls back to the timestamp lookup', asy
     await route.continue();
   });
   const logs = new LogsPage(page);
-  await logs.open();
+  await logs.open({ cols: NO_DOCUMENT_COLS });
   await logs.expectRowCount(FIXTURE.counts.total);
   await logs.grid.getByRole('button', { name: 'Open detail' }).first().click();
   await expect(page.getByTestId('doc-fields-pending')).toBeHidden();
