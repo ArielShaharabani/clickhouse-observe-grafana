@@ -23,6 +23,9 @@ interface FieldItemProps {
   onVisualize?: (field: FieldModel) => void;
   /** sqlExpr → display name of the core grid column already showing that expression. */
   coreShownAs?: Map<string, string>;
+  /** Ids pinned into "Popular fields" by hand, and the toggle (omitted: no pin action). */
+  pinnedIds?: Set<string>;
+  onTogglePin?: (field: FieldModel) => void;
 }
 
 export function FieldItem({
@@ -35,7 +38,10 @@ export function FieldItem({
   onSetBreakdown,
   onVisualize,
   coreShownAs,
+  pinnedIds,
+  onTogglePin,
 }: FieldItemProps) {
+  const isPinned = !!pinnedIds?.has(field.id);
   // e.g. the Body field while the core "Message" column shows Body: adding it would duplicate it.
   const shownAs = isSelected ? undefined : coreShownAs?.get(field.sqlExpr);
   const styles = useStyles2(getStyles);
@@ -121,6 +127,11 @@ export function FieldItem({
           style={{ color: fieldTypeColor(theme, field.type) }}
           title={typeTooltip}
         />
+        {isPinned && (
+          <span className={styles.pinMark} role="img" aria-label="Pinned to popular fields" title="Pinned to popular fields">
+            <Icon name="gf-pin" size="xs" />
+          </span>
+        )}
         {/* SHARED-A11Y-01: the keyboard way into the field popover (a click bubbles to the row). */}
         <button
           ref={previewRef}
@@ -134,6 +145,20 @@ export function FieldItem({
           {field.displayName}
         </button>
         <div className={`${styles.actions} field-item-actions`}>
+          {onTogglePin && (
+            <button
+              className={`${styles.actionBtn} ${isPinned ? styles.actionBtnActive : ''}`}
+              title={isPinned ? 'Remove from popular fields' : 'Add to popular fields'}
+              aria-label={isPinned ? `Remove ${field.displayName} from popular fields` : `Add ${field.displayName} to popular fields`}
+              aria-pressed={isPinned}
+              onClick={(e) => {
+                e.stopPropagation();
+                onTogglePin(field);
+              }}
+            >
+              <Icon name="gf-pin" size="xs" />
+            </button>
+          )}
           {existsActions.map((a) => (
             <button
               key={a.id}
@@ -308,11 +333,17 @@ const getStyles = (theme: GrafanaTheme2) => ({
      * than the actions overlapping the text on top of it. */
     &:hover .field-item-name,
     &:focus-within .field-item-name {
-      padding-right: 72px;
+      padding-right: 96px;
     }
   `,
   rowSelected: css`
     background: ${theme.colors.action.selected};
+  `,
+  pinMark: css`
+    flex-shrink: 0;
+    display: flex;
+    color: ${theme.colors.primary.text};
+    order: 3;
   `,
   typeIcon: css`
     flex-shrink: 0;
