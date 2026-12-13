@@ -850,6 +850,62 @@ export function buildLogDetailQueries(config: SourceConfig, row: Record<string, 
   return out;
 }
 
+/** Most rows one add-column lookup covers; more loaded rows re-run the grid query instead. */
+export const COLUMN_LOOKUP_MAX_ROWS = 1000;
+/** Most distinct data parts one add-column lookup names. */
+const COLUMN_LOOKUP_MAX_PARTS = 100;
+
+/** `part|offset` key of a grid row's id, or null when it has none. */
+export function rowIdKey(config: SourceConfig, row: Record<string, unknown>): string | null {
+  const id = readRowId(config.rowId, row);
+  return id ? `${id.part}|${id.offset}` : null;
+}
+
+/**
+ * Fetches only the given extra columns for rows the grid already loaded, by row id
+ * (`_part` + `_part_offset`): ClickHouse reads just those granules instead of re-running the whole
+ * search. Also selects the row id and the time alias so the caller can check every row is the one
+ * it asked for (a merge between the two queries moves rows). Null when it cannot be built (no row
+ * ids, Distributed table, raw rows without ids, too many rows/parts, nothing to select): the
+ * caller re-runs the grid query.
+ */
+export function buildColumnsByRowIdQuery(
+  config: SourceConfig,
+  columns: SelectedColumn[],
+  rows: Array<Record<string, unknown>>
+): string | null {
+  const extra = extraColumnSelects(columns);
+  if (!config.rowId || config.rowId.shard || extra.length === 0 || extra.length !== columns.length) {
+    return null;
+  }
+  if (rows.length === 0 || rows.length > COLUMN_LOOKUP_MAX_ROWS || !config.columns.timestamp) {
+    return null;
+  }
+  const byPart = new Map<string, string[]>();
+  for (const row of rows) {
+    const id = readRowId(config.rowId, row);
+    if (!id) {
+      return null;
+    }
+    const list = byPart.get(id.part) ?? [];
+    list.push(id.offset);
+    byPart.set(id.part, list);
+  }
+  if (byPart.size > COLUMN_LOOKUP_MAX_PARTS) {
+    return null;
+  }
+  const where = [...byPart].map(([part, offsets]) => `(_part = ${quoteString(part)} AND _part_offset IN (${offsets.join(', ')}))`);
+  return withSettings(
+    [
+      `SELECT ${[...rowIdSelects({ shard: false, block: false }), `${timeExpr(config)} AS ${CORE_ALIAS.timestamp}`, ...extra].join(', ')}`,
+      `FROM ${tableRef(config, config.logsTable)}`,
+      `WHERE ${where.join(' OR ')}`,
+      `LIMIT ${rows.length}`,
+    ],
+    [...queryTimeoutFragments(config), ...configSettingsFragments(config)]
+  );
+}
+
 export type CHIntervalUnit = 'MILLISECOND' | 'SECOND' | 'MINUTE' | 'HOUR' | 'DAY' | 'WEEK' | 'MONTH' | 'YEAR';
 
 export type VolumeBreakdown =
