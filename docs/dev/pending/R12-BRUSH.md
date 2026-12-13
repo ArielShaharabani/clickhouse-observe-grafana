@@ -24,8 +24,8 @@ Kibana. Also, while the refetch was in flight the new `bucketMs` was applied to 
 ## TESTING
 | Check | Result |
 |---|---|
-| jest `src/components/__tests__/parityHistogram.test.tsx` (domain helpers, frame, brush) | see report |
-| e2e `tests/features/r12-brush.spec.ts` | see report |
+| jest `src/components` (38 suites, 337 tests; typecheck, lint 0 errors, build green) | pass |
+| e2e `tests/features/r12-brush.spec.ts`, `parity-histogram.spec.ts` | not run (coordinator) |
 
 ## Deferred
 - Ticks are round times inside the range (as Kibana), not labels at the exact range ends.
