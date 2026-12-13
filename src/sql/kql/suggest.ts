@@ -26,7 +26,7 @@ import { FieldValue } from './_values';
 import { escapeKqlIdent } from './_escape';
 import { isSafeColumnExpr, quoteIdentPart, quoteString } from '../queryBuilder';
 
-export type SuggestionType = 'field' | 'operator' | 'value' | 'mapkey' | 'conjunction';
+export type SuggestionType = 'field' | 'operator' | 'value' | 'mapkey' | 'conjunction' | 'recent';
 
 export interface Suggestion {
   type: SuggestionType;
@@ -63,12 +63,13 @@ export interface SuggestResult {
 // ── Operator table ───────────────────────────────────────────────────────
 
 const OPERATORS = [
+  // Kibana's order (observed on 9.5.6): `:` then the range operators, `:*` last.
   { text: ':',    description: 'equals some value',             insert: ': '   },
-  { text: ':*',   description: 'exists in any form',            insert: ':* '  },
-  { text: '>=',   description: 'is greater than or equal to',   insert: '>= '  },
   { text: '<=',   description: 'is less than or equal to',      insert: '<= '  },
-  { text: '>',    description: 'is greater than',               insert: '> '   },
+  { text: '>=',   description: 'is greater than or equal to',   insert: '>= '  },
   { text: '<',    description: 'is less than',                  insert: '< '   },
+  { text: '>',    description: 'is greater than',               insert: '> '   },
+  { text: ':*',   description: 'exists in any form',            insert: ':* '  },
 ];
 
 const CONJUNCTIONS = [
@@ -142,13 +143,13 @@ export function getSuggestions(
 
   // ── Nothing typed yet ─────────────────────────────────────────────────────
   if (!last) {
-    return { suggestions: [notSuggestion(cursor), ...fieldSuggestions(fields, '', cursor, cursor)] };
+    return { suggestions: fieldSuggestions(fields, '', cursor, cursor) };
   }
 
-  // ── After AND / OR keyword: fields + not ──────────────────────────────────
+  // ── After AND / OR keyword: fields ──────────────────────────────────
   // (A group's "(" too: `(` / `not (` / `a:b and (` start a new sub-query.)
   if (last.type === 'AND' || last.type === 'OR' || last.type === 'LPAREN') {
-    return { suggestions: [notSuggestion(cursor), ...fieldSuggestions(fields, '', cursor, cursor)] };
+    return { suggestions: fieldSuggestions(fields, '', cursor, cursor) };
   }
 
   // ── After NOT keyword: only fields ────────────────────────────────────────
@@ -173,7 +174,13 @@ export function getSuggestions(
   // ── IDENT with trailing space (field typed, not after colon) ─────────────
   if (last.type === 'IDENT' && tailsSpace) {
     // `fieldName ` → suggest operators (range operators only for fields that can be ranged)
-    return { suggestions: operatorSuggestions(cursor, fieldTypeFor(last.value, fields)) };
+    // Kibana lists and/or after the operators (the word may be a free-text term).
+    return {
+      suggestions: [
+        ...operatorSuggestions(cursor, fieldTypeFor(last.value, fields)),
+        ...conjunctionSuggestions(cursor),
+      ],
+    };
   }
 
   // ── RPAREN / QUOTED with trailing space → conjunctions ───────────────────
@@ -234,22 +241,10 @@ export function getSuggestions(
       prev.type === 'LPAREN';
     if (afterConjOrStart) {
       const fieldSugg = fieldSuggestions(fields, last.value, last.start, wordEnd);
-      // Offer 'not' if the partial text could be a prefix of it
-      if ('not'.startsWith(last.value.toLowerCase())) {
-        const not: Suggestion = {
-          type: 'conjunction',
-          text: 'not',
-          description: 'Negates the following expression',
-          insertText: 'not ',
-          replaceStart: last.start,
-          replaceEnd: wordEnd,
-        };
-        return { suggestions: [not, ...fieldSugg] };
-      }
       return { suggestions: fieldSugg };
     }
-    // After an unknown context — still suggest fields as a safe fallback
-    return { suggestions: fieldSuggestions(fields, last.value, last.start, wordEnd) };
+    // A stray word after a complete value (`a:b c`): Kibana suggests nothing.
+    return { suggestions: [] };
   }
 
   // ── RPAREN / QUOTED without trailing space → also offer conjunctions ──────
@@ -435,17 +430,6 @@ function operatorSuggestions(cursor: number, fieldType?: FieldModel['type']): Su
     replaceStart: cursor,
     replaceEnd: cursor,
   }));
-}
-
-function notSuggestion(cursor: number): Suggestion {
-  return {
-    type: 'conjunction',
-    text: 'not',
-    description: 'Negates the following expression',
-    insertText: 'not ',
-    replaceStart: cursor,
-    replaceEnd: cursor,
-  };
 }
 
 function conjunctionSuggestions(cursor: number): Suggestion[] {

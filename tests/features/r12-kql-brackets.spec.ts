@@ -28,6 +28,9 @@ test('value list: pairing, value suggestions inside the parens, and/or between v
   await expect(options.filter({ hasText: '"auth"' })).toBeVisible();
   await bar.pressSequentially('"aut');
   await expect(bar).toHaveValue('ServiceName:("payments" or "aut")');
+  // Values arrive asynchronously (debounced like Kibana's ~250 ms): wait for the row, as a user
+  // looking at the list would, before arrowing into it. Kibana accepts whatever row is shown.
+  await expect(options.filter({ hasText: '"auth"' })).toBeVisible();
   await bar.press('ArrowDown');
   await bar.press('Enter');
   await expect(bar).toHaveValue('ServiceName:("payments" or "auth" )');
@@ -45,7 +48,46 @@ test('backspace in an empty pair removes both; a group lists fields', async ({ p
   await bar.click();
   await bar.pressSequentially('(');
   await expect(bar).toHaveValue('()');
-  await expect(page.getByRole('listbox').getByRole('option', { name: /ServiceName/ }).first()).toBeVisible();
+  // Kibana lists every field (no 12-row cut): ServiceName is in the scrolling list.
+  await expect(page.getByRole('listbox').getByRole('option', { name: /ServiceName/ }).first()).toBeAttached();
   await bar.press('Backspace');
   await expect(bar).toHaveValue('');
+});
+
+test('keyboard parity: arrows wrap, Esc closes and ArrowDown does not reopen, Tab does not accept', async ({ page }) => {
+  const logs = new LogsPage(page);
+  await logs.open();
+  const bar = logs.searchInput;
+  const options = page.getByRole('listbox').getByRole('option');
+  await bar.click();
+  await bar.pressSequentially('ServiceName:"payments" ');
+  await expect(options).toHaveText([/and/, /or/]);
+  await bar.press('ArrowUp'); // nothing highlighted: native caret move, list stays
+  await expect(options).toHaveCount(2);
+  await bar.press('End');
+  await bar.press('ArrowDown');
+  await bar.press('ArrowDown');
+  await bar.press('ArrowDown');
+  await expect(options.nth(0)).toHaveAttribute('aria-selected', 'true'); // wrapped
+  await bar.press('ArrowUp');
+  await expect(options.nth(1)).toHaveAttribute('aria-selected', 'true'); // wrapped
+  await bar.press('Escape');
+  await bar.press('ArrowDown');
+  await expect(page.getByRole('listbox')).toHaveCount(0);
+});
+
+test('recent searches follow the suggestions and fill the bar without running', async ({ page }) => {
+  const logs = new LogsPage(page);
+  await logs.open();
+  const bar = logs.searchInput;
+  await bar.click();
+  await bar.pressSequentially('SeverityText:error');
+  await bar.press('Enter');
+  await bar.fill('');
+  await bar.pressSequentially('Sev');
+  const options = page.getByRole('listbox').getByRole('option');
+  await expect(options.last()).toContainText('SeverityText:error');
+  await options.last().click();
+  await expect(bar).toHaveValue('SeverityText:error');
+  await expect(page.getByRole('listbox')).toHaveCount(0);
 });
