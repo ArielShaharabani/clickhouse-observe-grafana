@@ -14,7 +14,7 @@ SQL impact: none (client-side only; no query changes).
 ## TESTING
 | Check | Result |
 | --- | --- |
-| jest `src/state/__tests__/fieldUsage.test.ts` (pin toggle, sanitize, blocked storage, cap/ordering) | see report |
+| jest `src/state/__tests__/fieldUsage.test.ts` (pin toggle, sanitize, blocked storage, cap/ordering) | pass (104 tests across state + FieldSidebar + parityGrid suites) |
 | e2e `tests/features/r12-pin.spec.ts` | not run (coordinator) |
 
 ## Deferred
