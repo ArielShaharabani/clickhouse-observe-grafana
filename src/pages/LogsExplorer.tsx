@@ -32,7 +32,8 @@ import { useAbortOnUnmount } from '../data/abortOnUnmount';
 import { fetchNewestFirst, isNewestFirstSort, narrowTimeRange } from '../data/windowedSearch';
 import { startAction } from '../diag/tracer';
 import { SpanHandle } from '../diag/types';
-import { buildCountQuery, buildLogsQuery, buildLogDetailQueries, buildVolumeQuery, resolveVolumeBreakdown, logRowKey } from '../sql/queryBuilder';
+import { buildColumnsByRowIdQuery, buildCountQuery, buildLogsQuery, buildLogDetailQueries, buildVolumeQuery, resolveVolumeBreakdown, logRowKey } from '../sql/queryBuilder';
+import { mergeColumnRows, missingColumns } from '../data/columnMerge';
 import { buildFieldIndex } from '../sql/fields';
 import { isConvertedTimestamp } from '../sql/timeExpr';
 import { addFilterPill, makeFilter, sanitizeFilterPills } from '../sql/filters';
@@ -745,6 +746,86 @@ export function LogsExplorer({ tabId, tabStrip, onTitle }: LogsExplorerProps = {
     [config, timeRange]
   );
 
+  // R12-FLICK: what the loaded rows were fetched with, so adding a column can fetch just that
+  // column by row id instead of re-running the search (see tryAddColumns).
+  const loadedRef = useRef<{
+    config: typeof config; run: unknown; search: string; filters: unknown; rawSql: string; useRawSql: boolean;
+    limit: number; sort: unknown; colIds: Set<string>;
+  } | null>(null);
+  const rowsRef = useRef<LogRow[]>([]);
+  useEffect(() => {
+    rowsRef.current = rawRows;
+  }, [rawRows]);
+
+  // Column add/remove/reorder with everything else unchanged: the rows on screen are the answer, so
+  // fetch only the missing columns for them by row id (`_part` + `_part_offset`) and merge. Returns
+  // null when that is not possible (raw SQL, no row ids, Document column, too many rows, anything
+  // else changed): the caller runs the whole list query as before. A failed or mismatching lookup
+  // (a merge moved a part) also falls back to the whole query.
+  const tryAddColumns = useCallback((): Promise<void> | null => {
+    const last = loadedRef.current;
+    const cur = fetchState;
+    if (
+      !last || cur.useRawSql || last.config !== config || last.run !== runListQuery || last.search !== cur.search ||
+      last.filters !== cur.filters || last.rawSql !== cur.rawSql || last.useRawSql !== cur.useRawSql ||
+      last.limit !== cur.limit || last.sort !== cur.sort || !config.datasourceUid || rowsKey !== viewDataKey(config)
+    ) {
+      return null;
+    }
+    const missing = missingColumns(cur.columns, last.colIds);
+    if (!missing) {
+      return null;
+    }
+    const rowsNow = rowsRef.current;
+    if (missing.length === 0) {
+      // Only removed / reordered / resized: nothing to fetch.
+      runAbortRef.current?.abort();
+      ++runRef.current;
+      setLoading(false);
+      return Promise.resolve();
+    }
+    const sql = buildColumnsByRowIdQuery(config, missing, rowsNow);
+    if (!sql) {
+      return null;
+    }
+    const runId = ++runRef.current;
+    runAbortRef.current?.abort();
+    const abortController = new AbortController();
+    runAbortRef.current = abortController;
+    setLoading(true);
+    return (async () => {
+      let merged: LogRow[] | null = null;
+      try {
+        const fetched = await runQueryRows({
+          datasourceUid: config.datasourceUid, sql, refId: 'cols', op: 'logs', signal: abortController.signal, timeRange,
+        });
+        merged = mergeColumnRows(config, rowsNow, fetched, missing);
+      } catch {
+        merged = null;
+      }
+      if (runRef.current !== runId) {
+        return;
+      }
+      if (!merged) {
+        await fetchLogs();
+        return;
+      }
+      const out = merged;
+      setRows(out);
+      last.colIds = new Set([...last.colIds, ...missing.map((c) => c.id)]);
+      setSelectedRow((prev) => {
+        if (!prev) {
+          return prev;
+        }
+        const key = logRowKey(prev, config);
+        return out.find((r) => logRowKey(r, config) === key) ?? null;
+      });
+      setLoading(false);
+    })();
+    // fetchLogs is declared below; the closure only calls it later, never during render.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [config, fetchState, runListQuery, rowsKey, timeRange]);
+
   // Logs/grid query only. Deps intentionally include effectiveColumns (a column add/remove does
   // need to re-run this — the grid projection's SELECT list is exactly the displayed columns) but
   // NOT the volume-only inputs (intervalMode/breakdown) — see fetchVolume below for why those are
@@ -812,6 +893,11 @@ export function LogsExplorer({ tabId, tabStrip, onTitle }: LogsExplorerProps = {
       // exactly where "we have the data, now we have to paint it" begins.
       pendingRenderSpanRef.current = action?.child('render', 'render') ?? null;
       setRows(logRows);
+      loadedRef.current = {
+        config, run: runListQuery, search: fetchState.search, filters: fetchState.filters, rawSql: fetchState.rawSql,
+        useRawSql: fetchState.useRawSql, limit: fetchState.limit, sort: fetchState.sort,
+        colIds: new Set(fetchState.columns.map((c) => c.id)),
+      };
       setRowsKey(viewDataKey(config));
       setCurrentPage(0);
       setHasMore(!fetchState.useRawSql && logRows.length === INITIAL_FETCH);
@@ -834,6 +920,7 @@ export function LogsExplorer({ tabId, tabStrip, onTitle }: LogsExplorerProps = {
         setError(msg);
         // Stale rows must not look like the answer to the failed query.
         setLogsError(msg);
+        loadedRef.current = null;
         setRows([]);
         setRowsKey(viewDataKey(config));
         setHasMore(false);
@@ -1276,7 +1363,7 @@ export function LogsExplorer({ tabId, tabStrip, onTitle }: LogsExplorerProps = {
     // clearing it right after is safe (same window executeQuery relies on).
     const t = window.setTimeout(() => {
       actionRef.current = joinGroupAction();
-      const p = fetchLogs();
+      const p = tryAddColumns() ?? fetchLogs();
       actionRef.current = null;
       trackGroupPromise(p);
     }, MUTATION_DEBOUNCE_MS);
@@ -1603,6 +1690,11 @@ export function LogsExplorer({ tabId, tabStrip, onTitle }: LogsExplorerProps = {
         }
         const merged = [...currentRows, ...chunk];
         setRows(merged);
+        if (loadedRef.current) {
+          // The new chunk carries only today's columns: an older extra column is no longer everywhere.
+          const now = new Set(fetchState.columns.map((c) => c.id));
+          loadedRef.current.colIds = new Set([...loadedRef.current.colIds].filter((id) => now.has(id)));
+        }
         setHasMore(chunk.length === chunkSize);
         return merged;
       } catch {
@@ -2198,10 +2290,12 @@ const getStyles = (theme: GrafanaTheme2) => ({
     display: flex;
     flex-direction: column;
     gap: ${theme.spacing(1)};
-    transition: opacity 120ms ease-in;
-    /* Re-run over existing rows: keep them mounted and just dim slightly (progress bar is above). */
+    transition: opacity 120ms ease-out;
+    /* Re-run over existing rows: keep them mounted and just dim slightly (progress bar is above).
+       The dim starts only after a delay, so a fast re-run does not pulse the whole pane. */
     &[data-refreshing='true'] {
       opacity: 0.7;
+      transition: opacity 150ms ease-in 400ms;
     }
   `,
   // The document panel pushes the histogram and the grid aside (Kibana's flyout on a wide page);
