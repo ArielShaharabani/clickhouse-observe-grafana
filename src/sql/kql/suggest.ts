@@ -74,8 +74,13 @@ const OPERATORS = [
 const CONJUNCTIONS = [
   { text: 'and', description: 'Requires both arguments to be true',          insert: 'and ' },
   { text: 'or',  description: 'Requires one or more arguments to be true',   insert: 'or '  },
-  { text: 'not', description: 'Negates the following expression',            insert: 'not ' },
+  // No 'not' here: after a complete expression only and/or are valid (`a:b not c:d` is a syntax
+  // error) — Kibana lists only these two in that spot too.
 ];
+
+/** Field types a range operator (> >= < <=) makes sense for — Kibana offers ranges only for
+ *  number / date / ip fields. An unknown field (e.g. typed by hand) keeps the full list. */
+const RANGE_TYPES: ReadonlyArray<FieldModel['type'] | undefined> = ['number', 'time', undefined];
 
 // ── Main API ─────────────────────────────────────────────────────────────────
 
@@ -106,6 +111,34 @@ export function getSuggestions(
   const last  = tokens[tokens.length - 1];
   const prev  = tokens[tokens.length - 2];
   const prev2 = tokens[tokens.length - 3];
+  // Where a token being typed ends in the FULL query: accepting a suggestion with the caret in
+  // the middle of a word replaces the whole word (Kibana's cursor-term rule), not just its head.
+  const wordEnd = identEnd(query, cursor);
+  const listField = valueListField(tokens);
+
+  // ── A phrase still being typed: `field:"err` or `field:("a" or "er` ──────
+  if (last?.type === 'QUOTED' && last.unclosed) {
+    const fieldName =
+      listField ?? (prev?.type === 'COLON' && prev2?.type === 'IDENT' ? prev2.value : null);
+    if (fieldName === null) {
+      return { suggestions: [] };
+    }
+    // An auto-paired closing quote right after the caret is part of the replaced phrase.
+    const end = query[cursor] === '"' ? cursor + 1 : cursor;
+    return valueResult(fieldName, last.value, last.start, end, fields, values);
+  }
+
+  // ── Inside a value list: `field:(a or b)` ─────────────────────────────────
+  if (listField !== null && last) {
+    if (last.type === 'LPAREN' || last.type === 'OR' || last.type === 'AND' || last.type === 'NOT') {
+      return valueResult(listField, '', cursor, cursor, fields, values);
+    }
+    if (last.type === 'IDENT' && !tailsSpace) {
+      return valueResult(listField, last.value, last.start, wordEnd, fields, values);
+    }
+    // A complete value: the list goes on with and/or (or is closed with ")").
+    return { suggestions: conjunctionSuggestions(cursor) };
+  }
 
   // ── Nothing typed yet ─────────────────────────────────────────────────────
   if (!last) {
@@ -113,7 +146,8 @@ export function getSuggestions(
   }
 
   // ── After AND / OR keyword: fields + not ──────────────────────────────────
-  if (last.type === 'AND' || last.type === 'OR') {
+  // (A group's "(" too: `(` / `not (` / `a:b and (` start a new sub-query.)
+  if (last.type === 'AND' || last.type === 'OR' || last.type === 'LPAREN') {
     return { suggestions: [notSuggestion(cursor), ...fieldSuggestions(fields, '', cursor, cursor)] };
   }
 
@@ -124,18 +158,7 @@ export function getSuggestions(
 
   // ── After COLON: suggest values (empty prefix) ───────────────────────────
   if (last.type === 'COLON' && prev?.type === 'IDENT') {
-    const fieldName = prev.value;
-    const sqlExpr = fieldSqlExpr(fieldName, fields);
-    if (sqlExpr === null) {
-      // Not a field we know: no value lookup (the typed name must never reach SQL).
-      return { suggestions: [] };
-    }
-    const isNumeric = fieldTypeFor(fieldName, fields) === 'number';
-    const valueCtx: ValueContext = { fieldName, sqlExpr, prefix: '', replaceStart: cursor, replaceEnd: cursor };
-    const valueSugg = values
-      .filter((v) => v.value !== '')
-      .map((v) => valueToSuggestion(v, cursor, cursor, isNumeric));
-    return { suggestions: valueSugg, valueContext: valueCtx };
+    return valueResult(prev.value, '', cursor, cursor, fields, values);
   }
 
   // ── IDENT after COLON: value typing or completed value ──────────────────
@@ -144,25 +167,13 @@ export function getSuggestions(
       // `field:value ` (space after value) → user is done with the value
       return { suggestions: conjunctionSuggestions(cursor) };
     }
-    const prefix = last.value;
-    const fieldName = prev2.value;
-    const sqlExpr = fieldSqlExpr(fieldName, fields);
-    if (sqlExpr === null) {
-      return { suggestions: [] };
-    }
-    const isNumeric = fieldTypeFor(fieldName, fields) === 'number';
-    const valueCtx: ValueContext = { fieldName, sqlExpr, prefix, replaceStart: last.start, replaceEnd: cursor };
-    const lp = prefix.toLowerCase();
-    const valueSugg = values
-      .filter((v) => v.value !== '' && v.value.toLowerCase().includes(lp))
-      .map((v) => valueToSuggestion(v, last.start, cursor, isNumeric));
-    return { suggestions: valueSugg, valueContext: valueCtx };
+    return valueResult(prev2.value, last.value, last.start, wordEnd, fields, values);
   }
 
   // ── IDENT with trailing space (field typed, not after colon) ─────────────
   if (last.type === 'IDENT' && tailsSpace) {
-    // `fieldName ` → suggest operators
-    return { suggestions: operatorSuggestions(cursor) };
+    // `fieldName ` → suggest operators (range operators only for fields that can be ranged)
+    return { suggestions: operatorSuggestions(cursor, fieldTypeFor(last.value, fields)) };
   }
 
   // ── RPAREN / QUOTED with trailing space → conjunctions ───────────────────
@@ -190,7 +201,7 @@ export function getSuggestions(
       const loadedKeys = mapKeys?.get(mapMatch.column);
       const keySugg =
         loadedKeys !== undefined
-          ? mapKeySuggestions(mapMatch.column, loadedKeys, mapMatch.keyPrefix, last.start, cursor)
+          ? mapKeySuggestions(mapMatch.column, loadedKeys, mapMatch.keyPrefix, last.start, wordEnd)
           : [];
       // Escape hatch: with nothing typed after the dot yet, also offer accepting the whole map
       // as-is (undoes the dot, same as pre-drilldown) — keeps "LogAttributes:*" reachable without
@@ -204,14 +215,14 @@ export function getSuggestions(
                 description: 'map · whole column',
                 insertText: escapeKqlIdent(mapMatch.column) + ' ',
                 replaceStart: last.start,
-                replaceEnd: cursor,
+                replaceEnd: wordEnd,
               },
             ]
           : [];
       // Still append ordinary field matches for the same typed text — a real dotted column or a
       // JSON/Tuple path that happens to share this prefix must keep showing, not be shadowed by
       // the Map-key context.
-      const fieldSugg = fieldSuggestions(fields, last.value, last.start, cursor);
+      const fieldSugg = fieldSuggestions(fields, last.value, last.start, wordEnd);
       return { suggestions: [...keySugg, ...wholeMapSugg, ...fieldSugg], mapKeyContext: mapKeyCtx };
     }
 
@@ -222,7 +233,7 @@ export function getSuggestions(
       prev.type === 'NOT' ||
       prev.type === 'LPAREN';
     if (afterConjOrStart) {
-      const fieldSugg = fieldSuggestions(fields, last.value, last.start, cursor);
+      const fieldSugg = fieldSuggestions(fields, last.value, last.start, wordEnd);
       // Offer 'not' if the partial text could be a prefix of it
       if ('not'.startsWith(last.value.toLowerCase())) {
         const not: Suggestion = {
@@ -231,14 +242,14 @@ export function getSuggestions(
           description: 'Negates the following expression',
           insertText: 'not ',
           replaceStart: last.start,
-          replaceEnd: cursor,
+          replaceEnd: wordEnd,
         };
         return { suggestions: [not, ...fieldSugg] };
       }
       return { suggestions: fieldSugg };
     }
     // After an unknown context — still suggest fields as a safe fallback
-    return { suggestions: fieldSuggestions(fields, last.value, last.start, cursor) };
+    return { suggestions: fieldSuggestions(fields, last.value, last.start, wordEnd) };
   }
 
   // ── RPAREN / QUOTED without trailing space → also offer conjunctions ──────
@@ -259,6 +270,63 @@ export function resolveValueContext(
   fields: FieldModel[]
 ): ValueContext | undefined {
   return getSuggestions(query, cursor, fields, []).valueContext;
+}
+
+// ── Context helpers ──────────────────────────────────────────────────────────
+
+const WORD_DELIMITER = /[\s(){}<>:"]/;
+
+/** End offset of the unquoted word the caret sits in (the caret itself when it is not inside one). */
+function identEnd(query: string, cursor: number): number {
+  let i = cursor;
+  while (i < query.length && !WORD_DELIMITER.test(query[i])) {
+    if (query[i] === '\\') {
+      i++; // an escaped character belongs to the word
+    }
+    i++;
+  }
+  return Math.min(i, query.length);
+}
+
+/**
+ * The field whose value list `field:( … )` the caret is in, or null when the innermost open paren
+ * is a plain group `( … )` (or there is none). Walks the tokens before the caret with a paren stack.
+ */
+function valueListField(tokens: Array<{ type: string; value: string }>): string | null {
+  const stack: Array<string | null> = [];
+  tokens.forEach((t, i) => {
+    if (t.type === 'LPAREN') {
+      const colon = tokens[i - 1];
+      const field = tokens[i - 2];
+      stack.push(colon?.type === 'COLON' && field?.type === 'IDENT' ? field.value : null);
+    } else if (t.type === 'RPAREN') {
+      stack.pop();
+    }
+  });
+  return stack.length > 0 ? stack[stack.length - 1] : null;
+}
+
+/** Value suggestions (filtered by `prefix`) plus the context for the async value fetch. */
+function valueResult(
+  fieldName: string,
+  prefix: string,
+  replaceStart: number,
+  replaceEnd: number,
+  fields: FieldModel[],
+  values: FieldValue[]
+): SuggestResult {
+  const sqlExpr = fieldSqlExpr(fieldName, fields);
+  if (sqlExpr === null) {
+    // Not a field we know: no value lookup (the typed name must never reach SQL).
+    return { suggestions: [] };
+  }
+  const isNumeric = fieldTypeFor(fieldName, fields) === 'number';
+  const valueContext: ValueContext = { fieldName, sqlExpr, prefix, replaceStart, replaceEnd };
+  const lp = prefix.toLowerCase();
+  const suggestions = values
+    .filter((v) => v.value !== '' && v.value.toLowerCase().includes(lp))
+    .map((v) => valueToSuggestion(v, replaceStart, replaceEnd, isNumeric));
+  return { suggestions, valueContext };
 }
 
 // ── Builders ──────────────────────────────────────────────────────────────────
@@ -357,8 +425,9 @@ function mapKeySuggestions(
     }));
 }
 
-function operatorSuggestions(cursor: number): Suggestion[] {
-  return OPERATORS.map<Suggestion>((op) => ({
+function operatorSuggestions(cursor: number, fieldType?: FieldModel['type']): Suggestion[] {
+  const ranged = RANGE_TYPES.includes(fieldType);
+  return OPERATORS.filter((op) => ranged || op.text === ':' || op.text === ':*').map<Suggestion>((op) => ({
     type: 'operator',
     text: op.text,
     description: op.description,

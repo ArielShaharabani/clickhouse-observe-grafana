@@ -157,3 +157,55 @@ describe('SearchBar — closing on submit (round 3 #20)', () => {
     }
   });
 });
+
+describe('SearchBar — bracket and quote pairing (round 12 #1)', () => {
+  /** Places the caret (or a selection), then presses `key` the way a user would. */
+  function press(input: HTMLInputElement, key: string, start: number, end = start) {
+    input.focus();
+    input.setSelectionRange(start, end);
+    fireEvent.keyDown(input, { key });
+  }
+
+  it.each([
+    ['(', '()'],
+    ['[', '[]'],
+    ['"', '""'],
+  ])('typing %s inserts the pair', async (key, expected) => {
+    const { input } = renderBar(async () => ({ keys: [], total: 0 }));
+    press(input, key, 0);
+    await waitFor(() => expect(input.value).toBe(expected));
+  });
+
+  it('wraps a selection', async () => {
+    const { input } = renderBar(async () => ({ keys: [], total: 0 }), 'a or b');
+    press(input, '(', 0, 6);
+    await waitFor(() => expect(input.value).toBe('(a or b)'));
+  });
+
+  it('typing the closer before an identical closer steps over it', async () => {
+    const { input } = renderBar(async () => ({ keys: [], total: 0 }), 'x:(a)');
+    press(input, ')', 4);
+    await waitFor(() => expect(input.selectionStart).toBe(5));
+    expect(input.value).toBe('x:(a)');
+  });
+
+  it('a closing quote steps over the auto-paired one', async () => {
+    const { input } = renderBar(async () => ({ keys: [], total: 0 }), 'x:"ab"');
+    press(input, '"', 5);
+    await waitFor(() => expect(input.selectionStart).toBe(6));
+    expect(input.value).toBe('x:"ab"');
+  });
+
+  it('Backspace inside an empty pair removes both', async () => {
+    const { input } = renderBar(async () => ({ keys: [], total: 0 }), 'x:()');
+    press(input, 'Backspace', 3);
+    await waitFor(() => expect(input.value).toBe('x:'));
+  });
+
+  it('does not pair before a word or a quote inside a word', () => {
+    const { input } = renderBar(async () => ({ keys: [], total: 0 }), 'abc');
+    press(input, '(', 0);
+    press(input, '"', 2);
+    expect(input.value).toBe('abc');
+  });
+});

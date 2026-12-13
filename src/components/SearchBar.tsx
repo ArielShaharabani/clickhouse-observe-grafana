@@ -51,6 +51,23 @@ interface SearchBarProps {
   onInvalidQuery?: (message: string | null) => void;
 }
 
+/** Auto-paired openers and their closers. `{` is not paired: KQL nested queries aren't supported. */
+const PAIRS: Record<string, string> = { '(': ')', '[': ']', '"': '"' };
+const CLOSERS = new Set([')', ']']);
+
+/** True when `pos` is inside an open "…" phrase (odd number of unescaped quotes before it). */
+function insideQuote(text: string, pos: number): boolean {
+  let open = false;
+  for (let i = 0; i < pos; i++) {
+    if (text[i] === '\\') {
+      i++;
+    } else if (text[i] === '"') {
+      open = !open;
+    }
+  }
+  return open;
+}
+
 /** Readable short labels for the autocomplete badge — replaces the old single-letter badge. */
 const SUGGESTION_TYPE_LABEL: Record<Suggestion['type'], string> = {
   field: 'field',
@@ -326,10 +343,79 @@ export function SearchBar({
     onSearch();
   }, [inputValue, onChange, onSearch, onInvalidQuery, cancelPendingSuggestions]);
 
+  // Programmatic edit (bracket pairing): same follow-up as typing — new draft, caret placed, list refreshed.
+  const editInput = (next: string, selStart: number, selEnd = selStart) => {
+    setInputValue(next);
+    setParseError(null);
+    requestAnimationFrame(() => {
+      if (inputRef.current && inputRef.current.value === next) {
+        inputRef.current.setSelectionRange(selStart, selEnd);
+      }
+    });
+    computeSuggestions(next, selEnd);
+  };
+
+  // Editor-style pairing: "(" "[" and '"' insert their closer, a selection gets wrapped, typing the
+  // closer right before an identical one steps over it, Backspace inside an empty pair removes both.
+  const handlePairKey = (e: KeyboardEvent<HTMLInputElement>): boolean => {
+    if (e.ctrlKey || e.metaKey || e.altKey || e.nativeEvent.isComposing) {
+      return false;
+    }
+    const el = e.currentTarget;
+    const v = el.value;
+    const start = el.selectionStart ?? v.length;
+    const end = el.selectionEnd ?? start;
+    const before = v[start - 1];
+    const after = v[end];
+
+    if (e.key === 'Backspace') {
+      if (start === end && before !== undefined && PAIRS[before] !== undefined && PAIRS[before] === after) {
+        e.preventDefault();
+        editInput(v.slice(0, start - 1) + v.slice(end + 1), start - 1);
+        return true;
+      }
+      return false;
+    }
+
+    const close = PAIRS[e.key];
+    // Step over a closer that is already there (auto-inserted earlier) instead of doubling it.
+    if (start === end && after === e.key && (CLOSERS.has(e.key) || (e.key === '"' && insideQuote(v, start)))) {
+      e.preventDefault();
+      editInput(v, start + 1);
+      return true;
+    }
+    if (close === undefined) {
+      return false;
+    }
+    if (start !== end) {
+      e.preventDefault();
+      editInput(v.slice(0, start) + e.key + v.slice(start, end) + close + v.slice(end), start + 1, end + 1);
+      return true;
+    }
+    // Pair only where a closer can't belong to the next word, and a quote never inside a word,
+    // after a backslash escape, or while closing an open phrase.
+    if (after !== undefined && !/[\s)\]]/.test(after)) {
+      return false;
+    }
+    if (e.key === '"' && ((before !== undefined && !/[\s(:]/.test(before)) || insideQuote(v, start))) {
+      return false;
+    }
+    e.preventDefault();
+    editInput(v.slice(0, start) + e.key + close + v.slice(end), start + 1);
+    return true;
+  };
+
   const onKeyDown = (e: KeyboardEvent<HTMLInputElement>) => {
+    if (handlePairKey(e)) {
+      return;
+    }
     if (!open || suggestions.length === 0) {
       if (e.key === 'Enter') {
         commit();
+      } else if (e.key === 'ArrowDown') {
+        // Kibana: ArrowDown on a closed list reopens it for the caret position.
+        e.preventDefault();
+        computeSuggestions(e.currentTarget.value, e.currentTarget.selectionStart ?? e.currentTarget.value.length);
       }
       return;
     }
@@ -386,6 +472,20 @@ export function SearchBar({
     }
   };
 
+  // Kibana refreshes the list whenever the caret moves without typing (arrow keys, Home/End, a
+  // click), so the suggestions always describe the spot the caret is at.
+  const refreshAtCaret = (el: HTMLInputElement) => {
+    computeSuggestions(el.value, el.selectionStart ?? el.value.length);
+  };
+  const onKeyUp = (e: KeyboardEvent<HTMLInputElement>) => {
+    if (e.key === 'ArrowLeft' || e.key === 'ArrowRight' || e.key === 'Home' || e.key === 'End') {
+      refreshAtCaret(e.currentTarget);
+    }
+  };
+  const onClickInput = (e: React.MouseEvent<HTMLInputElement>) => {
+    refreshAtCaret(e.currentTarget);
+  };
+
   const onBlur = () => {
     // Delay close so that clicks on suggestion items fire first
     setTimeout(() => {
@@ -407,6 +507,8 @@ export function SearchBar({
           value={inputValue}
           onChange={onInputChange}
           onKeyDown={onKeyDown}
+          onKeyUp={onKeyUp}
+          onClick={onClickInput}
           onFocus={onFocus}
           onBlur={onBlur}
           placeholder={placeholder}
