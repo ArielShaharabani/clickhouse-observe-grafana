@@ -22,7 +22,7 @@ const row = (part: string, offset: number, t = 1) => ({
 describe('missingColumns', () => {
   it('lists only extra columns the rows do not carry', () => {
     const wanted = [col('Timestamp', true), col('A'), col('B')];
-    expect(missingColumns(wanted, new Set(['col:A'])).map((c) => c.key)).toEqual(['B']);
+    expect(missingColumns(wanted, new Set(['col:A']))?.map((c) => c.key)).toEqual(['B']);
     expect(missingColumns([col('Timestamp', true)], new Set())).toEqual([]);
   });
   it('gives up on the Document column', () => {
