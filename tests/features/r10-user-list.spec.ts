@@ -3,6 +3,8 @@ import { test, expect } from '../fixtures';
 const APP = '/a/poortuna-clickhouse-observe-app';
 
 test('Map keys are listed at their column like JSON paths; filter pills read Col.key', async ({ page }) => {
+  // The field list is virtualized: a tall viewport renders every row this test compares.
+  await page.setViewportSize({ width: 1400, height: 2000 });
   const filters = JSON.stringify([{ id: 'f1', field: "LogAttributes['http.method']", op: '=', value: 'GET' }]);
   await page.goto(`${APP}/logs?ds=spec-fixture&filters=${encodeURIComponent(filters)}`);
   await expect(page.getByText('LogAttributes.http.method = GET')).toBeVisible();
