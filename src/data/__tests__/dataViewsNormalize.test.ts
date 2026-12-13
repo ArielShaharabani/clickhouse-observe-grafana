@@ -32,3 +32,27 @@ describe('prune hints', () => {
     expect(loadPruneHint('k')).toBeUndefined();
   });
 });
+
+describe('popularFields', () => {
+  beforeEach(() => localStorage.clear());
+
+  it('is sanitized on load: strings only, de-duplicated, bounded; empty is dropped', () => {
+    const junk = [1, null, '', 'a', 'a', 'b', 'x'.repeat(500), { id: 'c' }];
+    const many = Array.from({ length: 200 }, (_, i) => `f${i}`);
+    const [v, w, e] = migrateLegacyConfig({
+      dataViews: [
+        { id: 'a', name: 'a', popularFields: junk },
+        { id: 'b', name: 'b', popularFields: many },
+        { id: 'c', name: 'c', popularFields: 'nope' },
+      ],
+    } as never);
+    expect(v.popularFields).toEqual(['a', 'b']);
+    expect(w.popularFields).toHaveLength(50);
+    expect(e).not.toHaveProperty('popularFields');
+  });
+
+  it('round-trips through the personal store in order', () => {
+    savePersonalView({ ...DEFAULT_SOURCE_CONFIG, name: 'p', popularFields: ['Z', 'A'] });
+    expect(loadPersonalViews()[0].popularFields).toEqual(['Z', 'A']);
+  });
+});

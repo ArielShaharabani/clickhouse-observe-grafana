@@ -81,6 +81,8 @@ export interface SourceConfig {
    * remain reorderable/removable in the grid like any manually-added column (isCore: false).
    */
   pinnedColumns?: SelectedColumn[];
+  /** Admin-defined fields always listed first in Discover's "Popular fields" (field ids, same format as the per-browser pins in state/fieldUsage.ts), in this order; users cannot unpin them. Undefined/empty = none. */
+  popularFields?: string[];
   /** Append `select_sequential_consistency = 1` to every query for this view — makes whichever
    *  replica answers catch up from Keeper first, so a round-robin load balancer (e.g. an
    *  OpenShift Route) in front of a multi-replica cluster can't serve a stale or missing read.
