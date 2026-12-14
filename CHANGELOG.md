@@ -10,6 +10,16 @@ Versions track the plugin's release history. `Unreleased` collects commits not y
 
 ---
 
+## [0.86.1] — 2026-12-14
+
+- Saving from Visualize and Discover follows Grafana's dashboard and folder permissions instead of the org role. A Viewer who has Editor permission on a dashboard or folder can now save there. Before, every save was blocked for them.
+- The save dialogs list only dashboards you can edit. A new dashboard or library panel goes to a folder you choose from the folders you can edit; the top level is offered only to Editors and Admins.
+- Save and return checks the dashboard's own permission. A view-only dashboard disables it and suggests Save as new.
+- Every disabled save button explains why on hover: no chart yet, a query error, no edit permission, no dashboard picked, a missing title, and so on.
+- The Existing / New destination options are now really disabled when you can't use them. Grafana's radio group ignored the per-option flag.
+
+---
+
 ## [0.86.0] — 2026-12-13
 
 - Pinning a field no longer overlaps the hover buttons or shifts the row: the pin has its own fixed slot at the row's right edge.

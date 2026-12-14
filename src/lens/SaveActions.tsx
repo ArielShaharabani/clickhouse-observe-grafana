@@ -18,19 +18,22 @@ import { findDashboardPanel } from '../data/panelExport';
 import { buildShareUrl, isRelativeRange, VISUALIZE_SHAREABLE_PARAMS } from '../data/shareLink';
 import { errMsg } from '../errMsg';
 import { ShareLinkModal } from '../components/SessionActions/ShareLinkModal';
-import { canCreateDashboards, canViewDashboards } from '../utils/permissions';
+import { canViewDashboards } from '../utils/permissions';
+import { noSaveReason, useSaveAccess } from '../data/saveAccess';
 import { LensPanel } from './panelExport';
 import { lossList, PanelImport } from './panelImport';
 import { assertClassicDashboard } from './panelImportLoad';
 import { OpenPanelModal } from './OpenPanelModal';
 import { OPEN_PANEL_EVENT, takePickerRequest } from './paletteLink';
 import { dashboardReturnPath, DashboardReturn, panelEdits, readDashboardReturn, VISUALIZE_SOURCE_KEY } from './panelSource';
-import { returnSaveError, ReturnTarget, saveAndReturn, SaveLensModal } from './SaveLensModal';
+import { returnBlockReason, returnSaveError, ReturnTarget, saveAndReturn, SaveLensModal } from './SaveLensModal';
 
 interface Props {
   /** Visualize's URL parameters (string form). */
   paramsKey: string;
   disabled: boolean;
+  /** Why saving is disabled (shown on hover over the save buttons). */
+  disabledReason?: string;
   defaultTitle: string;
   buildPanel: (title: string, description: string) => LensPanel;
   timeRange: TimeRange;
@@ -73,6 +76,7 @@ export async function loadReturnTarget(ret: DashboardReturn): Promise<ReturnTarg
     panelDescription: text(panel.description, 2000),
     madeInVisualize: editsInVisualize(panel),
     edits: panelEdits(panel),
+    canSave: meta.canSave !== false,
   };
 }
 
@@ -87,7 +91,7 @@ function editsInVisualize(panel: Record<string, unknown>): boolean {
 /** Any other panel whose conversion isn't known (failed, or the link has no import marker) may lose everything. */
 const UNKNOWN_LOSS = ['The original query and panel settings (they were not read into Visualize)'];
 
-export function SaveActions({ paramsKey, disabled, defaultTitle, buildPanel, timeRange, imported, hasChart, onTitle, onLeave }: Props) {
+export function SaveActions({ paramsKey, disabled, disabledReason, defaultTitle, buildPanel, timeRange, imported, hasChart, onTitle, onLeave }: Props) {
   const ret = useMemo(() => readDashboardReturn(new URLSearchParams(paramsKey)), [paramsKey]);
   const retKey = ret ? `${ret.uid}:${ret.panelId}` : '';
   const [target, setTarget] = useState<{ key: string; value?: ReturnTarget; error?: string } | null>(null);
@@ -114,7 +118,9 @@ export function SaveActions({ paramsKey, disabled, defaultTitle, buildPanel, tim
     return () => window.removeEventListener(OPEN_PANEL_EVENT, take);
   }, []);
   const canView = useMemo(() => canViewDashboards(), []);
-  const canSave = useMemo(() => canCreateDashboards(), []);
+  // Where the user may save (dashboard/folder permissions, not the org role).
+  const { access } = useSaveAccess();
+  const nowhere = noSaveReason(access);
   // The chart as it was when the panel opened: Cancel only asks when it has changed since.
   const baseline = useRef<{ key: string; chart: string } | null>(null);
   const paramsRef = useRef(paramsKey);
@@ -156,6 +162,18 @@ export function SaveActions({ paramsKey, disabled, defaultTitle, buildPanel, tim
 
   const loaded = target?.key === retKey ? target : null;
   const returnTarget = loaded?.value;
+  const canSave = Boolean(returnTarget) && !returnBlockReason(returnTarget as ReturnTarget);
+  // Why each save button is disabled (hover); undefined = enabled.
+  const saveNewReason = disabled ? (disabledReason ?? 'The chart is not ready to save') : nowhere;
+  const returnReason = disabled
+    ? (disabledReason ?? 'The chart is not ready to save')
+    : loaded?.error
+      ? `Can't save back to the dashboard: ${loaded.error}`
+      : !returnTarget
+        ? 'Loading the dashboard…'
+        : returning
+          ? undefined
+          : returnBlockReason(returnTarget);
   // Replacing the panel loses what the chart does not carry over: every replace goes through the
   // warning. Fails safe: without an analysis, only a panel made in Visualize saves directly.
   const loss = useMemo(
@@ -236,27 +254,34 @@ export function SaveActions({ paramsKey, disabled, defaultTitle, buildPanel, tim
           >
             Cancel
           </Button>
-          <Button size="sm" variant="secondary" icon="save" onClick={() => setSaveOpen('new')} disabled={disabled}>
+          <Button
+            size="sm"
+            variant="secondary"
+            icon="save"
+            onClick={() => setSaveOpen('new')}
+            disabled={Boolean(saveNewReason)}
+            tooltip={saveNewReason}
+          >
             Save as new
           </Button>
           <Button
             size="sm"
             icon="save"
             onClick={requestReturn}
-            disabled={disabled || !returnTarget || !canSave || returning}
-            tooltip={
-              loaded?.error
-                ? `Can't save back to the dashboard: ${loaded.error}`
-                : !canSave
-                  ? 'You do not have permission to save dashboards'
-                  : 'Replace the panel on its dashboard and go back'
-            }
+            disabled={Boolean(returnReason) || returning}
+            tooltip={returnReason ?? 'Replace the panel on its dashboard and go back'}
           >
             Save and return
           </Button>
         </>
       ) : (
-        <Button size="sm" icon="save" onClick={() => setSaveOpen('new')} disabled={disabled}>
+        <Button
+          size="sm"
+          icon="save"
+          onClick={() => setSaveOpen('new')}
+          disabled={Boolean(saveNewReason)}
+          tooltip={saveNewReason}
+        >
           Save
         </Button>
       )}
@@ -266,7 +291,6 @@ export function SaveActions({ paramsKey, disabled, defaultTitle, buildPanel, tim
         defaultTitle={defaultTitle}
         buildPanel={buildPanel}
         timeRange={timeRange}
-        canSaveDashboards={canSave}
         returnTo={returnTarget}
         onReturn={onLeave}
         startAsNew={saveOpen === 'new'}

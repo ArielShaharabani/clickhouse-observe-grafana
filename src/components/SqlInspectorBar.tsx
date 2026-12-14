@@ -24,7 +24,8 @@ interface SqlInspectorBarProps {
   activeViewId?: string;
   onLoadSaved: (search: SavedSearch, newTimeRange?: TimeRange) => void;
   onSavedSearchSaved?: (search: SavedSearch) => void;
-  canAddToDashboard: boolean;
+  /** Why Add to dashboard is disabled (the user can save nowhere); undefined = enabled. */
+  addToDashboardBlocked?: string;
   onOpenAddToDashboard: () => void;
 
   onToggleRawSql: () => void;
@@ -53,7 +54,7 @@ export function SqlInspectorBar({
   activeViewId,
   onLoadSaved,
   onSavedSearchSaved,
-  canAddToDashboard,
+  addToDashboardBlocked,
   onOpenAddToDashboard,
   onToggleRawSql,
   showSqlInspect,
@@ -131,8 +132,8 @@ export function SqlInspectorBar({
             size="sm"
             icon="apps"
             onClick={onOpenAddToDashboard}
-            disabled={!canAddToDashboard}
-            tooltip={canAddToDashboard ? 'Add to dashboard' : 'You do not have permission to create dashboards'}
+            disabled={Boolean(addToDashboardBlocked)}
+            tooltip={addToDashboardBlocked ?? 'Add to dashboard'}
           >
             Add to dashboard
           </Button>

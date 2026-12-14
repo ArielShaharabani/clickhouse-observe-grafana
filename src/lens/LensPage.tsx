@@ -976,6 +976,19 @@ export function LensPage({ tabStrip, onTitle, onLeave }: LensPageProps = {}) {
           <SaveActions
             paramsKey={paramsKey}
             disabled={blankChart || chartFieldsLoading || !!queryError || !!calcError || panelImport.pending}
+            disabledReason={
+              panelImport.pending
+                ? 'Loading the panel…'
+                : blankChart
+                  ? 'Add a field to build a chart first'
+                  : chartFieldsLoading
+                    ? 'Loading fields…'
+                    : queryError
+                      ? 'Fix the query error first'
+                      : calcError
+                        ? 'Fix the chart error first'
+                        : undefined
+            }
             imported={panelImport.imported}
             hasChart={!blankChart}
             defaultTitle={defaultPanelTitle(lens)}
