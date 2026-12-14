@@ -26,7 +26,7 @@ import { FieldStatsTab } from '../components/FieldStatsTab/FieldStatsTab';
 import { AddToDashboardModal } from '../components/AddToDashboard/AddToDashboardModal';
 import { SqlInspectorBar } from '../components/SqlInspectorBar';
 import { DiagnosticsDrawer } from '../components/Diagnostics/DiagnosticsDrawer';
-import { canCreateDashboards } from '../utils/permissions';
+import { noSaveReason, useSaveAccess } from '../data/saveAccess';
 import { runQueryRows } from '../data/runQuery';
 import { useAbortOnUnmount } from '../data/abortOnUnmount';
 import { fetchNewestFirst, isNewestFirstSort, narrowTimeRange } from '../data/windowedSearch';
@@ -479,7 +479,8 @@ export function LogsExplorer({ tabId, tabStrip, onTitle }: LogsExplorerProps = {
   // Only `runRawSql` (Run button / Ctrl+Enter) commits it to queryState.rawSql.
   const [rawSqlDraft, setRawSqlDraft] = useState('');
   const [addToDashboardOpen, setAddToDashboardOpen] = useState(false);
-  const canAddToDashboard = useMemo(() => canCreateDashboards(), []);
+  // Disabled (with the reason on hover) only once Grafana says the user can save nowhere.
+  const addToDashboardBlocked = noSaveReason(useSaveAccess().access);
 
   // Pagination
   const [pageSize, setPageSize] = useState(DEFAULT_PAGE_SIZE);
@@ -1946,7 +1947,7 @@ export function LogsExplorer({ tabId, tabStrip, onTitle }: LogsExplorerProps = {
           activeViewId={activeView?.id}
           onLoadSaved={onLoadSaved}
           onSavedSearchSaved={openSavedSearch}
-          canAddToDashboard={canAddToDashboard}
+          addToDashboardBlocked={addToDashboardBlocked}
           onOpenAddToDashboard={() => setAddToDashboardOpen(true)}
           onToggleRawSql={onToggleRawSql}
           showSqlInspect={showSqlInspect}

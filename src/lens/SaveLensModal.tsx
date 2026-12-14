@@ -7,7 +7,7 @@
  * (same id and position) on its dashboard, then goes back to it with the time range the user had
  * there. "Save as new" switches to the usual destinations.
  */
-import React, { useEffect, useId, useState } from 'react';
+import React, { useId, useMemo, useState } from 'react';
 import { css } from '@emotion/css';
 import { AppEvents, GrafanaTheme2, TimeRange } from '@grafana/data';
 import { getAppEvents, locationService } from '@grafana/runtime';
@@ -25,7 +25,6 @@ import {
   TextArea,
   useStyles2,
 } from '@grafana/ui';
-import { errMsg } from '../errMsg';
 import {
   appendPanelsToDashboard,
   buildNewDashboard,
@@ -38,9 +37,17 @@ import {
   dashboardSaveError,
   deleteLibraryPanel,
   getDashboard,
+  NO_SAVE_ACCESS,
   saveDashboard,
-  searchDashboards,
 } from '../data/dashboards';
+import {
+  canCreateDashboard,
+  canSaveAnywhere,
+  dashboardOptions,
+  folderOptions,
+  folderUidOf,
+  useSaveAccess,
+} from '../data/saveAccess';
 import { LensPanel } from './panelExport';
 import { dashboardReturnPath, DashboardReturn, withEditLink } from './panelSource';
 
@@ -52,6 +59,8 @@ export interface SaveLensRequest {
   dashboardUid?: string;
   /** Title of a new dashboard (default: the panel title). */
   dashboardTitle?: string;
+  /** Folder of a new dashboard and of the library panel (undefined = top level). */
+  folderUid?: string;
   library: boolean;
   timeRange: TimeRange;
 }
@@ -68,7 +77,15 @@ export interface ReturnTarget extends DashboardReturn {
   madeInVisualize?: boolean;
   /** What was edited in Grafana since (replacing the panel loses it). */
   edits?: string[];
+  /** Grafana's `meta.canSave`: the user may change this dashboard (false = view only). */
+  canSave?: boolean;
 }
+
+/** Why Save and return is not possible on this dashboard (undefined when it is). */
+export const returnBlockReason = (t: ReturnTarget): string | undefined =>
+  t.canSave === false
+    ? `You can view the dashboard "${t.dashboardTitle}" but not edit it. Use Save as new, or ask for Editor permission on it.`
+    : undefined;
 
 /**
  * Save and return: the panel replaces panel `panelId` (same id, same grid position) on the
@@ -95,7 +112,7 @@ export function returnSaveError(e: unknown): string {
 export async function saveLens(req: SaveLensRequest): Promise<{ url?: string }> {
   const { panel, destination } = req;
   const { id, gridPos, ...model } = panel;
-  const ref = req.library ? await createLibraryPanel(panel.title, model) : undefined;
+  const ref = req.library ? await createLibraryPanel(panel.title, model, req.folderUid) : undefined;
   if (destination === 'none') {
     return {};
   }
@@ -104,7 +121,7 @@ export async function saveLens(req: SaveLensRequest): Promise<{ url?: string }> 
     if (destination === 'new') {
       const title = req.dashboardTitle?.trim() || panel.title;
       const dash = { ...buildNewDashboard([withEditLink(onDashboard, onDashboard.id)], title), time: dashboardTime(req.timeRange) };
-      return { url: (await saveDashboard(dash)).url };
+      return { url: (await (req.folderUid ? saveDashboard(dash, { folderUid: req.folderUid }) : saveDashboard(dash))).url };
     }
     const existing = await getDashboard(req.dashboardUid as string);
     const merged = appendPanelsToDashboard(existing.dashboard, [onDashboard]);
@@ -124,7 +141,6 @@ interface Props {
   /** Builds the panel with the chosen title / description. */
   buildPanel: (title: string, description: string) => LensPanel;
   timeRange: TimeRange;
-  canSaveDashboards: boolean;
   /** Opened from a dashboard panel: Save and return replaces it. */
   returnTo?: ReturnTarget;
   /** The panel was saved back: leaving for its dashboard. */
@@ -145,7 +161,6 @@ export function SaveLensModal({
   defaultTitle,
   buildPanel,
   timeRange,
-  canSaveDashboards,
   returnTo,
   onReturn,
   startAsNew,
@@ -157,13 +172,13 @@ export function SaveLensModal({
   const ids = useId();
   const [title, setTitle] = useState(returnTo?.panelTitle || defaultTitle);
   const [description, setDescription] = useState(returnTo?.panelDescription ?? '');
-  const [destination, setDestination] = useState<SaveDestination>('new');
-  const [dashboardUid, setDashboardUid] = useState<string | undefined>();
+  const [picked, setDestination] = useState<SaveDestination>('new');
+  const [pickedUid, setDashboardUid] = useState<string | undefined>();
   const [library, setLibrary] = useState(false);
   const [dashboardTitle, setDashboardTitle] = useState(returnTo?.panelTitle || defaultTitle);
   const [titleEdited, setTitleEdited] = useState(false);
-  const [options, setOptions] = useState<Array<{ label: string; value: string }> | null>(null);
-  const [loadError, setLoadError] = useState('');
+  const [folder, setFolder] = useState<string | undefined>();
+  const { access, error: accessError, retry: retryAccess } = useSaveAccess(isOpen);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState('');
   const [asNew, setAsNew] = useState(!returnTo || Boolean(startAsNew));
@@ -179,47 +194,70 @@ export function SaveLensModal({
       setAsNew(!returnTo || Boolean(startAsNew));
       setTitle(start);
       setDescription(returnTo?.panelDescription ?? '');
-      const same = Boolean(preferSameDashboard && returnTo && startAsNew && canSaveDashboards);
+      const same = Boolean(preferSameDashboard && returnTo && startAsNew && returnTo.canSave !== false);
       setUnderstood(false);
-      setDestination(same ? 'existing' : canSaveDashboards ? 'new' : 'none');
+      setDestination(same ? 'existing' : 'new');
       setDashboardUid(same ? returnTo?.uid : undefined);
       setLibrary(false);
       setDashboardTitle(start);
       setTitleEdited(false);
-      setOptions(null);
-      setLoadError('');
+      setFolder(undefined);
       setError(initialError ?? '');
     }
   }
 
-  useEffect(() => {
-    if (!isOpen || destination !== 'existing' || options !== null || loadError) {
-      return;
-    }
-    let cancelled = false;
-    searchDashboards().then(
-      (hits) =>
-        !cancelled &&
-        setOptions(
-          hits.map((h) => ({ label: h.folderTitle ? `${h.folderTitle} / ${h.title}` : h.title, value: h.uid }))
-        ),
-      (e) => !cancelled && setLoadError(errMsg(e))
-    );
-    return () => {
-      cancelled = true;
-    };
-  }, [isOpen, destination, options, loadError]);
+  // What the user may save to (Grafana's permissions, not the org role: a Viewer can be an editor
+  // of a dashboard or folder). Unknown while loading; a failed lookup leaves the save to Grafana.
+  const known = access !== undefined;
+  const existingOk = !known || access.dashboards.length > 0;
+  const createOk = !known || canCreateDashboard(access);
+  const dashOptions = useMemo(() => (access ? dashboardOptions(access) : null), [access]);
+  const folders = useMemo(() => (access ? folderOptions(access) : []), [access]);
+  const folderValue = folder ?? folders[0]?.value;
+  // Once the access is known, a destination the user can't use moves to one they can.
+  const destination: SaveDestination = !known
+    ? picked
+    : picked === 'new' && !createOk
+      ? existingOk ? 'existing' : 'none'
+      : picked === 'existing' && !existingOk
+        ? createOk ? 'new' : 'none'
+        : picked;
+  const dashboardUid = picked === destination && (!known || access.dashboards.some((d) => d.uid === pickedUid)) ? pickedUid : undefined;
 
   const toDashboard = destination !== 'none';
   const replacing = Boolean(returnTo) && !asNew;
   const needsConfirm = Boolean(confirmLoss && confirmLoss.length > 0);
-  const canReturn = !saving && Boolean(title.trim()) && canSaveDashboards && (!needsConfirm || understood);
-  const canSave =
-    !saving &&
-    Boolean(title.trim()) &&
-    (toDashboard
-      ? canSaveDashboards && (destination === 'new' ? Boolean(dashboardTitle.trim()) : Boolean(dashboardUid))
-      : library);
+  const needsFolder = destination === 'new' || library;
+
+  // Why the primary button is disabled (shown on hover); undefined = it can save.
+  const returnReason = !title.trim()
+    ? 'Enter a title'
+    : returnTo && returnBlockReason(returnTo)
+      ? returnBlockReason(returnTo)
+      : needsConfirm && !understood
+        ? 'Tick "Replace the original panel anyway" first'
+        : undefined;
+  const saveReason = !title.trim()
+    ? 'Enter a title'
+    : !known && !accessError
+      ? 'Checking where you can save…'
+      : destination === 'new' && !createOk
+        ? "You can't create dashboards in any folder"
+        : destination === 'new' && !dashboardTitle.trim()
+          ? 'Enter a dashboard title'
+          : destination === 'existing' && !existingOk
+            ? "You don't have edit permission on any dashboard"
+            : destination === 'existing' && !dashboardUid
+              ? 'Select a dashboard'
+              : destination === 'none' && !library
+                ? 'Choose a dashboard, or turn on "Add to library"'
+                : library && !createOk
+                  ? "You can't create library panels in any folder"
+                  : needsFolder && known && !folderValue
+                    ? 'Choose a folder'
+                    : undefined;
+  const canReturn = !saving && !returnReason;
+  const canSave = !saving && !saveReason;
 
   const onSaveAndReturn = async () => {
     if (!returnTo) {
@@ -248,6 +286,7 @@ export function SaveLensModal({
         destination,
         dashboardUid,
         dashboardTitle,
+        folderUid: needsFolder ? folderUidOf(folderValue) : undefined,
         library,
         timeRange,
       });
@@ -316,18 +355,40 @@ export function SaveLensModal({
           />
         </Alert>
       )}
+      {replacing && returnTo && returnBlockReason(returnTo) && (
+        <Alert title="You can't edit this dashboard" severity="warning" className={styles.alert}>
+          {returnBlockReason(returnTo)}
+        </Alert>
+      )}
+      {!replacing && accessError && (
+        <Alert title="Couldn't check where you can save" severity="warning" className={styles.alert}>
+          {accessError}{' '}
+          <Button size="sm" variant="secondary" fill="text" onClick={retryAccess}>
+            Retry
+          </Button>
+        </Alert>
+      )}
       {!replacing && (
         <>
       <Field
         label="Add to dashboard"
-        description={canSaveDashboards ? undefined : 'You do not have permission to save dashboards.'}
+        description={known && !canSaveAnywhere(access) ? NO_SAVE_ACCESS : undefined}
       >
         <RadioButtonGroup
           value={destination}
           onChange={(v) => setDestination(v as SaveDestination)}
+          disabledOptions={[...(existingOk ? [] : ['existing' as const]), ...(createOk ? [] : ['new' as const])]}
           options={[
-            { label: 'Existing', value: 'existing', disabled: !canSaveDashboards },
-            { label: 'New', value: 'new', disabled: !canSaveDashboards },
+            {
+              label: 'Existing',
+              value: 'existing',
+              description: existingOk ? undefined : "You don't have edit permission on any dashboard",
+            },
+            {
+              label: 'New',
+              value: 'new',
+              description: createOk ? undefined : "You can't create dashboards in any folder",
+            },
             { label: 'None', value: 'none' },
           ]}
         />
@@ -345,20 +406,18 @@ export function SaveLensModal({
         </Field>
       )}
       {destination === 'existing' && (
-        <Field label="Select dashboard" required htmlFor={`${ids}-dash`}>
-          {loadError ? (
-            <Alert title="Failed to load dashboards" severity="error" className={styles.alert}>
-              {loadError}{' '}
-              <Button size="sm" variant="secondary" fill="text" onClick={() => setLoadError('')}>
-                Retry
-              </Button>
-            </Alert>
-          ) : options === null ? (
-            <Spinner size="sm" />
+        <Field
+          label="Select dashboard"
+          description="Dashboards you can edit"
+          required
+          htmlFor={`${ids}-dash`}
+        >
+          {dashOptions === null ? (
+            accessError ? <span /> : <Spinner size="sm" />
           ) : (
             <Combobox
               id={`${ids}-dash`}
-              options={options}
+              options={dashOptions}
               value={dashboardUid ?? null}
               onChange={(o) => setDashboardUid(o?.value)}
               placeholder="Select dashboard…"
@@ -373,6 +432,20 @@ export function SaveLensModal({
       >
         <Switch id={`${ids}-lib`} value={library} onChange={(e) => setLibrary(e.currentTarget.checked)} />
       </Field>
+      {needsFolder && known && folders.length > 0 && (
+        <Field
+          label="Folder"
+          description={destination === 'new' ? 'Where the new dashboard (and library panel) is saved' : 'Where the library panel is saved'}
+          htmlFor={`${ids}-folder`}
+        >
+          <Combobox
+            id={`${ids}-folder`}
+            options={folders}
+            value={folderValue ?? null}
+            onChange={(o) => setFolder(o?.value)}
+          />
+        </Field>
+      )}
         </>
       )}
       <div className={styles.actions}>
@@ -385,11 +458,11 @@ export function SaveLensModal({
           </Button>
         )}
         {replacing ? (
-          <Button variant="primary" onClick={onSaveAndReturn} disabled={!canReturn}>
+          <Button variant="primary" onClick={onSaveAndReturn} disabled={!canReturn} tooltip={saving ? undefined : returnReason}>
             {saving ? <Spinner size="sm" inline /> : 'Save and return'}
           </Button>
         ) : (
-          <Button variant="primary" onClick={onSave} disabled={!canSave}>
+          <Button variant="primary" onClick={onSave} disabled={!canSave} tooltip={saving ? undefined : saveReason}>
             {saving ? <Spinner size="sm" inline /> : toDashboard ? 'Save and go to dashboard' : 'Save to library'}
           </Button>
         )}

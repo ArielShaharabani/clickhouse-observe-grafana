@@ -3,11 +3,11 @@ import { dateTime } from '@grafana/data';
 import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { SaveActions } from '../SaveActions';
 import { PanelImport } from '../panelImport';
-import { getDashboard, saveDashboard, searchDashboards } from '../../data/dashboards';
+import { getDashboard, loadSaveAccess, saveDashboard } from '../../data/dashboards';
 import { editInVisualizePath, IMPORT_PARAM } from '../panelSource';
 
 jest.mock('../../data/dashboards');
-jest.mock('../../utils/permissions', () => ({ canCreateDashboards: () => true, canViewDashboards: () => true }));
+jest.mock('../../utils/permissions', () => ({ canViewDashboards: () => true }));
 const push = jest.fn();
 HTMLCanvasElement.prototype.getContext = (() => ({ measureText: () => ({ width: 10 }) })) as never;
 jest.mock('@grafana/runtime', () => ({
@@ -33,7 +33,7 @@ function setup(imported?: PanelImport, targets?: object[]) {
   d.panels[0].targets = targets;
   (getDashboard as jest.Mock).mockResolvedValue({ dashboard: d, meta: {} });
   (saveDashboard as jest.Mock).mockResolvedValue({ uid: 'abc', url: '/d/abc' });
-  (searchDashboards as jest.Mock).mockResolvedValue([]);
+  (loadSaveAccess as jest.Mock).mockResolvedValue({ dashboards: [{ uid: 'abc', title: 'Dash', url: '/d/abc' }], folders: [], root: true });
   const buildPanel = jest.fn((title: string) => ({
     id: 1,
     type: 'timeseries',
@@ -154,9 +154,12 @@ describe('every replace of an original panel goes through the check', () => {
     // The failed save opens the dialog with the reason; replacing from there asks again.
     const save = await screen.findByRole('dialog', { name: 'Save Lens visualization' });
     const btn = within(save).getByRole('button', { name: 'Save and return' });
-    expect(btn).toBeDisabled();
+    // Disabled with its reason on hover (Grafana renders that as aria-disabled).
+    expect(btn).toHaveAttribute('aria-disabled', 'true');
     fireEvent.click(within(save).getByRole('checkbox'));
-    expect(btn).toBeEnabled();
+    const enabled = within(save).getByRole('button', { name: 'Save and return' });
+    expect(enabled).toBeEnabled();
+    expect(enabled).not.toHaveAttribute('aria-disabled', 'true');
   });
 
   it('Open panel is offered next to the save actions', async () => {

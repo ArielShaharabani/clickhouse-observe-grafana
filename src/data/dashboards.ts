@@ -34,6 +34,70 @@ export async function searchDashboards(query = ''): Promise<DashboardHit[]> {
   return getBackendSrv().get<DashboardHit[]>(`/api/search?${params.toString()}`);
 }
 
+export interface FolderHit {
+  uid: string;
+  title: string;
+  /** The parent folder (nested folders). */
+  folderTitle?: string;
+}
+
+/**
+ * Where the signed-in user may save, from Grafana's own permissions (not the org role): a Viewer
+ * can still have Edit on a dashboard or a folder. `dashboards`: dashboards they can change;
+ * `folders`: folders they can create dashboards (and library panels) in; `root`: the top level.
+ */
+export interface SaveAccess {
+  dashboards: DashboardHit[];
+  folders: FolderHit[];
+  root: boolean;
+}
+
+/** Shown when the user can save nowhere (every save button disabled says this). */
+export const NO_SAVE_ACCESS =
+  "You don't have edit permission on any dashboard or folder. Ask a Grafana admin for Editor access to a dashboard or folder.";
+
+/** Creating at the top level needs the Editor role (Grafana grants it there by role, not by folder). */
+export function canCreateAtRoot(): boolean {
+  const user = config.bootData?.user as { orgRole?: string; isGrafanaAdmin?: boolean } | undefined;
+  return Boolean(user && (user.orgRole === 'Editor' || user.orgRole === 'Admin' || user.isGrafanaAdmin));
+}
+
+const searchEditable = (type: 'dash-db' | 'dash-folder') =>
+  getBackendSrv().get<unknown>(
+    `/api/search?${new URLSearchParams({ type, permission: 'Edit', limit: '5000' }).toString()}`,
+    undefined,
+    undefined,
+    { showErrorAlert: false }
+  );
+
+const hits = <T extends { uid: string; title: string }>(v: unknown): T[] =>
+  (Array.isArray(v) ? v : []).filter((h): h is T => typeof h?.uid === 'string' && typeof h?.title === 'string');
+
+let accessCache: { at: number; value: Promise<SaveAccess> } | null = null;
+const ACCESS_TTL_MS = 30_000;
+
+/** The user's save access (cached briefly: every save button and dialog asks for it). */
+export function loadSaveAccess(): Promise<SaveAccess> {
+  if (accessCache && Date.now() - accessCache.at < ACCESS_TTL_MS) {
+    return accessCache.value;
+  }
+  const value = Promise.all([searchEditable('dash-db'), searchEditable('dash-folder')]).then(([d, f]) => ({
+    dashboards: hits<DashboardHit>(d),
+    folders: hits<FolderHit>(f),
+    root: canCreateAtRoot(),
+  }));
+  accessCache = { at: Date.now(), value };
+  value.catch(() => {
+    accessCache = null;
+  });
+  return value;
+}
+
+/** Test hook: forget the cached access. */
+export function resetSaveAccess(): void {
+  accessCache = null;
+}
+
 /** Fetch a dashboard's full JSON model by uid, so panels can be appended to it. */
 export async function getDashboard(uid: string): Promise<DashboardGetResult> {
   // The uid can come from a URL or dashboard JSON: only Grafana's uid shape reaches the API path.
@@ -122,7 +186,7 @@ export function dashboardSaveError(e: unknown, title?: string): string {
     return 'The dashboard no longer exists.';
   }
   if (err?.status === 403) {
-    return 'You do not have permission to save this dashboard.';
+    return 'You do not have permission to save there. Pick a dashboard or folder you can edit.';
   }
   const msg = typeof err?.data?.message === 'string' ? err.data.message : '';
   return msg || errMsg(e);

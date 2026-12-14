@@ -16,6 +16,8 @@ import { SavedSearchMenu } from '../SavedSearches/SavedSearchMenu';
 import { FieldsContext } from '../FieldsContext';
 
 const mockPush = jest.fn();
+// Combobox measures its options' text.
+HTMLCanvasElement.prototype.getContext = (() => ({ measureText: () => ({ width: 10 }) })) as never;
 jest.mock('@grafana/runtime', () => ({
   ...jest.requireActual('@grafana/runtime'),
   locationService: { push: (p: string) => mockPush(p) },
@@ -29,6 +31,7 @@ jest.mock('../../data/dashboards', () => {
     getDashboard: jest.fn(),
     saveDashboard: jest.fn(),
     searchDashboards: jest.fn(),
+    loadSaveAccess: jest.fn(),
     findDashboardsByTitle: jest.fn(),
     createLibraryPanel: jest.fn(),
     deleteLibraryPanel: jest.fn(),
@@ -64,8 +67,15 @@ const buildPanel = (title: string, description: string) => ({
   targets: [],
 });
 
+const fullAccess: dashboards.SaveAccess = {
+  dashboards: [{ uid: 'u1', title: 'Ops', url: '/d/u1' }],
+  folders: [{ uid: 'f', title: 'Team' }],
+  root: true,
+};
+
 beforeEach(() => {
   jest.clearAllMocks();
+  api.loadSaveAccess.mockResolvedValue(fullAccess);
 });
 
 describe('Save and return (Visualize opened from a dashboard panel)', () => {
@@ -89,7 +99,6 @@ describe('Save and return (Visualize opened from a dashboard panel)', () => {
         defaultTitle="Count of records by ServiceName"
         buildPanel={buildPanel}
         timeRange={tr}
-        canSaveDashboards
         returnTo={target}
       />
     );
@@ -110,7 +119,7 @@ describe('Save and return (Visualize opened from a dashboard panel)', () => {
   it('a version conflict is explained, nothing navigates', async () => {
     api.saveDashboard.mockRejectedValue({ status: 412, data: { status: 'version-mismatch' } });
     render(
-      <SaveLensModal isOpen onDismiss={jest.fn()} defaultTitle="x" buildPanel={buildPanel} timeRange={tr} canSaveDashboards returnTo={target} />
+      <SaveLensModal isOpen onDismiss={jest.fn()} defaultTitle="x" buildPanel={buildPanel} timeRange={tr} returnTo={target} />
     );
     await act(async () => {
       fireEvent.click(screen.getByRole('button', { name: 'Save and return' }));
@@ -121,7 +130,7 @@ describe('Save and return (Visualize opened from a dashboard panel)', () => {
 
   it('Save as new switches to the usual destinations, still with the panel title', () => {
     render(
-      <SaveLensModal isOpen onDismiss={jest.fn()} defaultTitle="x" buildPanel={buildPanel} timeRange={tr} canSaveDashboards returnTo={target} />
+      <SaveLensModal isOpen onDismiss={jest.fn()} defaultTitle="x" buildPanel={buildPanel} timeRange={tr} returnTo={target} />
     );
     fireEvent.click(screen.getByRole('button', { name: 'Save as new' }));
     expect(screen.getByText('Add to dashboard')).toBeInTheDocument();
@@ -264,6 +273,7 @@ describe('Add to dashboard (Discover)', () => {
     renderModal();
     fireEvent.change(screen.getByLabelText('Logs table panel title'), { target: { value: 'Payment errors' } });
     fireEvent.change(screen.getByLabelText('Volume histogram panel title'), { target: { value: 'Errors over time' } });
+    await waitFor(() => expect(screen.getByRole('button', { name: 'Add to dashboard' })).not.toHaveAttribute('aria-disabled', 'true'));
     await act(async () => {
       fireEvent.click(screen.getByRole('button', { name: 'Add to dashboard' }));
     });
@@ -282,6 +292,7 @@ describe('Add to dashboard (Discover)', () => {
       await act(async () => {
         jest.advanceTimersByTime(400);
       });
+      expect(screen.getByRole('button', { name: 'Add to dashboard' })).not.toHaveAttribute('aria-disabled', 'true');
       expect(screen.getByText(/A dashboard with this title already exists/)).toBeInTheDocument();
       api.saveDashboard.mockRejectedValue({ status: 412, data: { status: 'name-exists' } });
       await act(async () => {
@@ -292,6 +303,128 @@ describe('Add to dashboard (Discover)', () => {
     } finally {
       jest.useRealTimers();
     }
+  });
+});
+
+describe('Save permissions come from Grafana, not the org role (Viewer with Editor on a folder or dashboard)', () => {
+  const viewerEditor: dashboards.SaveAccess = {
+    dashboards: [{ uid: 'u1', title: 'Ops', url: '/d/u1', folderTitle: 'Team' }],
+    folders: [{ uid: 'f', title: 'Team' }],
+    root: false,
+  };
+  const nothing: dashboards.SaveAccess = { dashboards: [], folders: [], root: false };
+  const renderSave = () =>
+    render(<SaveLensModal isOpen onDismiss={jest.fn()} defaultTitle="Chart" buildPanel={buildPanel} timeRange={tr} />);
+  const hoverReason = async (name: string | RegExp, reason: RegExp) => {
+    const button = screen.getByRole('button', { name });
+    expect(button).toHaveAttribute('aria-disabled', 'true');
+    fireEvent.mouseEnter(button);
+    expect(await screen.findByText(reason)).toBeInTheDocument();
+  };
+
+  it('a new dashboard is saved into a folder the user can edit (the top level is not offered)', async () => {
+    api.loadSaveAccess.mockResolvedValue(viewerEditor);
+    api.saveDashboard.mockResolvedValue({ uid: 'n', url: '/d/n' });
+    renderSave();
+    await waitFor(() => expect(screen.getByRole('button', { name: 'Save and go to dashboard' })).not.toHaveAttribute('aria-disabled', 'true'));
+    expect(screen.queryByText('Dashboards (top level)')).toBeNull();
+    await act(async () => {
+      fireEvent.click(screen.getByRole('button', { name: 'Save and go to dashboard' }));
+    });
+    expect(api.saveDashboard).toHaveBeenCalledWith(expect.objectContaining({ title: 'Chart' }), { folderUid: 'f' });
+  });
+
+  // The toolbar's "Save as new" on a panel opened from dashboard u1: the dialog opens (closed -> open)
+  // on Existing with that dashboard.
+  const asNewOnSame = () => {
+    const modal = (isOpen: boolean) => (
+      <SaveLensModal
+        isOpen={isOpen}
+        onDismiss={jest.fn()}
+        defaultTitle="Chart"
+        buildPanel={buildPanel}
+        timeRange={tr}
+        returnTo={{ uid: 'u1', panelId: 5, dashboard, dashboardTitle: 'Ops', panelTitle: 'P', panelDescription: '' }}
+        startAsNew
+        preferSameDashboard
+      />
+    );
+    const view = render(modal(false));
+    view.rerender(modal(true));
+    return view;
+  };
+
+  it('a dashboard the user can edit (no folder rights at all) is saved to', async () => {
+    api.loadSaveAccess.mockResolvedValue({ ...viewerEditor, folders: [] });
+    api.getDashboard.mockResolvedValue({ dashboard, meta: { folderUid: 'ro' } });
+    api.saveDashboard.mockResolvedValue({ uid: 'u1', url: '/d/u1' });
+    asNewOnSame();
+    await waitFor(() => expect(screen.getByRole('button', { name: 'Save and go to dashboard' })).not.toHaveAttribute('aria-disabled', 'true'));
+    // New is not offered: no folder to create in.
+    expect(screen.getByRole('radio', { name: 'New' })).toBeDisabled();
+    await act(async () => {
+      fireEvent.click(screen.getByRole('button', { name: 'Save and go to dashboard' }));
+    });
+    expect(api.saveDashboard).toHaveBeenCalledWith(expect.anything(), { folderUid: 'ro', overwrite: true });
+  });
+
+  it('a dashboard the user can only view is not pre-selected; the button says why', async () => {
+    api.loadSaveAccess.mockResolvedValue({ dashboards: [{ uid: 'other', title: 'Other', url: '/d/other' }], folders: [], root: false });
+    asNewOnSame();
+    await waitFor(() => expect(api.loadSaveAccess).toHaveBeenCalled());
+    await hoverReason('Save and go to dashboard', /^Select a dashboard$/);
+  });
+
+  it('no edit permission anywhere: the dialog and the toolbar Save say why on hover', async () => {
+    api.loadSaveAccess.mockResolvedValue(nothing);
+    const { unmount } = renderSave();
+    await waitFor(() => expect(screen.getByText(dashboards.NO_SAVE_ACCESS)).toBeInTheDocument());
+    await hoverReason('Save to library', /Choose a dashboard, or turn on "Add to library"/);
+    unmount();
+    render(<SaveActions paramsKey="lens=x" disabled={false} defaultTitle="x" buildPanel={buildPanel} timeRange={tr} />);
+    await waitFor(() => expect(screen.getByRole('button', { name: 'Save' })).toHaveAttribute('aria-disabled', 'true'));
+    await hoverReason('Save', /edit permission on any dashboard or folder/);
+  });
+
+  it('toolbar Save explains a chart that is not ready', async () => {
+    render(
+      <SaveActions paramsKey="lens=x" disabled disabledReason="Add a field to build a chart first" defaultTitle="x" buildPanel={buildPanel} timeRange={tr} />
+    );
+    await hoverReason('Save', /Add a field to build a chart first/);
+  });
+
+  it("Save and return is disabled with the reason on a dashboard the user can only view", async () => {
+    api.getDashboard.mockResolvedValue({ dashboard, meta: { folderUid: 'f', canSave: false } });
+    render(
+      <SaveActions paramsKey="lens=x&dash=u1&panel=5" disabled={false} defaultTitle="x" buildPanel={buildPanel} timeRange={tr} />
+    );
+    await waitFor(() => expect(api.getDashboard).toHaveBeenCalled());
+    await hoverReason('Save and return', /can view the dashboard "Ops" but not edit it/);
+    expect(screen.getByRole('button', { name: 'Save as new' })).toBeEnabled();
+  });
+
+  it('Discover Add to dashboard: new dashboard goes into the editable folder', async () => {
+    api.loadSaveAccess.mockResolvedValue(viewerEditor);
+    api.findDashboardsByTitle.mockResolvedValue([]);
+    api.saveDashboard.mockResolvedValue({ uid: 'n', url: '/d/n' });
+    render(
+      <FieldsContext.Provider value={{ fields: [], loading: false } as never}>
+        <AddToDashboardModal
+          isOpen
+          onDismiss={jest.fn()}
+          config={config}
+          queryState={{ ...DEFAULT_LOGS_QUERY_STATE, columns: defaultColumns(config) }}
+          breakdown={{ kind: 'severity' } as never}
+          caps={{ hasTime: true } as never}
+          timeRange={tr}
+        />
+      </FieldsContext.Provider>
+    );
+    await waitFor(() => expect(screen.getByRole('button', { name: 'Add to dashboard' })).not.toHaveAttribute('aria-disabled', 'true'));
+    await act(async () => {
+      fireEvent.click(screen.getByRole('button', { name: 'Add to dashboard' }));
+    });
+    expect(api.saveDashboard).toHaveBeenCalledWith(expect.anything(), { folderUid: 'f' });
   });
 });
 

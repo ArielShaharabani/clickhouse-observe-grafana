@@ -31,7 +31,7 @@ function renderBar() {
       queryState={{ ...DEFAULT_LOGS_QUERY_STATE, useRawSql: false }}
       timeRange={{ from, to, raw: { from: 'now-1h', to: 'now' } }}
       onLoadSaved={jest.fn()}
-      canAddToDashboard={false}
+      addToDashboardBlocked="nope"
       onOpenAddToDashboard={jest.fn()}
       onToggleRawSql={jest.fn()}
       showSqlInspect={true}
