@@ -29,6 +29,7 @@ import { TraceViewPickerModal } from '../TraceViewPickerModal';
 import { loadPruneHint, pruneHintKey, savePruneHint } from '../../data/pruneHints';
 import { useRowIdSupport } from '../../data/rowIdSupport';
 import { cleanDefaultTimeRange, DefaultTimeRangeContext } from '../../utils/defaultTimeRange';
+import { ApmSettings, ApmSettingsContext } from '../../apm/settings';
 
 // Visualize is its own chunk: Discover users never pay for it.
 const LensPage = React.lazy(() => import('../../pages/LensTabsHost').then((m) => ({ default: m.LensTabsHost })));
@@ -36,6 +37,9 @@ const LensPage = React.lazy(() => import('../../pages/LensTabsHost').then((m) =>
 // Surrounding documents (DISC-DOC-02), reached from the detail panel.
 const ContextView = React.lazy(() => import('../../pages/ContextView').then((m) => ({ default: m.ContextView })));
 const SingleDocView = React.lazy(() => import('../../pages/SingleDocView').then((m) => ({ default: m.SingleDocView })));
+
+// APM (docs/spec/apm/): its own chunk, like Visualize.
+const ApmRoutes = React.lazy(() => import('../../apm/pages/ApmRoutes').then((m) => ({ default: m.ApmRoutes })));
 
 // Discover with its session tabs (DISC-NAV-01) wrapping LogsExplorer.
 const LogsExplorer = React.lazy(() =>
@@ -69,6 +73,7 @@ export const DataViewContext = createContext<DataViewContextValue>({
 // Stable fallback so `jsonData` doesn't get a fresh object identity every render when
 // `props.meta.jsonData` is unset — otherwise the useMemo below would never hit its cache.
 const EMPTY_JSON_DATA: AppJsonData = {};
+const EMPTY_APM_SETTINGS: ApmSettings = {};
 
 /** Longest the first page load waits for the table's columns. */
 const PRUNE_WAIT_MS = 2000;
@@ -280,6 +285,7 @@ function App(props: AppRootProps<AppJsonData>) {
       <AiConfigContext.Provider value={jsonData.ai ?? null}>
         <SourceConfigContext.Provider value={sourceConfig}>
           <DefaultTimeRangeContext.Provider value={defaultTime}>
+          <ApmSettingsContext.Provider value={jsonData.apm ?? EMPTY_APM_SETTINGS}>
           {traceLanding.status === 'choosing' ? (
             <TraceViewPickerModal
               landing={traceLanding}
@@ -293,6 +299,7 @@ function App(props: AppRootProps<AppJsonData>) {
               <AppRoutes />
             </Suspense>
           )}
+          </ApmSettingsContext.Provider>
           </DefaultTimeRangeContext.Provider>
         </SourceConfigContext.Provider>
       </AiConfigContext.Provider>
@@ -319,6 +326,16 @@ function AppRoutes() {
             {/* PluginPage ties the page to its nav entry, so the side menu always marks Visualize active (as Discover does). */}
             <PluginPage layout={PageLayoutType.Custom}>
               <LensPage />
+            </PluginPage>
+          </React.Suspense>
+        }
+      />
+      <Route
+        path="apm/*"
+        element={
+          <React.Suspense fallback={<LoadingPlaceholder text="Loading APM…" />}>
+            <PluginPage layout={PageLayoutType.Custom}>
+              <ApmRoutes />
             </PluginPage>
           </React.Suspense>
         }

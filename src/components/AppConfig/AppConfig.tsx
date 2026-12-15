@@ -11,6 +11,8 @@ import { AppPluginMeta, GrafanaTheme2, PluginConfigPageProps, PluginMeta } from 
 import { getBackendSrv } from '@grafana/runtime';
 import { Alert, Button, Field, FieldSet, Input, Switch, useStyles2 } from '@grafana/ui';
 import { EditLinksSection } from './EditLinksSection';
+import { ApmSettingsSection } from '../../apm/components/ApmSettingsSection';
+import { ApmSettings } from '../../apm/settings';
 import { errMsg } from '../../errMsg';
 import {
   AiProviderConfig,
@@ -42,6 +44,7 @@ const AppConfig = ({ plugin }: AppConfigProps) => {
   // Default time range (Kibana's timepicker:timeDefaults): saved only when it parses, else unset.
   const [timeFrom, setTimeFrom] = useState(() => jsonData?.defaultTimeRange?.from ?? 'now-1h');
   const [timeTo, setTimeTo] = useState(() => jsonData?.defaultTimeRange?.to ?? 'now');
+  const [apm, setApm] = useState<ApmSettings>(() => jsonData?.apm ?? {});
   const cleanedTime = cleanDefaultTimeRange({ from: timeFrom, to: timeTo });
   const timeValid = cleanedTime.from === timeFrom.trim() && cleanedTime.to === timeTo.trim();
 
@@ -79,7 +82,7 @@ const AppConfig = ({ plugin }: AppConfigProps) => {
       await updatePlugin(plugin.meta.id, {
         enabled,
         pinned,
-        jsonData: { ...jsonData, dataViews: views, ai, defaultTimeRange: timeValid ? cleanedTime : undefined },
+        jsonData: { ...jsonData, dataViews: views, ai, apm, defaultTimeRange: timeValid ? cleanedTime : undefined },
       });
       setSaveStatus('saved');
       setTimeout(() => setSaveStatus('idle'), 2000);
@@ -152,6 +155,8 @@ const AppConfig = ({ plugin }: AppConfigProps) => {
           <Input width={30} value={timeTo} onChange={(e: ChangeEvent<HTMLInputElement>) => setTimeTo(e.target.value)} />
         </Field>
       </FieldSet>
+
+      <ApmSettingsSection views={views} value={apm} onChange={setApm} />
 
       <FieldSet label="AI Assistant">
         <div className={styles.empty} style={{ marginBottom: 12 }}>

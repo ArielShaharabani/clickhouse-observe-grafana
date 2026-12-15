@@ -40,6 +40,10 @@ export interface QueryBarProps {
   time?: React.ReactNode;
   /** Any other trailing controls (page specific). */
   children?: React.ReactNode;
+  /** Pages bound to one view (APM reads the view its settings name) show no data view picker. */
+  hideDataViewPicker?: boolean;
+  /** Search bar placeholder; unset = the logs example Discover shows. */
+  placeholder?: string;
   'data-testid'?: string;
 }
 
@@ -47,7 +51,7 @@ export function QueryBar(p: QueryBarProps) {
   const styles = useStyles2(getStyles);
   return (
     <div className={styles.row} data-testid={p['data-testid']}>
-      <DataViewPicker />
+      {!p.hideDataViewPicker && <DataViewPicker />}
       <SchemaButton />
       <AddFilterPopover loadValues={p.loadValues} onAddFilter={p.onAddFilter} />
       <QueryMenu
@@ -68,6 +72,7 @@ export function QueryBar(p: QueryBarProps) {
           onChange={p.onSearch}
           onSearch={() => {}}
           onInvalidQuery={p.onInvalidQuery}
+          placeholder={p.placeholder}
           loadValues={p.loadValues}
           loadMapKeys={p.loadMapKeys}
         />

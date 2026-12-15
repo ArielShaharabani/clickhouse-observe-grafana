@@ -42,6 +42,14 @@
     },
     {
       "type": "page",
+      "name": "APM",
+      "path": "/a/poortuna-clickhouse-observe-app/apm/services",
+      "addToNav": true,
+      "defaultNav": false,
+      "icon": "gf-traces"
+    },
+    {
+      "type": "page",
       "icon": "cog",
       "name": "Configuration",
       "path": "/plugins/poortuna-clickhouse-observe-app",

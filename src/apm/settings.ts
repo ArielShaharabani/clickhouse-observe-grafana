@@ -1,0 +1,49 @@
+/**
+ * APM settings (feature 7): which Observe data views back the APM pages. Stored in the plugin's
+ * jsonData next to the data views, edited on the Configuration page.
+ *
+ * APM reads raw spans through an ordinary data view, so the search bar, filter pills, field
+ * discovery and every hand-off to Discover work unchanged. The spanmetrics and service graph tables
+ * live in the same database as the traces table (the exporter writes all of them).
+ */
+import { createContext, useContext } from 'react';
+import { TRACES_TABLE, LOGS_TABLE } from './constants';
+import { DataView } from '../types';
+
+export interface ApmSettings {
+  /** Data view on the exporter's traces table. Unset = the first view on a table named otel_traces. */
+  tracesViewId?: string;
+  /** Data view on the exporter's logs table, for the Logs tab and trace logs. Unset = first otel_logs view. */
+  logsViewId?: string;
+}
+
+export interface ResolvedApmSettings {
+  tracesView: DataView | null;
+  logsView: DataView | null;
+}
+
+export const ApmSettingsContext = createContext<ApmSettings>({});
+
+/** The views APM uses, falling back to the first view on the exporter's default table name. */
+export function resolveApmSettings(settings: ApmSettings, views: DataView[]): ResolvedApmSettings {
+  return {
+    tracesView: pickView(views, settings.tracesViewId, TRACES_TABLE),
+    logsView: pickView(views, settings.logsViewId, LOGS_TABLE),
+  };
+}
+
+export function useApmSettings(): ApmSettings {
+  return useContext(ApmSettingsContext);
+}
+
+function pickView(views: DataView[], id: string | undefined, defaultTable: string): DataView | null {
+  if (id) {
+    const chosen = views.find((v) => v.id === id);
+    if (chosen) {
+      return chosen;
+    }
+  }
+  // Shared views first: an admin's view wins over a personal one on the same table.
+  const onTable = views.filter((v) => v.logsTable === defaultTable);
+  return onTable.find((v) => v.origin === 'shared') ?? onTable[0] ?? null;
+}

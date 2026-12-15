@@ -1,5 +1,7 @@
 # Progress — read this first when resuming
 
+**APM (2026-12-16, overnight, user asleep):** building the APM queue in `docs/dev/PLAN.md` ("APM queue"), decision D96, spec `docs/spec/apm/README.md`. One branch + PR per phase; **do not merge** (the user reviews first). Lab + state outside the repo: `C:/Users/Ariel/otel-lab/STATE.md`. Current: phase 0 `feat/apm-foundation` (settings, shell, data layer, routes) — code + unit tests done; next: full jest, commit, push, PR, then phase 1 on `feat/apm-services` (branched from foundation).
+
 **Current item:** performance round (2026-11-20). Findings doc: https://claude.ai/artifact/H7KztWygvq7rWW8uS88BYq (10 ranked issues). Perf data: ClickHouse tables `perf_logs_1m/10m/50m` (same schema as spec_logs; regenerate with the INSERT in CONTEXT if lost); data views `perf-1m/10m/50m` added on :3000 via the plugin settings API (not provisioned; lost on Grafana restart). Harness scripts: `C:/Users/Ariel/kibana-compare/perf*.js`.
 **Last completed step:** #- PIN-UX (Calm pinning: fixed pin slot, no jumps, admin pins locked) in PR 94 (v0.86.0).
 **Next step:** wait for the user. Batch 11 (PR 79, v0.70.0–0.72.0) merged: round-3 fixes; statuses in the round-3 doc https://claude.ai/artifact/LgnMPnmbFirkAKqnQjiNpf ("Fix status" table). Open for the user's call: row 15 (saved searches listed among dashboards: tag-based lookup + migration?). Gotchas: delete a worktree's node_modules junction before `git worktree remove` (it empties the main clone's node_modules); never prettier whole files; CRLF files; check gate exit codes.

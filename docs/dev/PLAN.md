@@ -58,3 +58,17 @@ Status values: `todo` · `in-progress` · `done` (with PR link) · `skipped` (wi
 5. Add/enable integration cases in `tests/integration/` for every interaction with done features (`TESTING.md` matrix).
 6. Gates: `npm run typecheck && npm run lint && npm run test:ci && npm run build`, `npx playwright test`, `/code-review`, `/security-review` if SQL generation changed, autocomplete checklist (SHARED-AUTOCOMPLETE-01).
 7. CHANGELOG `[Unreleased]` entry + version bump (`package.json` and `src/plugin.json`), update PLAN/PROGRESS/TESTING and refresh `CONTEXT.md`, push, PR, merge when green, pull `master`.
+
+## APM queue (decision D96, 2026-12-16)
+
+Order = the user's priorities in https://claude.ai/artifact/WxAFprSavAMhvfag9injqv (P1 rows 8–11 pulled into phases 2–3; row 16 P2). One branch + PR per phase; PRs wait for the user's review (not merged).
+
+| Phase | Branch | Features (feature-list rows) | Status | PR |
+| --- | --- | --- | --- | --- |
+| 0 | `feat/apm-foundation` | 7 settings, 5 search bar / filters / environment, data layer, nav + routes | in-progress | |
+| 1 | `feat/apm-services` | 1 inventory, 2 overview charts, 3 transaction groups, 6 hand-offs | todo | |
+| 2 | `feat/apm-traces` | 4 waterfall (trace-view spike first), 8 transaction detail | todo | |
+| 3 | `feat/apm-errors-map` | 9 errors, 10 service map, 11 dependencies | todo | |
+| 4 | `feat/apm-signals` | 12 metrics tab, 20 logs tab + trace logs, 16 top-level traces | todo | |
+| 5 | `feat/apm-depth` | 13 service dependencies, 14 instances, 15 infrastructure, 17 alerts, 18 deployment markers | todo | |
+| 6 | `feat/apm-extras` | 19 correlations, 21 custom links, 22 service groups | todo | |

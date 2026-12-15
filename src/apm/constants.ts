@@ -1,0 +1,79 @@
+/**
+ * Names the APM pages read from the OpenTelemetry Collector's ClickHouse exporter, its spanmetrics
+ * connector and its service graph connector (docs/spec/apm/lab/SCHEMA.md). Measured on the lab
+ * dataset (docs/spec/apm/rebase/*.md); one place to change when a collector version renames them.
+ */
+
+/** Route segment under the app root: `/a/<plugin-id>/apm/...`. */
+export const APM_ROUTE = 'apm';
+
+/** Spanmetrics connector output (defaults): calls counter and duration histogram, unit ms. */
+export const SM_CALLS_METRIC = 'traces.span.metrics.calls';
+export const SM_DURATION_METRIC = 'traces.span.metrics.duration';
+
+/** Service graph connector output: request counters and client/server latency histograms, unit s. */
+export const SG_REQUEST_TOTAL_METRIC = 'traces_service_graph_request_total';
+export const SG_REQUEST_CLIENT_METRIC = 'traces_service_graph_request_client';
+export const SG_REQUEST_SERVER_METRIC = 'traces_service_graph_request_server';
+
+/** Exporter table names (database comes from the traces data view). */
+export const METRICS_SUM_TABLE = 'otel_metrics_sum';
+export const METRICS_HISTOGRAM_TABLE = 'otel_metrics_histogram';
+export const METRICS_GAUGE_TABLE = 'otel_metrics_gauge';
+export const TRACES_TABLE = 'otel_traces';
+export const LOGS_TABLE = 'otel_logs';
+
+/**
+ * Enum spellings differ per table: raw spans store the short form, spanmetrics attributes the
+ * protobuf form (lab finding, SCHEMA.md "Gotchas").
+ */
+export const RAW_KIND = {
+  server: 'Server',
+  client: 'Client',
+  internal: 'Internal',
+  producer: 'Producer',
+  consumer: 'Consumer',
+} as const;
+export const RAW_STATUS_ERROR = 'Error';
+export const SM_KIND = {
+  server: 'SPAN_KIND_SERVER',
+  client: 'SPAN_KIND_CLIENT',
+  internal: 'SPAN_KIND_INTERNAL',
+  producer: 'SPAN_KIND_PRODUCER',
+  consumer: 'SPAN_KIND_CONSUMER',
+} as const;
+export const SM_STATUS_ERROR = 'STATUS_CODE_ERROR';
+
+/** Spanmetrics attribute keys. */
+export const SM_ATTR = {
+  spanName: 'span.name',
+  spanKind: 'span.kind',
+  statusCode: 'status.code',
+} as const;
+
+/** Resource attributes the APM pages read (OTel semantic conventions, old name second). */
+export const RES_ATTR = {
+  environment: ['deployment.environment.name', 'deployment.environment'],
+  version: ['service.version'],
+  instance: ['service.instance.id', 'host.name', 'container.id'],
+  language: ['telemetry.sdk.language'],
+} as const;
+
+/** Spanmetrics flush interval (connector default); a flush at T covers (T - 60 s, T]. */
+export const SM_FLUSH_SECONDS = 60;
+/** How far before the range to read cumulative points so the first in-range point has a baseline. */
+export const SM_LOOKBACK_SECONDS = 2 * SM_FLUSH_SECONDS;
+
+/** Kibana's "Environment not defined" bucket: spans with no environment attribute. */
+export const ENVIRONMENT_NOT_DEFINED = 'ENVIRONMENT_NOT_DEFINED';
+export const ENVIRONMENT_ALL = 'ENVIRONMENT_ALL';
+
+/** APM-only URL keys, beside the shared q / filters / from / to / ds (decision D7). */
+export const APM_URL = {
+  environment: 'env',
+  transactionType: 'type',
+  transactionName: 'txn',
+  comparison: 'cmp',
+  traceId: 'trace',
+  spanId: 'span',
+} as const;

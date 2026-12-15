@@ -37,6 +37,8 @@ export type QueryOp =
   | 'lens'
   /** Visualize reference line values and annotation events (LENS-LAYER-01, src/lens/useLayerData.ts). */
   | 'lensLayers'
+  /** An APM contract (src/apm/contracts/); the request's refId names the contract (DC-* id). */
+  | 'apm'
   /** Surrounding documents (DISC-DOC-02): anchor lookup and the newer / older searches. */
   | 'context'
   /** Discover "Export tab results (CSV)" (DISC-SESSION-01). */
