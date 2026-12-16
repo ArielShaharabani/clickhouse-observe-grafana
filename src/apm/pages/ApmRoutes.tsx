@@ -8,10 +8,10 @@ import { prefixRoute } from '../../utils/utils.routing';
 import { ApmShell } from '../components/ApmShell';
 import { APM_ROUTE } from '../constants';
 import { DependenciesPage } from './DependenciesPage';
-import { PendingPage } from './PendingPage';
 import { ServiceMapPage } from './ServiceMapPage';
 import { ServicePage } from './ServicePage';
 import { TracePage } from './TracePage';
+import { TracesPage } from './TracesPage';
 import { ServicesPage } from './ServicesPage';
 
 export function ApmRoutes() {
@@ -21,7 +21,7 @@ export function ApmRoutes() {
       <Routes>
         <Route path="services" element={<ServicesPage />} />
         <Route path="services/:service/*" element={<ServicePage />} />
-        <Route path="traces" element={<PendingPage feature="Traces" />} />
+        <Route path="traces" element={<TracesPage />} />
         <Route path="traces/:traceId" element={<TracePage />} />
         <Route path="dependencies/*" element={<DependenciesPage />} />
         <Route path="service-map" element={<ServiceMapPage />} />
