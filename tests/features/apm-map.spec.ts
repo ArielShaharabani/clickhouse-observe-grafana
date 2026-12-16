@@ -53,6 +53,9 @@ test('nodes can be dragged and Reset layout puts them back', async ({ page }) =>
   await page.goto(MAP);
   const node = page.locator('.react-flow__node').nth(3);
   await expect(node).toBeVisible();
+  // Baseline = the fitted layout (the first fit can still be running when the node appears).
+  await page.getByTestId('apm-map-reset-layout').click();
+  await page.waitForTimeout(500);
   const before = await node.boundingBox();
   await page.mouse.move(before!.x + before!.width / 2, before!.y + before!.height / 2);
   await page.mouse.down();
@@ -61,7 +64,8 @@ test('nodes can be dragged and Reset layout puts them back', async ({ page }) =>
   const moved = await node.boundingBox();
   expect(Math.abs(moved!.x - before!.x)).toBeGreaterThan(50);
   await page.getByTestId('apm-map-reset-layout').click();
-  await expect.poll(async () => Math.round((await node.boundingBox())!.x)).toBe(Math.round(before!.x));
+  // Back where it was (sub-pixel layout rounding allowed).
+  await expect.poll(async () => Math.abs((await node.boundingBox())!.x - before!.x)).toBeLessThan(2);
 });
 
 test('sampling control sets the URL and popovers mark approximate values', async ({ page }) => {
