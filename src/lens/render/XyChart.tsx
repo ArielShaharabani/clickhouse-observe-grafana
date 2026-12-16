@@ -14,7 +14,7 @@ import { IconButton, useStyles2, useTheme2 } from '@grafana/ui';
 import { LensResult } from '../compile';
 import { moveMenuFocus, usePopoverDialog } from '../../components/a11y/dialog';
 import { ChartType, MetricDim, XySubType } from '../state';
-import { formatOf, formatValue } from '../metricOptions';
+import { formatOf, formatValue, ValueFormat } from '../metricOptions';
 import {
   AxisScale,
   axisOf,
@@ -91,6 +91,11 @@ export function catAxisWidth(result: LensResult, width: number): number {
   return Math.round(Math.max(48, Math.min(longest * 6.6 + 14, Math.max(48, width * 0.35), 260)));
 }
 const HEIGHT_MIN = 200;
+/** Value tick label width: ~px per character at the 11 px tick font, plus the gap to the axis. */
+const TICK_CHAR_PX = 6.5;
+const TICK_PAD = 10;
+/** More decimals tried when value ticks round to the same label (0.1% 0.1% 0.1%). */
+const MAX_EXTRA_DECIMALS = 3;
 
 const fmt = formatNumber;
 
@@ -278,7 +283,6 @@ export function XyChart({
   });
   const color = (i: number) => colors[i];
   const fmtOf = (si: number, v: number) => formatValue(v, formatOf(metricOf(si)), fmt);
-  const axisFmtOf = (si: number, v: number) => formatValue(v, formatOf(metricOf(si)), formatAxisNumber);
   const visible = result.series.map((s) => !hidden.has(s.name));
   // Line has no stacking (as in Kibana): a sub-type kept from Bar / Area doesn't change it.
   // A log axis is not stacked (segment heights would say nothing): the series are drawn unstacked.
@@ -371,10 +375,9 @@ export function XyChart({
 
   const W = Math.max(size.w, 0);
   const H = Math.max(size.h, HEIGHT_MIN);
-  const plotW = Math.max(1, W - m.left - m.right);
   const plotH = Math.max(1, H - m.top - m.bottom);
   // Value axes: nice bounds and ticks (0–140 by 20, 0–500 by 100); whole numbers only for counts.
-  const valueLen = horizontal ? plotW : plotH;
+  const valueLen = horizontal ? Math.max(1, W - m.left - m.right) : plotH;
   const allInts = (sd: 'left' | 'right') =>
     result.series.every((s, si) => sides[si] !== sd || [...s.points.values()].every((v) => Number.isInteger(v)));
   const tickOpts = (sd: 'left' | 'right') => ({
@@ -393,14 +396,26 @@ export function XyChart({
     percent,
     tickOpts('right')
   );
+  const valueTickVals = valueTicks(lo, hi, leftScale);
+  const leftFmtWith = (extraDecimals: number) => (v: number) =>
+    percent
+      ? `${Math.round(v)}%`
+      : firstOn('left') >= 0
+        ? formatValue(v, withExtraDecimals(formatOf(metricOf(firstOn('left'))), extraDecimals), formatAxisNumber)
+        : formatAxisNumber(v);
+  const leftTickLabels = distinctTickLabels(valueTickVals, leftFmtWith);
+  // Vertical charts: the value gutter fits its widest tick label (a fixed 52 px cut "953.7 MiB" to "53.7 MiB").
+  if (!horizontal && ax.left.ticks) {
+    const widest = Math.max(0, ...leftTickLabels.map((l) => l?.length ?? 0));
+    m.left = Math.max(m.left, Math.ceil(widest * TICK_CHAR_PX) + TICK_PAD + (titles.left ? TITLE : 0));
+  }
+  const plotW = Math.max(1, W - m.left - m.right);
   // Value → pixel along the value axis (y for vertical charts, x for horizontal bars).
   const vPos = (v: number, a: number, b: number, sc: AxisScale) =>
     horizontal ? m.left + scalePos(v, a, b, sc) * plotW : m.top + plotH - scalePos(v, a, b, sc) * plotH;
   const y = (v: number) => vPos(v, lo, hi, leftScale);
   const yR = (v: number) => vPos(v, loR, hiR, rightScale);
   const ys = (si: number) => (sides[si] === 'right' ? yR : y);
-  const leftFmt = (v: number) =>
-    percent ? `${Math.round(v)}%` : firstOn('left') >= 0 ? axisFmtOf(firstOn('left'), v) : formatAxisNumber(v);
   // A time axis with fixed-length buckets and gaps (Include empty rows off): each bucket sits at its true
   // time slot, so axis, ticks, shading and brush agree and the gap is visible.
   const tSlots = timeSlots(result, bucketMs, horizontal);
@@ -558,7 +573,6 @@ export function XyChart({
   const inside = lg.position === 'inside';
   const sideLegend = !inside && (lg.alignment === 'left' || lg.alignment === 'right');
 
-  const valueTickVals = valueTicks(lo, hi, leftScale);
   const rightTickVals = valueTicks(loR, hiR, rightScale);
   const catTick = (xi: number) =>
     truncateLabel(xText(result, xi, spanMs), horizontal ? catTicksDepth : Math.max(60, band * labelEvery));
@@ -947,6 +961,7 @@ export function XyChart({
                       <line x1={m.left} x2={m.left + plotW} y1={p} y2={p} className={styles.grid} />
                     ))}
                   {ax.left.ticks &&
+                    leftTickLabels[k] !== null &&
                     (hasLeft || !hasRight || horizontal) &&
                     (horizontal ? (
                       <text
@@ -957,7 +972,7 @@ export function XyChart({
                         className={styles.tick}
                         data-testid="lens-value-tick"
                       >
-                        {leftFmt(v)}
+                        {leftTickLabels[k]}
                       </text>
                     ) : (
                       <text
@@ -968,7 +983,7 @@ export function XyChart({
                         className={styles.tick}
                         data-testid="lens-value-tick"
                       >
-                        {leftFmt(v)}
+                        {leftTickLabels[k]}
                       </text>
                     ))}
                 </g>
@@ -1692,3 +1707,36 @@ function LegendMenu({
     </div>
   );
 }
+
+/**
+ * Value tick labels without repeats: more decimals while neighbours read the same (a narrow range in
+ * a 1-decimal percent); then every 2nd / 3rd ... tick only (fractional ticks on a whole-number
+ * format), so each label stays at its own value. Skipped ticks are null.
+ */
+export function distinctTickLabels(vals: number[], fmtWith: (extraDecimals: number) => (v: number) => string): Array<string | null> {
+  let labels = vals.map(fmtWith(0));
+  for (let extra = 1; extra <= MAX_EXTRA_DECIMALS && hasRepeats(labels); extra++) {
+    labels = vals.map(fmtWith(extra));
+  }
+  for (let stride = 1; stride < labels.length; stride++) {
+    const kept = labels.map((l, i) => (i % stride === 0 ? l : null));
+    if (!hasRepeats(kept.filter((l): l is string => l !== null))) {
+      return kept;
+    }
+  }
+  return labels.map((l, i) => (i === 0 ? l : null));
+}
+
+function hasRepeats(labels: string[]): boolean {
+  return labels.some((l, i) => i > 0 && l === labels[i - 1]);
+}
+
+/** The format with more decimals (formats that have decimals); others unchanged. */
+function withExtraDecimals(f: ValueFormat | undefined, extra: number): ValueFormat | undefined {
+  if (!f || extra === 0 || !DECIMAL_FORMATS.has(f.id)) {
+    return f;
+  }
+  return { ...f, decimals: (f.decimals ?? 2) + extra };
+}
+
+const DECIMAL_FORMATS = new Set<ValueFormat['id']>(['number', 'percent', 'bytes', 'bits']);

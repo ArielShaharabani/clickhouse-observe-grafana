@@ -47,8 +47,11 @@ interface Props {
 
 /** Visualize's XY plot is never shorter than this (XyChart HEIGHT_MIN); smaller heights would overflow. */
 const PLOT_MIN_HEIGHT = 200;
-/** Room for the legend Visualize's XY chart appends under the plot. */
-const LEGEND_SPACE = 28;
+/** Room for the legend Visualize's XY chart appends under the plot: one row, two for many series. */
+const LEGEND_ROW = 22;
+const LEGEND_PAD = 6;
+const ONE_ROW_SERIES = 4;
+const LEGEND_MAX_ROWS = 2;
 const ANNOTATION_COLOR = 'dark-green';
 
 const FORMATS: Record<ApmValueFormat, ValueFormat> = {
@@ -91,7 +94,7 @@ export function ApmChart(p: Props) {
         <div className={styles.actions}>{p.actions}</div>
       </div>
       <div className={p.loading ? styles.stale : undefined}>
-        <div className={cx(styles.chart, css({ height: Math.max(PLOT_MIN_HEIGHT, p.height ?? 0) + LEGEND_SPACE }))}>
+        <div className={cx(styles.chart, css({ height: Math.max(PLOT_MIN_HEIGHT, p.height ?? 0) + legendSpace(p.series.length) }))}>
           {result.xs.length > 0 ? (
             <XyChart
               chartType={p.chartType ?? 'line'}
@@ -109,6 +112,11 @@ export function ApmChart(p: Props) {
       </div>
     </div>
   );
+}
+
+/** Legend rows reserved under the plot; more rows scroll inside the legend (never over the next panel). */
+function legendSpace(seriesCount: number): number {
+  return (seriesCount > ONE_ROW_SERIES ? LEGEND_MAX_ROWS : 1) * LEGEND_ROW + LEGEND_PAD;
 }
 
 /** APM series -> the chart result Visualize draws: one metric per series (own colour and format). */
@@ -165,6 +173,10 @@ const getStyles = (theme: GrafanaTheme2) => ({
   chart: css`
     position: relative;
     width: 100%;
+    [aria-label='Legend'] {
+      max-height: ${LEGEND_MAX_ROWS * LEGEND_ROW}px;
+      overflow-y: auto;
+    }
   `,
   stale: css`
     opacity: 0.6;
