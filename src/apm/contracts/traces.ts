@@ -27,6 +27,8 @@ export interface TraceGroup {
   transactionType: string;
   /** `telemetry.sdk.language` of the originating service, '' when unset. */
   language: string;
+  /** `process.runtime.name`, '' when unset; the icon falls back to it. */
+  runtime: string;
   avgMs: number | null;
   /** Traces per minute over the whole range. */
   tpm: number;
@@ -47,6 +49,7 @@ export function tracesListQuery(input: TracesInput): ContractQuery<TraceGroup[]>
     sql: `SELECT ServiceName AS service, SpanName AS name,
     argMax(${RAW_TRANSACTION_TYPE}, Timestamp) AS ttype,
     argMax(${firstResourceAttr(RES_ATTR.language)}, Timestamp) AS language,
+    argMax(${firstResourceAttr(RES_ATTR.runtime)}, Timestamp) AS runtime,
     count() AS traces, countIf(${RAW_FAILED}) AS failures, sum(${RAW_DURATION_MS}) AS sumMs
 FROM ${quoteIdentifier(input.database)}.${quoteIdentifier(input.tracesTable)}
 WHERE ${where.join('\n  AND ')}
@@ -70,6 +73,7 @@ export function toTraceGroups(rows: Row[], rangeSeconds: number): TraceGroup[] {
       name: String(r.name ?? ''),
       transactionType: String(r.ttype ?? '') || 'unknown',
       language: String(r.language ?? ''),
+      runtime: String(r.runtime ?? ''),
       avgMs: traces > 0 ? sums[i] / traces : null,
       tpm: minutes > 0 ? traces / minutes : 0,
       failureRate: traces > 0 ? Number(r.failures ?? 0) / traces : null,

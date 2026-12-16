@@ -9,13 +9,14 @@ describe('traces list (DC-INV-03)', () => {
     expect(q.sql).toContain("ParentSpanId = ''");
     expect(q.sql).toContain("ServiceName = 'cart'");
     expect(q.sql).toContain('GROUP BY service, name');
+    expect(q.sql).toContain("ResourceAttributes['process.runtime.name']");
     expect(q.sql).toContain(`LIMIT ${MAX_TRACE_GROUPS}`);
   });
 
   it('min-max normalises impact and computes traces per minute', () => {
     const groups = toTraceGroups(
       [
-        { service: 'frontend', name: 'GET /', ttype: 'request', language: 'nodejs', traces: 50, failures: 5, sumMs: 1000 },
+        { service: 'frontend', name: 'GET /', ttype: 'request', language: 'nodejs', runtime: 'nodejs', traces: 50, failures: 5, sumMs: 1000 },
         { service: 'loadgen', name: 'user_browse', ttype: 'unknown', language: 'python', traces: 10, failures: 0, sumMs: 550 },
         { service: 'cart', name: 'GetCart', ttype: '', language: '', traces: 20, failures: 0, sumMs: 100 },
       ],

@@ -64,6 +64,8 @@ function ApmShellBody({ children }: { children: React.ReactNode }) {
   const { activeView } = useContext(DataViewContext);
   const search = useApmSearch();
   const { timeRange } = search;
+  // The Traces list shows an invalid query as its empty state (Kibana), not as an error bar.
+  const onTracesList = /\/apm\/traces\/?$/.test(useLocation().pathname);
 
   const discovery = useFieldDiscovery(config, timeRange, { textIndexes: false });
   const fieldIndex = useMemo(() => buildFieldIndex(discovery.fields), [discovery.fields]);
@@ -128,10 +130,11 @@ function ApmShellBody({ children }: { children: React.ReactNode }) {
       database,
       search,
       conditions: compiled.conditions ?? lastGood,
+      queryError,
       refreshNonce,
       setLoading,
     }),
-    [activeView, config, database, search, compiled.conditions, lastGood, refreshNonce, setLoading]
+    [activeView, config, database, search, compiled.conditions, lastGood, queryError, refreshNonce, setLoading]
   );
 
   return (
@@ -179,7 +182,7 @@ function ApmShellBody({ children }: { children: React.ReactNode }) {
         />
       </FieldsContext.Provider>
       <FilterPills filters={search.filters} onChange={search.setFilters} loadValues={loadValues} pinTable={pinTable} />
-      {queryError && (
+      {queryError && !onTracesList && (
         <Alert severity="error" title="The query could not be parsed">
           {queryError}
         </Alert>
