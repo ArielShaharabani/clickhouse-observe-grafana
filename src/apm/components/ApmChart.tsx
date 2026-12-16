@@ -49,7 +49,7 @@ const FORMATS: Record<ApmValueFormat, ValueFormat> = {
   // Metrics tab (runtime dashboards): bytes (1024), a duration in seconds, a plain number.
   bytes: { id: 'bytes', decimals: 1 },
   seconds: { id: 'duration', durationUnit: 's' },
-  number: { id: 'custom', pattern: '0,0.[00]' },
+  number: { id: 'custom', pattern: '0,0.##' },
 };
 
 export function ApmChart(p: Props) {

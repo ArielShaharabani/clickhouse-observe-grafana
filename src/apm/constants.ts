@@ -113,6 +113,8 @@ export const APM_URL = {
   catalogQuery: 'cq',
   /** Infrastructure tab sub-tab (containers | hosts | pods). */
   infraTab: 'itab',
+  /** Metrics tab: one instance (service.instance.id), linked from the Instances tab; seeds the instance filter. */
+  instance: 'node',
 } as const;
 
 /** Service graph connector attribute keys (edge series; docs/spec/apm/lab/SCHEMA.md). */

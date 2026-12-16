@@ -103,6 +103,8 @@ function peak(s: PanelSeries): number {
 const getStyles = (theme: GrafanaTheme2) => ({
   wrap: css`
     min-width: 0;
+    /* The chart legend draws below the panel border. */
+    margin-bottom: ${theme.spacing(3)};
   `,
   error: css`
     color: ${theme.colors.error.text};

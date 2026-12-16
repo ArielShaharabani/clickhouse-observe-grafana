@@ -52,7 +52,7 @@ export function useMetricsScope(service: string): MetricsState {
   const { views } = useContext(DataViewContext);
   const { timeRange } = search;
   const bucket = Math.max(bucketSeconds(rangeSecondsOf(timeRange), CHART_BUCKETS), EXPORT_INTERVAL_SECONDS);
-  const selected = useMemo(() => parseInstances(search.get(APM_URL.instances)), [search]);
+  const selected = useMemo(() => parseInstances(search.get(APM_URL.instances) ?? search.get(APM_URL.instance)), [search]);
   const split = search.get(APM_URL.split) === SPLIT_VALUE;
   const fits = useMemo(() => metricConditions(conditions), [conditions]);
   const allInstances: MetricsScope = useMemo(
@@ -71,7 +71,7 @@ export function useMetricsScope(service: string): MetricsState {
     [allInstances, split, selected, optionsRes.data]
   );
   const setSelected = useCallback(
-    (v: string[]) => search.setApm({ [APM_URL.instances]: v.length ? v.slice(0, MAX_SELECTED_INSTANCES).join(INSTANCE_SEPARATOR) : undefined }),
+    (v: string[]) => search.setApm({ [APM_URL.instance]: undefined, [APM_URL.instances]: v.length ? v.slice(0, MAX_SELECTED_INSTANCES).join(INSTANCE_SEPARATOR) : undefined }),
     [search]
   );
   const setSplit = useCallback((v: boolean) => search.setApm({ [APM_URL.split]: v ? SPLIT_VALUE : undefined }), [search]);
