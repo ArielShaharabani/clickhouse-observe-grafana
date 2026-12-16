@@ -4,9 +4,9 @@
  * Nodes, edges and popovers are the components of serviceMap/flow; this file wires data, layout,
  * find, legend, popovers and keyboard.
  */
-import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { css } from '@emotion/css';
-import { GrafanaTheme2 } from '@grafana/data';
+import { GrafanaTheme2, TimeRange } from '@grafana/data';
 import { Alert, Icon, Tooltip, useStyles2, useTheme2 } from '@grafana/ui';
 import {
   Background,
@@ -40,9 +40,18 @@ import { edgeDiscoverUrl, nodeUrls, UrlContext } from '../serviceMap/urls';
 
 export const DEFAULT_HOPS = 1;
 const LOADING_KEY = 'service-map';
-const FIT_PADDING = 0.15;
-/** Fit never zooms out below this: labels stay readable and a wide map is panned instead. */
-const FIT_MIN_ZOOM = 0.7;
+/** Fit never zooms out below this: labels stay readable (0.7 cut off tall maps, so a fit shows all). */
+const FIT_MIN_ZOOM = 0.4;
+/** The minimap sits in the lower-right corner: a fit leaves its size free there instead of drawing under it. */
+const MINIMAP_WIDTH = 140;
+const MINIMAP_HEIGHT = 90;
+const MINIMAP_MARGIN = 20;
+const FIT_PADDING = {
+  top: '8%',
+  left: '8%',
+  right: `${MINIMAP_WIDTH + MINIMAP_MARGIN}px`,
+  bottom: `${MINIMAP_HEIGHT + MINIMAP_MARGIN}px`,
+} as const;
 const MINIMAP_NODE_STROKE = 3;
 const FIT_MS = 200;
 const FOCUS_ZOOM = 1.2;
@@ -89,11 +98,13 @@ export function ServiceMapGraph({
   const edges = useContract(query, config.datasourceUid, timeRange, refreshNonce);
   // Language icons and topic -> consumer edges: small side queries, the map draws without them meanwhile.
   const tables = { database, tracesTable: config.logsTable };
-  const languages = useContract(serviceLanguagesQuery(tables), config.datasourceUid, timeRange, refreshNonce);
+  // Sampling is a URL param: it re-resolves a relative range ('now'), which must not re-run these.
+  const sideRange = useStableRange(timeRange, refreshNonce);
+  const languages = useContract(serviceLanguagesQuery(tables), config.datasourceUid, sideRange, refreshNonce);
   const consumers = useContract(
     messagingConsumersQuery({ ...tables, conditions }),
     config.datasourceUid,
-    timeRange,
+    sideRange,
     refreshNonce
   );
   const extras = useMemo(
@@ -177,6 +188,7 @@ function Canvas({ graph, focus, direction, sampleEvery, rangeSeconds, urlContext
   const flow = useReactFlow();
   const wrapper = useRef<HTMLDivElement>(null);
   const findInput = useRef<HTMLInputElement>(null);
+  const popoverBox = useRef<HTMLDivElement>(null);
   const [openPopover, setPopover] = useState<Popover | undefined>();
   const [findText, setFindText] = useState('');
   const [step, setStep] = useState(0);
@@ -288,9 +300,21 @@ function Canvas({ graph, focus, direction, sampleEvery, rangeSeconds, urlContext
       return;
     }
     const x = Math.min(Math.max(clientX - box.left + POPOVER_OFFSET, 0), Math.max(box.width - POPOVER_WIDTH, 0));
-    const y = Math.min(Math.max(clientY - box.top + POPOVER_OFFSET, 0), Math.max(box.height - 160, 0));
+    const y = Math.max(clientY - box.top + POPOVER_OFFSET, 0);
     setPopover({ kind, id, x, y, layout: base.nodes });
   };
+  // The popover's height is only known once drawn: pull it up so its bottom stays inside the canvas.
+  useLayoutEffect(() => {
+    const height = popoverBox.current?.offsetHeight;
+    const canvas = wrapper.current?.getBoundingClientRect().height;
+    if (!openPopover || !height || !canvas) {
+      return;
+    }
+    const y = Math.max(Math.min(openPopover.y, canvas - height), 0);
+    if (y !== openPopover.y) {
+      setPopover({ ...openPopover, y });
+    }
+  }, [openPopover]);
   const onKeyDown = (e: React.KeyboardEvent) => {
     if (e.key === 'Escape') {
       setPopover(undefined);
@@ -356,7 +380,7 @@ function Canvas({ graph, focus, direction, sampleEvery, rangeSeconds, urlContext
           nodeColor={(n) => minimapColor(theme, n as MapFlowNode)}
           nodeStrokeWidth={MINIMAP_NODE_STROKE}
           maskColor={theme.isDark ? 'rgba(0, 0, 0, 0.5)' : 'rgba(240, 240, 240, 0.6)'}
-          style={{ background: theme.colors.background.primary }}
+          style={{ background: theme.colors.background.primary, width: MINIMAP_WIDTH, height: MINIMAP_HEIGHT }}
           ariaLabel="Service map minimap. Use to navigate and zoom the map."
         />
       </ReactFlow>
@@ -382,7 +406,11 @@ function Canvas({ graph, focus, direction, sampleEvery, rangeSeconds, urlContext
         />
       </div>
       {shown && popover && (
-        <div className={styles.popover} style={{ left: popover.x, top: popover.y, width: POPOVER_WIDTH }}>
+        <div
+          ref={popoverBox}
+          className={styles.popover}
+          style={{ left: popover.x, top: popover.y, width: POPOVER_WIDTH }}
+        >
           {shown.node ? (
             <NodePopover
               node={shown.node}
@@ -405,6 +433,14 @@ function Canvas({ graph, focus, direction, sampleEvery, rangeSeconds, urlContext
       )}
     </div>
   );
+}
+
+/** The range as first resolved for these bounds; a new one only when the bounds or the refresh change. */
+function useStableRange(timeRange: TimeRange, refreshNonce: number): TimeRange {
+  const { from, to } = timeRange.raw;
+  const key = `${String(from.valueOf())}|${String(to.valueOf())}|${refreshNonce}`;
+  // eslint-disable-next-line react-hooks/exhaustive-deps -- the raw bounds identify the range
+  return useMemo(() => timeRange, [key]);
 }
 
 function resolve(p: Popover, graph: ServiceGraph) {
