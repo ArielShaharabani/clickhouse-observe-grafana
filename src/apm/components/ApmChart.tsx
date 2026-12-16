@@ -12,7 +12,7 @@ import { XyChart } from '../../lens/render/XyChart';
 import { MetricDim } from '../../lens/state';
 import { ValueFormat } from '../../lens/metricOptions';
 
-export type ApmValueFormat = 'duration' | 'tpm' | 'percent' | 'count';
+export type ApmValueFormat = 'duration' | 'tpm' | 'percent' | 'count' | 'bytes' | 'seconds' | 'number';
 
 export interface ApmSeries {
   name: string;
@@ -46,6 +46,10 @@ const FORMATS: Record<ApmValueFormat, ValueFormat> = {
   tpm: { id: 'custom', pattern: '0.0a' },
   count: { id: 'custom', pattern: '0,0' },
   percent: { id: 'percent', decimals: 1 },
+  // Metrics tab (runtime dashboards): bytes (1024), a duration in seconds, a plain number.
+  bytes: { id: 'bytes', decimals: 1 },
+  seconds: { id: 'duration', durationUnit: 's' },
+  number: { id: 'custom', pattern: '0,0.[00]' },
 };
 
 export function ApmChart(p: Props) {

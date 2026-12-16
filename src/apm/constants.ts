@@ -101,6 +101,18 @@ export const APM_URL = {
   mapFocus: 'focus',
   /** Service map: how many hops around the focused service to draw. */
   mapHops: 'hops',
+  /** Metrics tab (APM-MET-02): selected instances, comma separated (at most 20). */
+  instances: 'inst',
+  /** Metrics tab: split = one series per instance instead of the aggregate. */
+  split: 'split',
+  /** Metrics tab Requests section: http_server | rpc_server | http_client | rpc_client. */
+  protocol: 'proto',
+  /** Metrics tab: forced runtime dashboard (java | dotnet | go | nodejs | python | generic). */
+  dashboard: 'dash',
+  /** Metrics tab: catalog search text. */
+  catalogQuery: 'cq',
+  /** Infrastructure tab sub-tab (containers | hosts | pods). */
+  infraTab: 'itab',
 } as const;
 
 /** Service graph connector attribute keys (edge series; docs/spec/apm/lab/SCHEMA.md). */
