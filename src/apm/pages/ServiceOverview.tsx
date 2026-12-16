@@ -20,7 +20,7 @@ import { ApmChart, ApmSeries, ApmValueFormat } from '../components/ApmChart';
 import { OverviewLogCharts } from '../components/OverviewLogCharts';
 import { useDeployments } from '../components/useDeployments';
 import { InstancesPanel } from '../components/InstancesPanel';
-import { Spark } from '../components/Spark';
+import { Spark, SPARK_COMPACT_WIDTH } from '../components/Spark';
 import { APM_ROUTE, APM_URL } from '../constants';
 import {
   rootProbeQuery,
@@ -251,7 +251,7 @@ function TransactionsPanel(p: TransactionsProps) {
     };
     const metric = (text: string, s: { times: number[]; values: Array<number | null> }, color: string) => (
       <div className={styles.metric}>
-        <Spark times={s.times} values={s.values} color={color} />
+        <Spark times={s.times} values={s.values} color={color} width={SPARK_COMPACT_WIDTH} />
         <span className={styles.metricText}>{text}</span>
       </div>
     );
@@ -408,7 +408,7 @@ const getStyles = (theme: GrafanaTheme2) => ({
     }
   `,
   panel: css`
-    padding: ${theme.spacing(1, 1.5)};
+    padding: ${theme.spacing(2)};
     border: 1px solid ${theme.colors.border.weak};
     border-radius: ${theme.shape.radius.default};
     background: ${theme.colors.background.primary};
@@ -452,12 +452,13 @@ const getStyles = (theme: GrafanaTheme2) => ({
     gap: ${theme.spacing(1)};
   `,
   metricText: css`
-    min-width: 72px;
+    white-space: nowrap;
+    min-width: 64px;
     text-align: right;
     font-variant-numeric: tabular-nums;
   `,
   impactTrack: css`
-    width: 96px;
+    width: 72px;
     height: 8px;
     border-radius: ${theme.shape.radius.default};
     background: ${theme.colors.background.secondary};

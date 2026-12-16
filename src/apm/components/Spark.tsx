@@ -18,6 +18,8 @@ interface Props {
 
 export const SPARK_WIDTH = 96;
 export const SPARK_HEIGHT = 24;
+/** Narrower sparkline for tables with several metric columns, so they fit a 1280 px page without scrolling. */
+export const SPARK_COMPACT_WIDTH = 72;
 
 export function Spark({ times, values, color, width = SPARK_WIDTH, height = SPARK_HEIGHT }: Props) {
   const theme = useTheme2();
