@@ -18,7 +18,7 @@ import { traceDiscoverUrl } from '../../handoff';
 import { useLogsScope } from '../../state/useLogsScope';
 import { TraceLogs } from '../TraceLogs';
 import { viewErrorLink, withParam } from './links';
-import { groupByPrefix, spanFacts, statusSeverity } from './spanInfo';
+import { errorMessageToShow, formatShare, groupByPrefix, showStatusMessage, spanFacts, statusSeverity } from './spanInfo';
 import { WaterfallRow } from './tree';
 
 export const FLYOUT_TABS = ['metadata', 'logs'] as const;
@@ -94,8 +94,8 @@ export function SpanFlyout({ traceId, row, transaction, traceDurationUs, errors,
           )}
           <Fact label="Duration">
             {formatDuration(row.durationUs / 1000)}
-            {share !== undefined && !row.isTransaction && ` (${share.toFixed(1)}% of transaction)`}
-            {traceDurationUs > 0 && row.isTransaction && ` (${((row.durationUs / traceDurationUs) * 100).toFixed(1)}% of trace)`}
+            {share !== undefined && !row.isTransaction && ` (${formatShare(share)}% of transaction)`}
+            {traceDurationUs > 0 && row.isTransaction && ` (${formatShare((row.durationUs / traceDurationUs) * 100)}% of trace)`}
           </Fact>
           <Fact label="Started">{dateTime(startMs).format('YYYY-MM-DD HH:mm:ss.SSS')}</Fact>
           <Fact label="Result">
@@ -118,7 +118,9 @@ export function SpanFlyout({ traceId, row, transaction, traceDurationUs, errors,
             </pre>
           </div>
         )}
-        {detail.data?.statusMessage && <Alert severity="warning" title={detail.data.statusMessage} />}
+        {detail.data?.statusMessage && showStatusMessage(detail.data.statusMessage, spanErrors) && (
+          <Alert severity="warning" title={detail.data.statusMessage} />
+        )}
         {spanErrors.length > 0 && <SpanErrors errors={spanErrors} service={row.service} traceId={traceId} spanId={row.id} search={location.search} />}
         <TabsBar>
           <Tab label="Metadata" active={tab === 'metadata'} onChangeTab={() => search.setApm({ [APM_URL.flyoutTab]: undefined })} />
@@ -155,7 +157,7 @@ function SpanErrors({ errors, service, traceId, spanId, search }: { errors: Trac
       </div>
       {errors.map((e, i) => (
         <Alert key={`${e.timestampUs}-${i}`} severity="error" title={e.type || 'Error'}>
-          {e.message}
+          {errorMessageToShow(e)}
           {e.stack && <pre className={styles.pre}>{e.stack}</pre>}
         </Alert>
       ))}

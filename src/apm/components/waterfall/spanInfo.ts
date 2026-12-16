@@ -85,3 +85,23 @@ export function statusSeverity(status: number): 'success' | 'warning' | 'error' 
   }
   return status >= 200 ? 'success' : 'info';
 }
+
+/** Duration share as shown in the flyout: tiny shares read "< 0.1" instead of a misleading 0.0. */
+export function formatShare(percent: number): string {
+  return percent > 0 && percent < 0.05 ? '< 0.1' : percent.toFixed(1);
+}
+
+/** The first line a stack trace repeats the exception as: `Type: message`. */
+function stackRepeats(stack: string, message: string): boolean {
+  return message !== '' && stack.split('\n', 1)[0].includes(message);
+}
+
+/** Exception message to show under the card title: not again when the stack's first line has it. */
+export function errorMessageToShow(e: { message: string; stack: string }): string {
+  return stackRepeats(e.stack, e.message) ? '' : e.message;
+}
+
+/** The span's status message as a banner: not when an exception of the span already shows it. */
+export function showStatusMessage(statusMessage: string, errors: Array<{ message: string }>): boolean {
+  return statusMessage !== '' && !errors.some((e) => e.message !== '' && statusMessage.includes(e.message));
+}

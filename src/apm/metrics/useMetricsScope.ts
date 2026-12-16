@@ -2,7 +2,7 @@
  * The Metrics / Infrastructure tabs' shared state (APM-MET-02, 05): instances and split from the
  * URL, the query scope for the panels, the catalog and the instance options.
  */
-import { useCallback, useContext, useEffect, useMemo } from 'react';
+import { useCallback, useContext, useEffect, useMemo, useRef } from 'react';
 import { DataViewContext } from '../../components/App/App';
 import { useApm } from '../ApmContext';
 import { APM_URL, SM_FLUSH_SECONDS } from '../constants';
@@ -70,8 +70,19 @@ export function useMetricsScope(service: string): MetricsState {
     () => ({ ...allInstances, split, instances: split ? splitInstances(selected, optionsRes.data ?? []) : selected }),
     [allInstances, split, selected, optionsRes.data]
   );
+  const written = useRef('');
+  written.current = selected.join(INSTANCE_SEPARATOR);
   const setSelected = useCallback(
-    (v: string[]) => search.setApm({ [APM_URL.instance]: undefined, [APM_URL.instances]: v.length ? v.slice(0, MAX_SELECTED_INSTANCES).join(INSTANCE_SEPARATOR) : undefined }),
+    (v: string[]) => {
+      const next = v.slice(0, MAX_SELECTED_INSTANCES).join(INSTANCE_SEPARATOR);
+      // The select reports one pick twice in a row: the repeat must not push a duplicate history
+      // entry (Back would stay on the same URL). `written` follows the URL on every render.
+      if (next === written.current) {
+        return;
+      }
+      written.current = next;
+      search.setApm({ [APM_URL.instance]: undefined, [APM_URL.instances]: next || undefined });
+    },
     [search]
   );
   const setSplit = useCallback((v: boolean) => search.setApm({ [APM_URL.split]: v ? SPLIT_VALUE : undefined }), [search]);

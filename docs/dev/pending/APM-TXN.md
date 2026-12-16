@@ -51,3 +51,7 @@ SQL impact: new read-only queries on `otel_traces` (latency distribution, trace 
 - Logs tab uses the exporter's default column names; it should read the logs data view's column roles and hide when no logs view is set (APM-LOGS-01).
 - `Current sample` is the pager's sample only. Samples stay newest first (the spec says order follows the query; no failed-first ordering).
 - Deployment annotations on the charts.
+
+## Fix round (2026-12-16, fix-txnmet)
+
+- Table sort, page and page size of the Transactions tab are now in the URL (`sortField` = name | latency | throughput | failureRate | impact, `sortDirection`, `page`, `pageSize`; default impact desc, 10 rows). Pure state in `transactionsTable.ts`; removes the "table sort / page in the URL" deferral above.

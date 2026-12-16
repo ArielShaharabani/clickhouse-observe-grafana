@@ -47,3 +47,7 @@ Whole tab (queries + statistics, from navigation to `Progress: 100%`) on the lab
 - ECS display names for OTel fields; `labels.*`.
 - Sampling of the failure scan for very large groups; `transaction.result` style synthetic field (HTTP status class).
 - Row selection is hover + click-to-pin (Kibana: hover only).
+
+## Fix round (2026-12-16, fix-txnmet)
+
+- Failed-transaction correlations chart: the selected correlation overlay is an outline with a faint fill, so the failed series stays visible when the correlation covers every failure (the solid overlay used to hide it exactly).
