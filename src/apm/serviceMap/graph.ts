@@ -5,7 +5,8 @@
  */
 import { DependencyType, EdgeStat } from '../contracts/serviceMap';
 
-export type NodeKind = 'service' | DependencyType;
+/** `group` = Kibana's grouped resources: several external backends with the same callers in one node. */
+export type NodeKind = 'service' | DependencyType | 'group';
 
 export interface GraphNode {
   /** Services keep their name; dependencies are prefixed so a service of the same name stays apart. */
@@ -17,6 +18,12 @@ export interface GraphNode {
   failed: number;
   /** Average latency of the calls received, ms. */
   latencyMs: number | null;
+  /** Dependency: the database / broker / protocol (postgresql, redis, kafka, grpc, http); icon and popover. */
+  subtype?: string;
+  /** Service: `telemetry.sdk.language` (java, go, dotnet, nodejs, python, webjs...); icon. */
+  language?: string;
+  /** Group: the dependency names it stands for. */
+  members?: string[];
 }
 
 export interface GraphEdge {
@@ -26,6 +33,8 @@ export interface GraphEdge {
   calls: number;
   failed: number;
   latencyMs: number | null;
+  /** A->B and B->A drawn as one edge with arrows at both ends (Kibana's two-way request). */
+  bidirectional?: boolean;
 }
 
 export interface ServiceGraph {

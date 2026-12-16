@@ -20,6 +20,7 @@ export const NODE_KIND_LABEL: Record<NodeKind, string> = {
   db: 'Database',
   messaging: 'Messaging',
   external: 'External',
+  group: 'Grouped resources',
 };
 
 const NODES_FRAME = 'nodes';
