@@ -244,7 +244,7 @@ function toGroups(rows: Row[], source: SpanSource, minutes: number): Transaction
   });
 }
 
-function smScope(input: Pick<OverviewInput, 'service' | 'transactionType' | 'conditions' | 'transactionName'>): string[] {
+export function smScope(input: Pick<OverviewInput, 'service' | 'transactionType' | 'conditions' | 'transactionName'>): string[] {
   return [
     `ServiceName = ${quoteString(input.service)}`,
     `Attributes[${quoteString(SM_ATTR.spanKind)}] = ${quoteString(SM_TYPE_KIND[input.transactionType])}`,
@@ -253,7 +253,7 @@ function smScope(input: Pick<OverviewInput, 'service' | 'transactionType' | 'con
   ];
 }
 
-function rawScope(input: Pick<OverviewInput, 'service' | 'transactionType' | 'conditions' | 'transactionName'>): string[] {
+export function rawScope(input: Pick<OverviewInput, 'service' | 'transactionType' | 'conditions' | 'transactionName'>): string[] {
   return [
     `ServiceName = ${quoteString(input.service)}`,
     'Timestamp >= $__fromTime AND Timestamp <= $__toTime',
@@ -264,7 +264,7 @@ function rawScope(input: Pick<OverviewInput, 'service' | 'transactionType' | 'co
   ];
 }
 
-function table(input: Pick<OverviewInput, 'database' | 'tracesTable'>): string {
+export function table(input: Pick<OverviewInput, 'database' | 'tracesTable'>): string {
   return `${quoteIdentifier(input.database)}.${quoteIdentifier(input.tracesTable)}`;
 }
 

@@ -18,6 +18,8 @@ import { prefixRoute } from '../../utils/utils.routing';
 import { useApm } from '../ApmContext';
 import { ApmChart, ApmSeries, ApmValueFormat } from '../components/ApmChart';
 import { OverviewLogCharts } from '../components/OverviewLogCharts';
+import { useDeployments } from '../components/useDeployments';
+import { InstancesPanel } from '../components/InstancesPanel';
 import { Spark } from '../components/Spark';
 import { APM_ROUTE, APM_URL } from '../constants';
 import {
@@ -84,6 +86,7 @@ export function ServiceOverview({ service, transactionType, comparisonSeconds }:
     timeRange,
     refreshNonce
   );
+  const deployments = useDeployments(service);
   const comparisonRange = useMemo(() => shiftRange(timeRange, comparisonSeconds), [timeRange, comparisonSeconds]);
   const previous = useContract(
     ready && comparisonSeconds > 0 ? serviceTimeseriesQuery({ ...base, bucketSeconds: chartBucket }) : null,
@@ -148,6 +151,7 @@ export function ServiceOverview({ service, transactionType, comparisonSeconds }:
         bucketMs={chartBucket * 1000}
         onBrush={onBrush}
         loading={series.loading}
+        annotations={deployments}
         note={[help, sourceNote(series.source)].filter(Boolean).join(' ')}
         actions={<HandoffButtons scope={scope} kind={kind} />}
       />
@@ -193,6 +197,15 @@ export function ServiceOverview({ service, transactionType, comparisonSeconds }:
         transactionType={transactionType}
         service={service}
         scope={scope}
+      />
+      <InstancesPanel
+        service={service}
+        transactionType={transactionType}
+        hasNonSmRoots={probe.data ?? false}
+        latencyAgg={latencyAgg}
+        latencyLabel={LATENCY_AGGS.find((a) => a.value === latencyAgg)!.column}
+        scope={scope}
+        onLoading={(l) => setLoading('instances', l)}
       />
     </div>
   );

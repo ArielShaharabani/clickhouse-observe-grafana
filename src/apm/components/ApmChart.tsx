@@ -6,7 +6,7 @@
 import React, { useMemo } from 'react';
 import { css, cx } from '@emotion/css';
 import { GrafanaTheme2, TimeRange } from '@grafana/data';
-import { Icon, Tooltip, useStyles2 } from '@grafana/ui';
+import { Icon, Tooltip, useStyles2, useTheme2 } from '@grafana/ui';
 import { LensResult } from '../../lens/compile';
 import { XyChart } from '../../lens/render/XyChart';
 import { MetricDim } from '../../lens/state';
@@ -18,6 +18,11 @@ export interface ApmSeries {
   name: string;
   color: string;
   points: Array<{ time: number; value: number | null }>;
+}
+
+export interface ApmAnnotation {
+  time: number;
+  text: string;
 }
 
 interface Props {
@@ -35,6 +40,8 @@ interface Props {
   height?: number;
   /** Line (default), bars (counts, e.g. error occurrences) or stacked area (time-spent charts). */
   chartType?: 'line' | 'bar' | 'area';
+  /** Vertical markers (deployments): drawn by Visualize's own annotation layer. */
+  annotations?: ApmAnnotation[];
   'data-testid'?: string;
 }
 
@@ -42,6 +49,7 @@ interface Props {
 const PLOT_MIN_HEIGHT = 200;
 /** Room for the legend Visualize's XY chart appends under the plot. */
 const LEGEND_SPACE = 28;
+const ANNOTATION_COLOR = 'dark-green';
 
 const FORMATS: Record<ApmValueFormat, ValueFormat> = {
   duration: { id: 'duration', durationUnit: 'ms' },
@@ -58,6 +66,19 @@ const FORMATS: Record<ApmValueFormat, ValueFormat> = {
 export function ApmChart(p: Props) {
   const styles = useStyles2(getStyles);
   const { result, metrics } = useMemo(() => toLensResult(p.series, p.format), [p.series, p.format]);
+  const theme = useTheme2();
+  const layers = useMemo(
+    () => ({
+      lines: [],
+      events: (p.annotations ?? []).map((a) => ({
+        key: `${a.time}-${a.text}`,
+        time: a.time,
+        text: a.text,
+        color: theme.visualization.getColorByName(ANNOTATION_COLOR),
+      })),
+    }),
+    [p.annotations, theme]
+  );
   return (
     <div className={styles.panel} data-testid={p['data-testid']}>
       <div className={styles.header}>
@@ -78,6 +99,7 @@ export function ApmChart(p: Props) {
               metrics={metrics}
               bucketMs={p.bucketMs}
               onBrush={p.onBrush}
+              layers={layers}
               timeRange={{ from: p.timeRange.from.valueOf(), to: p.timeRange.to.valueOf() }}
             />
           ) : (

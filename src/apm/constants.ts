@@ -141,3 +141,17 @@ export const SG_ATTR = {
 export const SG_VIRTUAL = { client: 'client', server: 'server' } as const;
 /** Service graph `client` of a request nobody called from an instrumented service. */
 export const SG_USER_CLIENT = 'user';
+
+/** The instance (node) key of spans / metrics that carry no instance id, host name or container id. */
+export const NODE_MISSING = '_service_node_name_missing_';
+
+/** CPU utilisation metrics, first one a service reports wins (rebase/service-overview.md DC-OVR-06). */
+export const CPU_METRICS = {
+  system: 'system.cpu.utilization',
+  jvmSystem: 'process.runtime.jvm.system.cpu.utilization',
+  jvmProcess: 'process.runtime.jvm.cpu.utilization',
+  jvmRecent: 'jvm.cpu.recent_utilization',
+  process: 'process.cpu.utilization',
+} as const;
+/** Heap used / limit (UpDownCounters, otel_metrics_sum): memory usage = used / limit. */
+export const MEMORY_METRICS = { used: 'jvm.memory.used', limit: 'jvm.memory.limit' } as const;

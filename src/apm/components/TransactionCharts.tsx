@@ -16,6 +16,7 @@ import { bucketSeconds, CHART_BUCKETS, rangeSecondsOf } from '../sql/buckets';
 import { SpanSource } from '../sql/source';
 import { COMPARISONS, shiftRange } from '../pages/ServicePage';
 import { ApmChart, ApmSeries, ApmValueFormat } from './ApmChart';
+import { useDeployments } from './useDeployments';
 import { HandoffButtons } from './HandoffButtons';
 
 export type LatencyAgg = 'avg' | 'p95' | 'p99';
@@ -54,6 +55,7 @@ export function TransactionCharts({ service, transactionType, transactionName, c
   const input = { database, tracesTable: config.logsTable, service, transactionType, transactionName, conditions, hasNonSmRoots, bucketSeconds: chartBucket };
 
   const series = useContract(serviceTimeseriesQuery(input), config.datasourceUid, timeRange, refreshNonce);
+  const deployments = useDeployments(service);
   const comparisonRange = useMemo(() => shiftRange(timeRange, comparisonSeconds), [timeRange, comparisonSeconds]);
   const previous = useContract(
     comparisonSeconds > 0 ? serviceTimeseriesQuery(input) : null,
@@ -91,6 +93,7 @@ export function TransactionCharts({ service, transactionType, transactionName, c
         bucketMs={chartBucket * 1000}
         onBrush={onBrush}
         loading={series.loading}
+        annotations={deployments}
         note={[help, sourceNote(series.source)].filter(Boolean).join(' ')}
         actions={<HandoffButtons scope={scope} kind={kind} />}
       />
