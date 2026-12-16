@@ -24,6 +24,9 @@ export function ServiceMapPage() {
   const hops = hopsOf(search.get(APM_URL.mapHops));
   const direction = directionOf(search.get(APM_URL.mapLayout));
   const percent = samplePercentOf(search.get(APM_URL.mapSample));
+  // The field may be empty while typing; a valid number applies at once, the rest on blur.
+  const [typedHops, setTypedHops] = useState<string | undefined>();
+  const applyHops = (text: string) => search.setApm({ [APM_URL.mapHops]: String(hopsOf(text)) });
   const [graph, setGraph] = useState<ServiceGraph>({ nodes: [], edges: [] });
   const options = useMemo(
     () =>
@@ -59,8 +62,18 @@ export function ServiceMapPage() {
               width={8}
               min={0}
               max={MAX_HOPS}
-              value={hops}
-              onChange={(e) => search.setApm({ [APM_URL.mapHops]: String(hopsOf(e.currentTarget.value)) })}
+              value={typedHops ?? String(hops)}
+              onChange={(e) => {
+                const text = e.currentTarget.value;
+                setTypedHops(text);
+                if (isHopsText(text)) {
+                  applyHops(text);
+                }
+              }}
+              onBlur={() => {
+                applyHops(typedHops ?? String(hops));
+                setTypedHops(undefined);
+              }}
             />
             <Button
               variant="secondary"
@@ -100,6 +113,10 @@ export function ServiceMapPage() {
 function samplePercentOf(value: string | undefined | null): number {
   const n = Number(value);
   return MAP_SAMPLE_PERCENTS.includes(n) ? n : DEFAULT_SAMPLE_PERCENT;
+}
+
+function isHopsText(value: string): boolean {
+  return value !== '' && Number.isInteger(Number(value)) && Number(value) >= 0 && Number(value) <= MAX_HOPS;
 }
 
 function hopsOf(value: string | undefined | null): number {
