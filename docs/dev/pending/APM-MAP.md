@@ -53,3 +53,7 @@ Built (pure functions, jest in `__tests__/serviceMap.test.ts`):
 - Kibana grouping (`groupExternals`): >= 4 `external` dependencies with the identical caller set -> `group` node `N resources` (`members`, id `>group:<callers>`); edges per caller rewritten. Applied after focus; `{ group: false }` turns it off.
 - Raw edges query cost is unchanged apart from one extra `any(subtype)` column (lab 1 h ~5 s, 24 h ~37 s: the existing join, not new).
 Deferred: grpc subtype on the sg path (the connector has no rpc attribute); consumers do not yet split per topic on the sg path.
+## v2 map-visuals
+Built: `flow/style.ts` (healthOf thresholds >0 / >=1% / >=5%, HEALTH_COLORS token paths + healthColor(theme, level), HEALTH_LABELS/LEVELS for the legend, nodeSize 32-60 by sqrt, edgeWidth 1-6, edgeColor, serviceBadge, dependencyIcon, handleSides, edgeLabelText), `nodes/{ServiceNode,DependencyNode,GroupNode,nodeStyles}`, `edges/MapEdge` (own per-edge arrow marker, both ends when bidirectional, optional label). Jest for the pure helpers.
+Decisions: language shown as a 2-letter badge (no icon assets, air-gapped); db/messaging = diamond, external = rounded square, cache = bolt icon; node health ring on dependencies too.
+Deferred: browser check (canvas not merged at time of build), real language logos.
