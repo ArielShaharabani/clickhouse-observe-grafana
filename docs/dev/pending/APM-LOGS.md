@@ -19,11 +19,18 @@ SQL impact: all raw (`source: 'raw'`) reads of the logs data view; no spanmetric
 - Error log = `SeverityNumber >= 17` OR `exception.type` set OR normalised level error/fatal. Dedupe vs span errors is per group via the sample trace+span key (`spanErrorKey`); the Errors owner supplies the span-side key set.
 - Search: KQL compiled against the logs view; pills on span fields dropped with a visible note.
 
+## Round 2 (feat/apm-logs, PR 102)
+- BUG fixed: patterns "Change type" always Other and the same "Change at" for every row. Root cause: spec rule "Other = first bucket with events" is bucket 0 (the range start) for every steady pattern; the SQL and the bucketing were correct (lab-checked). `changeOf` now finds the bucket where the timeline steps (best two-sided mean split, >= 50% shift, >= 5 events moved) and returns no change point for flat timelines (shown `-`). Spec APM-LOGS-04 updated. Jest: "gives each pattern its own change point".
+- Integration: the waterfall span flyout Logs tab, the trace page Logs tab and the transaction sample card's Logs tab now render `<TraceLogs>` (logs view + column roles, hidden when no logs view). Tabs show `Logs (N)` (`useTraceLogCounts`); waterfall rows with logs show a file glyph (`apm-waterfall-log-glyph`). Removed the duplicate implementations: `spanLogsQuery` (contracts/trace.ts), `traceLogsQuery`/`TraceLog` (contracts/transaction.ts), `SpanLogs` (SpanFlyout), the sample card's own log table, `errorLogsQuery`/`ErrorLog` (contracts/errors.ts).
+- Errors tab "Errors from logs": now `errorLogGroupsQuery` (grouped by exception type, honours search/pills/env through `useLogsScope`) + `spanErrorKeysQuery` (errors.ts, span side) + `dedupeLogErrors`. Groups whose sample span already has that exception show "Log + span event".
+- Patterns: row actions (filter for / filter out / details), removable filter chips (apply to volume, events and patterns; state is local, not in the URL), details flyout (the pattern's own events, same scope as the row), "Based on a 30% sample" when the range holds more than 1M logs (`cityHash64(Timestamp) % 10 < 3`; counts are the sample's, not scaled). Discover from the flyout adds a `contains` pill on the longest literal run of the pattern (Discover has no pattern filter).
+- Empty body fallback (14): body = Body, else EventName, else ScopeName; the event name also shows as a label in the Logs panel. Uses the exporter's `EventName`/`ScopeName` column names (constants in contracts/logs.ts, like `SeverityNumber`); a custom logs table without them would fail events.
+- Overview log charts (12): `Log rate` (stacked by level) and `Error logs` line under the service overview charts, opt-in via APM settings "Log charts on the service overview", hidden when the service has no logs in the range; `Open Logs` link.
+- Correlation health (10): Configuration > APM, on demand, last hour, per service logs / with trace id / trace found / span found, amber flag under 50% span found. Lab: 4 s for 400k logs, kafka 0%, frontend-web 21%.
+- Shared files touched this round: `src/types.ts` (apm jsonData fields), `settings.ts`, `ApmSettingsSection.tsx`, `ServiceOverview.tsx` (one line + hook), `TraceWaterfall.tsx`, `waterfall/SpanFlyout.tsx`, `waterfall/WaterfallRowView.tsx` (optional `logCount` prop), `TracePage.tsx`, `TraceSamples.tsx`, `contracts/trace.ts`, `contracts/transaction.ts`, `contracts/errors.ts`, `pages/ErrorsTab.tsx`, tests of those (`waterfall`, `transaction`, `errors`). `TraceWaterfallProps` unchanged.
+
 ## Integration points for other agents
-- Trace page / waterfall flyout (apm-waterfall): `<TraceLogs traceId start end spanId? />` from `components/TraceLogs.tsx` (props stable; `spanId` = "Logs for this span"). Badge/glyph: `useTraceLogCounts(traceId, start, end)` returns `bySpan` map. Renders nothing when no logs view.
-- Transaction sample card (apm-txn): same component in a `Logs (N)` tab.
-- Errors (apm-errors): `errorLogGroupsQuery(scope)` + `dedupeLogErrors(groups, spanErrorKeys)`; scope from `useLogsScope()`.
-- Shared files touched: `settings.ts`, `constants.ts` (`APM_URL.logMode`), `ApmChart.tsx`, `ApmSettingsSection.tsx`, `ServicePage.tsx` (route + tab hiding), `dataLayer.test.ts`.
+- `<TraceLogs traceId start end spanId? />` (components/TraceLogs.tsx), `useTraceLogCounts` (state/), `LogVolumeChart` (components/), `errorLogGroupsQuery` + `spanErrorKeysQuery` + `dedupeLogErrors`.
 
 ## Data source per panel
 Log volume / events / patterns / trace logs / counts / error groups: raw logs table.
@@ -36,8 +43,8 @@ All six contracts execute without error. Error-log groups query on the whole tab
 - e2e `tests/features/apm-logs.spec.ts`: not run (coordinator).
 
 ## Deferred
-- APM-LOGS-01 admin correlation-health panel, save-time validation query, environment column override, configurable threshold (fixed 17).
+- APM-LOGS-01 save-time validation query, environment column override, configurable threshold (fixed 17). APM-LOGS-10 5-minute cache of the correlation result.
 - APM-LOGS-02 embedded Discover, empty-state hint by 3-day count; Logs tab visibility by data (hidden only when no view).
-- APM-LOGS-04 pattern actions (filter for/out, details flyout), 30% sampling label.
-- APM-LOGS-06 inbound `spanId` key in Discover (span link seeds a pill by URL filter instead), "Open in APM" from Discover rows.
-- APM-LOGS-12 overview log charts, 13 alerts, 14 EventName chips / blank body fallback (body empty rows currently blank).
+- APM-LOGS-04 pattern filter state in the URL; sampled counts are not scaled up.
+- APM-LOGS-06 inbound `spanId` key in Discover: skipped. Plan: add `spanId?: string` to `DecodedLogsUrlState` (src/data/urlState.ts, parse like `traceId`, hex-only sanitising) and seed a pill in LogsExplorer.tsx next to the traceId one, but that needs a span-id column role on the data view (`config.columns.spanId` does not exist; APM keeps it as a setting), so it is a core data view change, not additive. Today APM links carry a ready `filters` pill (SpanId = x) which Discover already accepts. "Open in APM" from Discover rows also deferred.
+- APM-LOGS-13 alerts; 14 EventName chip is a Logs-panel label rather than a styled chip.

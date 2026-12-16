@@ -4,7 +4,7 @@
  * events (Grafana's Logs panel) or log patterns. "Open in Discover" carries the same scope to the
  * logs data view for everything else (columns, field stats, saved searches).
  */
-import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import { css } from '@emotion/css';
 import { GrafanaTheme2 } from '@grafana/data';
 import { locationService } from '@grafana/runtime';
@@ -50,15 +50,11 @@ export function ServiceLogsTab({ service }: { service: string }) {
   // Pattern filters (row actions) narrow volume, events and patterns alike; they are not in the URL.
   const [patternFilters, setPatternFilters] = useState<Array<{ pattern: string; exclude: boolean }>>([]);
   const [detail, setDetail] = useState<LogPattern | undefined>();
-  const onFilter = useCallback(
-    (pattern: string, exclude: boolean) => setPatternFilters((cur) => [...cur.filter((f) => f.pattern !== pattern), { pattern, exclude }]),
-    []
-  );
-  const conditions = useMemo(
-    () => [...logs.conditions, ...(logs.view ? patternFilters.map((f) => patternCondition(logs.view!, f.pattern, f.exclude)) : [])],
-    [logs.conditions, logs.view, patternFilters]
-  );
-  const scope: LogsScope | null = logs.view ? { view: logs.view, conditions, service, roles: logs.roles } : null;
+  const onFilter = (pattern: string, exclude: boolean) =>
+    setPatternFilters((cur) => [...cur.filter((f) => f.pattern !== pattern), { pattern, exclude }]);
+  const view = logs.view;
+  const conditions = view ? [...logs.conditions, ...patternFilters.map((f) => patternCondition(view, f.pattern, f.exclude))] : logs.conditions;
+  const scope: LogsScope | null = view ? { view, conditions, service, roles: logs.roles } : null;
   const uid = logs.view?.datasourceUid ?? config.datasourceUid;
 
   const volume = useContract(scope ? logVolumeQuery(scope, bucket) : null, uid, timeRange, refreshNonce);
@@ -77,7 +73,7 @@ export function ServiceLogsTab({ service }: { service: string }) {
   useEffect(() => setLoading('logs', loading), [loading, setLoading]);
   useEffect(() => () => setLoading('logs', false), [setLoading]);
 
-  if (!logs.view) {
+  if (!view) {
     return (
       <Alert severity="info" title="No logs data view">
         APM shows logs from a data view on the collector&apos;s logs table. Pick one under Configuration &gt; APM, or add a
@@ -86,8 +82,7 @@ export function ServiceLogsTab({ service }: { service: string }) {
     );
   }
   const error = volume.error ?? events.error ?? patterns.error;
-  const logsView = logs.view;
-  const onDiscover = () => locationService.push(discoverLogsUrl(logsView, service, search));
+  const onDiscover = () => locationService.push(discoverLogsUrl(view, service, search));
   return (
     <div className={styles.page} data-testid="apm-service-logs">
       <div className={styles.toolbar}>
@@ -128,7 +123,7 @@ export function ServiceLogsTab({ service }: { service: string }) {
           pattern={detail}
           scope={scope}
           onClose={() => setDetail(undefined)}
-          onDiscover={(p) => locationService.push(discoverLogsUrl(logsView, service, search, patternLiteral(p.pattern)))}
+          onDiscover={(p) => locationService.push(discoverLogsUrl(view, service, search, patternLiteral(p.pattern)))}
         />
       )}
     </div>

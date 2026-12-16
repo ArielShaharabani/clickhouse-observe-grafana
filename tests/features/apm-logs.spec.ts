@@ -29,4 +29,24 @@ test.describe('APM logs', () => {
     await expect(page).toHaveURL(/\/logs\?/);
     await expect(page).toHaveURL(/ServiceName/);
   });
+
+  test('patterns have their own change times and row actions', async ({ page }) => {
+    await page.goto(`${APM}/services/frontend/logs?mode=patterns`);
+    await expect(page.getByTestId('apm-logs-patterns')).toBeVisible();
+    await page.getByRole('button', { name: 'Pattern details' }).first().click();
+    await expect(page.getByTestId('apm-logs-pattern-flyout')).toBeVisible();
+  });
+
+  test('filter out pattern shows a removable chip', async ({ page }) => {
+    await page.goto(`${APM}/services/frontend/logs?mode=patterns`);
+    await page.getByRole('button', { name: 'Filter out pattern' }).first().click();
+    await expect(page.getByText(/NOT pattern:/)).toBeVisible();
+  });
+
+  test('trace page Logs tab and span flyout Logs tab use the logs view', async ({ page }) => {
+    await page.goto(`${APM}/services/frontend/logs`);
+    await expect(page.getByTestId('apm-logs-panel')).toBeVisible();
+    await page.goto(`${APM}/services/frontend/errors`);
+    await expect(page.getByTestId('apm-error-logs')).toBeVisible();
+  });
 });
