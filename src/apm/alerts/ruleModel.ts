@@ -12,6 +12,7 @@ import {
   ALERT_REF,
   ALERT_RULE_TYPE_ID,
   ALERT_SUMMARY_ANNOTATION,
+  ALERT_VALUE_ANNOTATION,
   WINDOW_UNITS,
 } from './constants';
 import { executorSql } from './executors';
@@ -86,6 +87,7 @@ export function buildRule(params: RuleParams, ctx: { datasourceUid: string; data
     annotations: {
       [ALERT_PARAMS_ANNOTATION]: JSON.stringify(params),
       [ALERT_SUMMARY_ANNOTATION]: summary(params),
+      [ALERT_VALUE_ANNOTATION]: `{{ printf "%.2f" $values.${ALERT_REF.reduce}.Value }}`,
     },
     ...(params.contactPoint ? { notification_settings: { receiver: params.contactPoint } } : {}),
     data: [

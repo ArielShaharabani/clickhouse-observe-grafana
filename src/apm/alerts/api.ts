@@ -3,7 +3,7 @@
  * `X-Disable-Provenance` so Grafana's own rule editor can still edit them.
  */
 import { getBackendSrv } from '@grafana/runtime';
-import { ALERT_API, ALERT_FOLDER_TITLE, ALERT_FOLDER_UID, CONTACT_POINT_TYPES } from './constants';
+import { ALERT_API, ALERT_FOLDER_TITLE, ALERT_FOLDER_UID, ALERT_VALUE_ANNOTATION, CONTACT_POINT_TYPES } from './constants';
 import { buildRule, groupName, parseRule } from './ruleModel';
 import { ApmAlertInstance, ApmRule, ApmRuleState, RuleParams } from './types';
 
@@ -111,9 +111,10 @@ async function ensureGroup(intervalMinutes: number): Promise<void> {
 
 function toInstance(a: Record<string, unknown>): ApmAlertInstance {
   return {
-    state: String(a.state ?? ''),
+    // The prometheus-compatible endpoint spells alert states Alerting / Pending / Normal.
+    state: String(a.state ?? '').toLowerCase(),
     activeAt: String(a.activeAt ?? ''),
-    value: String(a.value ?? ''),
+    value: String(((a.annotations ?? {}) as Record<string, string>)[ALERT_VALUE_ANNOTATION] ?? ''),
     labels: (a.labels ?? {}) as Record<string, string>,
   };
 }

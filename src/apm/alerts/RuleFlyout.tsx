@@ -106,7 +106,7 @@ export function RuleFlyout({ initial, uid, onClose, onSaved }: Props) {
                 value={p.aggregation}
                 options={AGGREGATIONS}
                 onChange={(o) => patch({ aggregation: o.value as LatencyAggregation })}
-                aria-label="Aggregation"
+                id="apm-rule-agg"
               />
             </Field>
           )}
@@ -121,7 +121,7 @@ export function RuleFlyout({ initial, uid, onClose, onSaved }: Props) {
                 value={p.windowUnit}
                 options={(Object.keys(WINDOW_UNITS) as WindowUnit[]).map((u) => ({ value: u, label: UNIT_LABELS[u] }))}
                 onChange={(o) => patch({ windowUnit: o.value as WindowUnit })}
-                aria-label="Window unit"
+                id="apm-rule-unit"
               />
             </Stack>
           </Field>
@@ -143,7 +143,7 @@ export function RuleFlyout({ initial, uid, onClose, onSaved }: Props) {
           <Combobox
             width={40}
             value={p.contactPoint}
-            aria-label="Contact point"
+            id="apm-rule-contact"
             options={[
               { value: NO_CONTACT_POINT, label: 'Notification policy default' },
               ...(contactPoints.data ?? []).map((c) => ({ value: c, label: c })),
@@ -160,7 +160,7 @@ export function RuleFlyout({ initial, uid, onClose, onSaved }: Props) {
             <Field label="Type">
               <Combobox
                 width={16}
-                aria-label="Contact point type"
+                id="apm-rule-contact-type"
                 value={contact.type}
                 options={CONTACT_POINT_TYPES.map((t) => ({ value: t, label: t }))}
                 onChange={(o) => setContact({ ...contact, type: o.value as (typeof CONTACT_POINT_TYPES)[number] })}

@@ -47,6 +47,7 @@ export interface ApmRuleState {
 export interface ApmAlertInstance {
   state: string;
   activeAt: string;
+  /** The metric value that crossed the threshold. */
   value: string;
   labels: Record<string, string>;
 }

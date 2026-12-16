@@ -22,6 +22,8 @@ export const ALERT_LABEL = {
 /** Annotation holding the JSON of the rule parameters. */
 export const ALERT_PARAMS_ANNOTATION = 'apm_params';
 export const ALERT_SUMMARY_ANNOTATION = 'summary';
+/** The evaluated metric value of the group (the Reduce stage), as text. */
+export const ALERT_VALUE_ANNOTATION = 'apm_value';
 
 /** Grafana alerting HTTP API (same-origin, session auth). */
 export const ALERT_API = {
