@@ -31,7 +31,7 @@ const SOURCE_NOTE =
   'From raw spans: client spans with a db.system. The statement is db.query.text or db.statement (the span name when there is none), normalised so literals do not split a query.';
 const LOADING_KEY = 'databases';
 /** Characters of a statement shown in a table cell. */
-const DB_STATEMENT_CHARS = 200;
+const DB_STATEMENT_CHARS = 90;
 
 export function DatabasesList() {
   const styles = useStyles2(getStyles);
@@ -200,6 +200,8 @@ const getStyles = (theme: GrafanaTheme2) => ({
   `,
   link: css`
     display: block;
+    max-width: 560px;
+    overflow: hidden;
     color: ${theme.colors.text.link};
     &:hover {
       text-decoration: underline;
