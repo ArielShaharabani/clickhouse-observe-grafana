@@ -99,6 +99,12 @@ export const APM_URL = {
   spanName: 'op',
   /** Dependencies: latency range (ms, `from-to`) selected on the operation's latency distribution. */
   latencyRange: 'lr',
+  /** Databases query detail: the normalised statement hash and the database system (span flyout link contract). */
+  dbQuery: 'dbq',
+  dbSystem: 'dbsys',
+  /** Databases list: namespace filter and sort (time = total time, default | calls). */
+  dbNamespace: 'dbns',
+  dbSort: 'dbsort',
   /** Service map: the service the map is focused on (absent = whole map). */
   mapFocus: 'focus',
   /** Service map: how many hops around the focused service to draw. */
@@ -131,12 +137,6 @@ export const APM_URL = {
   infraTab: 'itab',
   /** Metrics tab: one instance (service.instance.id), linked from the Instances tab; seeds the instance filter. */
   instance: 'node',
-  /** Databases: the query (normalised statement hash) and its database system; `dbsys` also filters the list. */
-  dbQuery: 'dbq',
-  dbSystem: 'dbsys',
-  /** Databases list: namespace filter and sort (time = total time, default | calls). */
-  dbNamespace: 'dbns',
-  dbSort: 'dbsort',
 } as const;
 
 /** Service graph connector attribute keys (edge series; docs/spec/apm/lab/SCHEMA.md). */
