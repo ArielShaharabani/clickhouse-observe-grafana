@@ -22,6 +22,18 @@ const EXCEPTION_EVENT = 'exception';
 /** Kibana reads incoming links in a +-4 day window around the trace (DC-WF-03). */
 const LINK_WINDOW_DAYS = 4;
 const MAX_ERRORS = 1000;
+/** Waterfall rows preview this many characters of a database statement. */
+const DB_PREVIEW_CHARS = 200;
+const DB_STATEMENT_EXPR = `coalesce(nullIf(SpanAttributes['db.query.text'], ''), SpanAttributes['db.statement'])`;
+/**
+ * The Databases query id of this span, the same expression the Databases pages group by
+ * (sql/dbStatement.ts `queryHash(normalisedStatement(stmt, sys))`): command systems keep the command
+ * word, SQL goes through normalizeQuery, a span without statement falls back to its name.
+ */
+const DB_QUERY_HASH_EXPR = `toString(cityHash64(if(
+  if(SpanAttributes['db.system'] != '', SpanAttributes['db.system'], SpanAttributes['db.system.name']) IN ('redis', 'valkey', 'memcached'),
+  concat(upper(splitByChar(' ', trimBoth(stmt))[1]), if(position(trimBoth(stmt), ' ') > 0, ' ?', '')),
+  normalizeQuery(stmt))))`;
 
 export type Outcome = 'success' | 'failure';
 
@@ -49,6 +61,8 @@ export interface TraceItem {
   /** Exception events on this span. */
   errorCount: number;
   outgoingLinks: number;
+  /** DB spans: the start of the statement (WaterfallRow preview); '' otherwise. */
+  dbStatement: string;
 }
 
 export interface TraceError {
@@ -76,6 +90,16 @@ export interface SpanDetail {
   links: Array<{ traceId: string; spanId: string }>;
   /** Spans in other traces that link to this one. */
   incomingLinks: number;
+  /** Span events (exceptions included) in time order. */
+  events: SpanEvent[];
+  /** DB spans: the Databases query id (hash of the normalised statement), '' for other spans. */
+  dbQueryHash: string;
+}
+
+export interface SpanEvent {
+  name: string;
+  timestampUs: number;
+  attributes: KeyValue[];
 }
 
 /** Is `value` usable as a trace id? URL input is untrusted. */
@@ -108,7 +132,8 @@ SELECT SpanId AS id, SpanName AS name, ServiceName AS service,
     nullIf(SpanAttributes['rpc.system.name'], ''), if(${http}, 'http', '')) AS spanSubtype,
   ${status} AS httpStatus,
   arrayCount(n -> n = ${quoteString(EXCEPTION_EVENT)}, Events.Name) AS errorCount,
-  length(Links.TraceId) AS outgoingLinks
+  length(Links.TraceId) AS outgoingLinks,
+  if(${db} != '', substring(${DB_STATEMENT_EXPR}, 1, ${DB_PREVIEW_CHARS}), '') AS dbStatement
 ${tracesFrom(input)}
 ORDER BY (ParentSpanId != '') ASC, Duration DESC, Timestamp ASC
 LIMIT 1 BY SpanId
@@ -130,6 +155,7 @@ SETTINGS max_execution_time = 30, max_memory_usage = 500000000`,
         httpStatus: Number(r.httpStatus ?? 0),
         errorCount: Number(r.errorCount ?? 0),
         outgoingLinks: Number(r.outgoingLinks ?? 0),
+        dbStatement: String(r.dbStatement ?? ''),
       })),
   };
 }
@@ -174,6 +200,9 @@ SELECT SpanId AS id, StatusMessage AS statusMessage, StatusCode AS statusCode, S
   mapKeys(SpanAttributes) AS spanKeys, mapValues(SpanAttributes) AS spanVals,
   mapKeys(ResourceAttributes) AS resKeys, mapValues(ResourceAttributes) AS resVals,
   Links.TraceId AS linkTraces, Links.SpanId AS linkSpans,
+  arrayMap(t -> toUnixTimestamp64Micro(t), Events.Timestamp) AS evTimes, Events.Name AS evNames, Events.Attributes AS evAttrs,
+  coalesce(nullIf(${DB_STATEMENT_EXPR}, ''), SpanName) AS stmt,
+  if(${DB_STATEMENT_EXPR} != '', ${DB_QUERY_HASH_EXPR}, '') AS dbQueryHash,
   (SELECT count() FROM ${quoteIdentifier(input.database)}.${quoteIdentifier(input.tracesTable)}
    ARRAY JOIN Links.TraceId AS lTrace, Links.SpanId AS lSpan
    WHERE Timestamp BETWEEN (SELECT s FROM win) - INTERVAL ${LINK_WINDOW_DAYS} DAY AND (SELECT e FROM win) + INTERVAL ${LINK_WINDOW_DAYS} DAY
@@ -198,7 +227,24 @@ function mapDetail(r: Row): SpanDetail {
     resourceAttributes: zipPairs(r.resKeys, r.resVals),
     links: traces.map((t, i) => ({ traceId: t, spanId: spans[i] ?? '' })),
     incomingLinks: Number(r.incoming ?? 0),
+    events: mapEvents(r),
+    dbQueryHash: String(r.dbQueryHash ?? ''),
   };
+}
+
+function mapEvents(r: Row): SpanEvent[] {
+  const names = Array.isArray(r.evNames) ? (r.evNames as string[]) : [];
+  const times = Array.isArray(r.evTimes) ? (r.evTimes as unknown[]) : [];
+  const attrs = Array.isArray(r.evAttrs) ? (r.evAttrs as Array<Record<string, string>>) : [];
+  return names
+    .map((name, i) => ({
+      name,
+      timestampUs: Number(times[i] ?? 0),
+      attributes: Object.entries(attrs[i] ?? {})
+        .map(([key, value]) => ({ key, value: String(value) }))
+        .sort((a, b) => a.key.localeCompare(b.key)),
+    }))
+    .sort((a, b) => a.timestampUs - b.timestampUs);
 }
 
 function zipPairs(keys: unknown, values: unknown): KeyValue[] {

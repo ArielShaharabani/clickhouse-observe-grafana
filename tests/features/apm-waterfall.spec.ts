@@ -47,7 +47,7 @@ test.describe('APM trace waterfall', () => {
     await row.click();
     await expect(page.getByTestId('apm-span-flyout')).toBeVisible();
     await expect.poll(() => new URL(page.url()).searchParams.get('span')).not.toBeNull();
-    await expect(page.getByTestId('apm-span-metadata')).toBeVisible();
+    await expect(page.getByTestId('apm-span-overview')).toBeVisible();
     await page.keyboard.press('Escape');
     await expect(page.getByTestId('apm-span-flyout')).toHaveCount(0);
     await expect.poll(() => new URL(page.url()).searchParams.get('span')).toBeNull();

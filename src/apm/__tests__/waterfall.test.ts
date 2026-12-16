@@ -1,10 +1,23 @@
 import { spanDetailQuery, traceErrorsQuery, traceItemsQuery, TraceItem } from '../contracts/trace';
 import { criticalPath } from '../components/waterfall/criticalPath';
-import { errorMessageToShow, formatShare, groupByPrefix, showStatusMessage, spanFacts, statusSeverity } from '../components/waterfall/spanInfo';
+import {
+  errorMessageToShow,
+  formatShare,
+  groupByPrefix,
+  showStatusMessage,
+  spanFacts,
+  statusSeverity,
+} from '../components/waterfall/spanInfo';
 import { ancestorsOf, buildWaterfall, foldableIds, visibleRows } from '../components/waterfall/tree';
 
 const T0 = 1_000_000_000;
-function item(id: string, parentId: string, startUs: number, durationUs: number, extra: Partial<TraceItem> = {}): TraceItem {
+function item(
+  id: string,
+  parentId: string,
+  startUs: number,
+  durationUs: number,
+  extra: Partial<TraceItem> = {}
+): TraceItem {
   return {
     id,
     parentId,
@@ -20,13 +33,19 @@ function item(id: string, parentId: string, startUs: number, durationUs: number,
     httpStatus: 0,
     errorCount: 0,
     outgoingLinks: 0,
+    dbStatement: '',
     ...extra,
   };
 }
 
 describe('buildWaterfall', () => {
   it('orders depth first with siblings by start time and counts descendants', () => {
-    const w = buildWaterfall([item('c', 'r', 500, 100), item('r', '', 0, 1000), item('b', 'r', 100, 100), item('b1', 'b', 110, 10)]);
+    const w = buildWaterfall([
+      item('c', 'r', 500, 100),
+      item('r', '', 0, 1000),
+      item('b', 'r', 100, 100),
+      item('b1', 'b', 110, 10),
+    ]);
     expect(w.rows.map((r) => r.id)).toEqual(['r', 'b', 'b1', 'c']);
     expect(w.rows.map((r) => r.depth)).toEqual([0, 1, 2, 1]);
     expect(w.rows[0].descendants).toBe(3);
@@ -92,7 +111,12 @@ describe('buildWaterfall', () => {
 });
 
 describe('folding helpers', () => {
-  const w = buildWaterfall([item('r', '', 0, 1000), item('a', 'r', 10, 100), item('a1', 'a', 20, 10), item('b', 'r', 200, 10)]);
+  const w = buildWaterfall([
+    item('r', '', 0, 1000),
+    item('a', 'r', 10, 100),
+    item('a1', 'a', 20, 10),
+    item('b', 'r', 200, 10),
+  ]);
   it('hides the subtree of a collapsed row', () => {
     expect(visibleRows(w.rows, new Set(['a'])).map((r) => r.id)).toEqual(['r', 'a', 'b']);
     expect(visibleRows(w.rows, new Set(['r'])).map((r) => r.id)).toEqual(['r']);
@@ -106,7 +130,11 @@ describe('folding helpers', () => {
 
 describe('criticalPath', () => {
   it('follows the last-ending child and keeps the parent self time around it', () => {
-    const w = buildWaterfall([item('r', '', 0, 100_000), item('a', 'r', 10_000, 20_000), item('b', 'r', 40_000, 50_000)]);
+    const w = buildWaterfall([
+      item('r', '', 0, 100_000),
+      item('a', 'r', 10_000, 20_000),
+      item('b', 'r', 40_000, 50_000),
+    ]);
     const path = criticalPath(w.rows);
     expect(path.has('b')).toBe(true);
     expect(path.has('a')).toBe(true);
@@ -123,7 +151,11 @@ describe('criticalPath', () => {
   });
 
   it('drops a child that overlaps a later-ending sibling', () => {
-    const w = buildWaterfall([item('r', '', 0, 100_000), item('a', 'r', 10_000, 60_000), item('b', 'r', 20_000, 70_000)]);
+    const w = buildWaterfall([
+      item('r', '', 0, 100_000),
+      item('a', 'r', 10_000, 60_000),
+      item('b', 'r', 20_000, 70_000),
+    ]);
     const path = criticalPath(w.rows);
     expect(path.has('b')).toBe(true);
     expect(path.has('a')).toBe(false);
@@ -131,7 +163,11 @@ describe('criticalPath', () => {
 
   it('a leaf root is all self time', () => {
     const w = buildWaterfall([item('r', '', 0, 500)]);
-    expect(criticalPath(w.rows).get('r')!.filter((s) => s.self)).toEqual([{ id: 'r', offset: 0, duration: 500, self: true }]);
+    expect(
+      criticalPath(w.rows)
+        .get('r')!
+        .filter((s) => s.self)
+    ).toEqual([{ id: 'r', offset: 0, duration: 500, self: true }]);
   });
 
   it('is empty without rows', () => {
@@ -155,9 +191,28 @@ describe('contracts', () => {
   });
   it('items map rows', () => {
     const [first] = traceItemsQuery(input)!.map([
-      { id: 's1', parentId: '', name: 'n', service: 'a', timestampUs: 5, durationUs: 7, kind: 'Server', isTransaction: 1, outcome: 'failure', httpStatus: 503, errorCount: 2 },
+      {
+        id: 's1',
+        parentId: '',
+        name: 'n',
+        service: 'a',
+        timestampUs: 5,
+        durationUs: 7,
+        kind: 'Server',
+        isTransaction: 1,
+        outcome: 'failure',
+        httpStatus: 503,
+        errorCount: 2,
+      },
     ]);
-    expect(first).toMatchObject({ id: 's1', isTransaction: true, outcome: 'failure', httpStatus: 503, errorCount: 2, timestampUs: 5 });
+    expect(first).toMatchObject({
+      id: 's1',
+      isTransaction: true,
+      outcome: 'failure',
+      httpStatus: 503,
+      errorCount: 2,
+      timestampUs: 5,
+    });
   });
   it('errors read exception events', () => {
     const q = traceErrorsQuery(input)!;
@@ -171,7 +226,17 @@ describe('contracts', () => {
     const q = spanDetailQuery({ ...input, spanId: 'ff00' })!;
     expect(q.sql).toContain("SpanId = 'ff00'");
     const d = q.map([
-      { id: 'ff00', spanKeys: ['b', 'a'], spanVals: ['2', '1'], resKeys: ['service.name'], resVals: ['x'], linkTraces: ['t'], linkSpans: ['s'], incoming: 3, timestampMs: 9 },
+      {
+        id: 'ff00',
+        spanKeys: ['b', 'a'],
+        spanVals: ['2', '1'],
+        resKeys: ['service.name'],
+        resVals: ['x'],
+        linkTraces: ['t'],
+        linkSpans: ['s'],
+        incoming: 3,
+        timestampMs: 9,
+      },
     ])!;
     expect(d.spanAttributes.map((p) => p.key)).toEqual(['a', 'b']);
     expect(d.links).toEqual([{ traceId: 't', spanId: 's' }]);
@@ -184,16 +249,25 @@ describe('spanInfo', () => {
   const kv = (key: string, value: string) => ({ key, value });
   it('reads the statement and HTTP line with either semconv', () => {
     expect(spanFacts([kv('db.statement', 'SELECT 1')], 'Client').dbStatement).toBe('SELECT 1');
-    expect(spanFacts([kv('http.method', 'POST'), kv('http.url', 'http://x/y')], 'Client').httpLine).toBe('POST http://x/y');
+    expect(spanFacts([kv('http.method', 'POST'), kv('http.url', 'http://x/y')], 'Client').httpLine).toBe(
+      'POST http://x/y'
+    );
   });
   it('names the dependency of client spans only', () => {
-    expect(spanFacts([kv('server.address', 'api.stripe.com'), kv('server.port', '443')], 'Client').dependency).toBe('api.stripe.com:443');
+    expect(spanFacts([kv('server.address', 'api.stripe.com'), kv('server.port', '443')], 'Client').dependency).toBe(
+      'api.stripe.com:443'
+    );
     expect(spanFacts([kv('db.system', 'redis')], 'Client').dependency).toBe('redis');
     expect(spanFacts([kv('peer.service', 'cart')], 'Client').dependency).toBe('cart');
     expect(spanFacts([kv('server.address', 'h')], 'Server').dependency).toBe('');
   });
   it('groups by prefix and classifies status', () => {
-    expect(groupByPrefix([kv('service.name', 'a'), kv('host.name', 'h'), kv('service.version', '1')]).map((g) => [g.group, g.items.length])).toEqual([
+    expect(
+      groupByPrefix([kv('service.name', 'a'), kv('host.name', 'h'), kv('service.version', '1')]).map((g) => [
+        g.group,
+        g.items.length,
+      ])
+    ).toEqual([
       ['host', 1],
       ['service', 2],
     ]);

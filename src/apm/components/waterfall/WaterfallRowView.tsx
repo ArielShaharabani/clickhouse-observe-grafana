@@ -39,7 +39,21 @@ interface Props {
   onSelect: () => void;
 }
 
-export function WaterfallRowView({ row, axisUs, color, collapsed, selected, focused, segments, showPath, marks, logCount, traceId, onToggle, onSelect }: Props) {
+export function WaterfallRowView({
+  row,
+  axisUs,
+  color,
+  collapsed,
+  selected,
+  focused,
+  segments,
+  showPath,
+  marks,
+  logCount,
+  traceId,
+  onToggle,
+  onSelect,
+}: Props) {
   const styles = useStyles2(getStyles);
   const location = useLocation();
   const pct = (us: number) => (axisUs > 0 ? `${(us / axisUs) * 100}%` : '0%');
@@ -83,12 +97,24 @@ export function WaterfallRowView({ row, axisUs, color, collapsed, selected, focu
           <span className={styles.toggleSpacer} />
         )}
         <span className={styles.dot} style={{ background: color }} />
+        {row.spanType === 'db' && (
+          <Icon name="database" size="sm" className={styles.dbIcon} data-testid="apm-waterfall-db-icon" />
+        )}
         <span className={styles.name} title={row.name}>
           {row.name}
         </span>
+        {row.dbStatement && (
+          <span className={styles.preview} title={row.dbStatement} data-testid="apm-waterfall-db-preview">
+            {dbPreview(row.dbStatement)}
+          </span>
+        )}
         <span className={styles.service}>{row.service}</span>
         {logCount !== undefined && logCount > 0 && (
-          <span className={styles.logs} title={`${logCount} log${logCount === 1 ? '' : 's'}`} data-testid="apm-waterfall-log-glyph">
+          <span
+            className={styles.logs}
+            title={`${logCount} log${logCount === 1 ? '' : 's'}`}
+            data-testid="apm-waterfall-log-glyph"
+          >
             <Icon name="file-alt" size="sm" />
           </span>
         )}
@@ -106,7 +132,13 @@ export function WaterfallRowView({ row, axisUs, color, collapsed, selected, focu
         {showPath &&
           segments
             ?.filter((s) => s.self)
-            .map((s, i) => <div key={i} className={styles.path} style={{ left: pct(s.offset), width: `max(1px, ${pct(s.duration)})` }} />)}
+            .map((s, i) => (
+              <div
+                key={i}
+                className={styles.path}
+                style={{ left: pct(s.offset), width: `max(1px, ${pct(s.duration)})` }}
+              />
+            ))}
         {marks?.map((m, i) => (
           <span key={i} className={styles.mark} style={{ left: pct(m.at) }} data-testid="apm-waterfall-error-mark" />
         ))}
@@ -114,7 +146,11 @@ export function WaterfallRowView({ row, axisUs, color, collapsed, selected, focu
           {formatDuration(row.durationUs / 1000)}
           {row.outcome === 'failure' && <Badge color="red" text="failure" className={styles.badge} />}
           {row.errorCount > 0 && (
-            <Link className={styles.viewError} to={viewErrorLink(row.service, traceId, row.id, location.search)} onClick={(e) => e.stopPropagation()}>
+            <Link
+              className={styles.viewError}
+              to={viewErrorLink(row.service, traceId, row.id, location.search)}
+              onClick={(e) => e.stopPropagation()}
+            >
               View error
             </Link>
           )}
@@ -125,6 +161,11 @@ export function WaterfallRowView({ row, axisUs, color, collapsed, selected, focu
 }
 
 /** The duration sits right of the bar, or left of it when the bar ends near the right edge. */
+/** One line of the statement, whitespace collapsed (the full text is in the flyout). */
+function dbPreview(statement: string): string {
+  return statement.replace(/\s+/g, ' ').trim();
+}
+
 function labelPosition(leftUs: number, durationUs: number, axisUs: number): React.CSSProperties {
   const end = axisUs > 0 ? (leftUs + durationUs) / axisUs : 0;
   if (end > 0.8) {
@@ -170,12 +211,44 @@ function getStyles(theme: GrafanaTheme2) {
     toggleSpacer: css({ width: 16, flexShrink: 0 }),
     count: css({ fontSize: theme.typography.bodySmall.fontSize, marginLeft: 2, minWidth: 14 }),
     dot: css({ width: 8, height: 8, borderRadius: '50%', flexShrink: 0 }),
-    name: css({ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', fontWeight: theme.typography.fontWeightMedium }),
-    service: css({ color: theme.colors.text.secondary, fontSize: theme.typography.bodySmall.fontSize, whiteSpace: 'nowrap', flexShrink: 0, paddingRight: theme.spacing(1) }),
-    logs: css({ color: theme.colors.text.secondary, flexShrink: 0, paddingRight: theme.spacing(0.5), display: 'inline-flex' }),
+    name: css({
+      overflow: 'hidden',
+      textOverflow: 'ellipsis',
+      whiteSpace: 'nowrap',
+      fontWeight: theme.typography.fontWeightMedium,
+    }),
+    dbIcon: css({ color: theme.colors.text.secondary, flexShrink: 0 }),
+    preview: css({
+      color: theme.colors.text.secondary,
+      fontFamily: theme.typography.fontFamilyMonospace,
+      fontSize: theme.typography.bodySmall.fontSize,
+      overflow: 'hidden',
+      textOverflow: 'ellipsis',
+      whiteSpace: 'nowrap',
+      minWidth: 0,
+      flex: '1 1 0',
+    }),
+    service: css({
+      color: theme.colors.text.secondary,
+      fontSize: theme.typography.bodySmall.fontSize,
+      whiteSpace: 'nowrap',
+      flexShrink: 0,
+      paddingRight: theme.spacing(1),
+    }),
+    logs: css({
+      color: theme.colors.text.secondary,
+      flexShrink: 0,
+      paddingRight: theme.spacing(0.5),
+      display: 'inline-flex',
+    }),
     timeCol: css({ position: 'relative', height: '100%', margin: theme.spacing(0, 2) }),
     bar: css({ position: 'absolute', top: (40 - BAR_HEIGHT) / 2, height: BAR_HEIGHT, borderRadius: 2 }),
-    path: css({ position: 'absolute', top: (40 - PATH_HEIGHT) / 2, height: PATH_HEIGHT, background: CRITICAL_PATH_COLOR }),
+    path: css({
+      position: 'absolute',
+      top: (40 - PATH_HEIGHT) / 2,
+      height: PATH_HEIGHT,
+      background: CRITICAL_PATH_COLOR,
+    }),
     mark: css({
       position: 'absolute',
       top: (40 - MARK_SIZE) / 2,
@@ -185,7 +258,16 @@ function getStyles(theme: GrafanaTheme2) {
       background: ERROR_MARK_COLOR,
       border: `1px solid ${theme.colors.background.primary}`,
     }),
-    label: css({ position: 'absolute', top: 0, height: '100%', display: 'flex', alignItems: 'center', gap: theme.spacing(0.5), whiteSpace: 'nowrap', fontSize: theme.typography.bodySmall.fontSize }),
+    label: css({
+      position: 'absolute',
+      top: 0,
+      height: '100%',
+      display: 'flex',
+      alignItems: 'center',
+      gap: theme.spacing(0.5),
+      whiteSpace: 'nowrap',
+      fontSize: theme.typography.bodySmall.fontSize,
+    }),
     viewError: css({ marginLeft: theme.spacing(1), color: theme.colors.error.text }),
     badge: css({ marginLeft: theme.spacing(0.5) }),
   };

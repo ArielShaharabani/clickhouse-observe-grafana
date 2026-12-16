@@ -1,32 +1,37 @@
 /**
- * Span / transaction flyout (APM-WATERFALL-04): right overlay at half the window width with name,
- * service, dependency and transaction links, duration share, statement or HTTP line, the span's
- * exceptions (APM-WATERFALL-05), a Metadata tab and, when a logs view is set, a Logs tab.
+ * Span / transaction flyout (APM-WATERFALL-04): right overlay with a header (name, service, kind,
+ * status, duration and its share of the trace, start offset), and tabs: Overview (Database / HTTP /
+ * RPC / Messaging blocks, exceptions), Attributes (search + copy), Events & links and, when a logs
+ * view is set, Logs.
  */
 import React, { useMemo } from 'react';
 import { css } from '@emotion/css';
 import { dateTime, GrafanaTheme2, TimeRange } from '@grafana/data';
-import { Alert, Badge, CollapsableSection, Drawer, LinkButton, Tab, TabsBar, useStyles2 } from '@grafana/ui';
+import { Alert, Badge, Drawer, LinkButton, Tab, TabsBar, useStyles2 } from '@grafana/ui';
 import { Link, useLocation } from 'react-router-dom';
 import { prefixRoute } from '../../../utils/utils.routing';
 import { useApm } from '../../ApmContext';
 import { APM_ROUTE, APM_URL } from '../../constants';
-import { SpanDetail, spanDetailQuery, TraceError } from '../../contracts/trace';
+import { spanDetailQuery, TraceError } from '../../contracts/trace';
 import { useContract } from '../../contracts/useContract';
 import { formatDuration } from '../../format';
 import { traceDiscoverUrl } from '../../handoff';
 import { useLogsScope } from '../../state/useLogsScope';
 import { TraceLogs } from '../TraceLogs';
-import { viewErrorLink, withParam } from './links';
-import { errorMessageToShow, formatShare, groupByPrefix, showStatusMessage, spanFacts, statusSeverity } from './spanInfo';
+import { withParam } from './links';
+import { SpanAttributes } from './SpanAttributes';
+import { SpanEvents } from './SpanEvents';
+import { SpanOverview } from './SpanOverview';
+import { formatShare, showStatusMessage, spanFacts, statusSeverity } from './spanInfo';
 import { WaterfallRow } from './tree';
 
-export const FLYOUT_TABS = ['metadata', 'logs'] as const;
+export const FLYOUT_TABS = ['overview', 'attributes', 'events', 'logs'] as const;
 type FlyoutTab = (typeof FLYOUT_TABS)[number];
 
 /** Logs are searched this long around the span (the exporter's clocks and batching differ by seconds). */
 const LOG_PADDING_MS = 60_000;
 const LOGS_HEIGHT = 360;
+const PERCENT = 100;
 
 interface Props {
   traceId: string;
@@ -45,7 +50,7 @@ export function SpanFlyout({ traceId, row, transaction, traceDurationUs, errors,
   const { config, database, search, view } = useApm();
   const location = useLocation();
   const logsView = useLogsScope().view;
-  const tab: FlyoutTab = search.get(APM_URL.flyoutTab) === 'logs' && logsView ? 'logs' : 'metadata';
+  const tab = currentTab(search.get(APM_URL.flyoutTab), Boolean(logsView));
   const detail = useContract(
     spanDetailQuery({ database, tracesTable: config.logsTable, traceId, spanId: row.id }),
     config.datasourceUid,
@@ -55,147 +60,153 @@ export function SpanFlyout({ traceId, row, transaction, traceDurationUs, errors,
   const spanErrors = errors.filter((e) => e.spanId === row.id);
   const startMs = row.timestampUs / 1000;
   const traceRange = useMemo(() => rangeAround(startMs, row.durationUs / 1000), [startMs, row.durationUs]);
-  const share = transaction && transaction.durationUs > 0 ? (row.durationUs / transaction.durationUs) * 100 : undefined;
-  const title = row.isTransaction ? 'Transaction details' : 'Span details';
+  const tracePct = traceDurationUs > 0 ? Math.min(PERCENT, (row.durationUs / traceDurationUs) * PERCENT) : 0;
+  const txnPct =
+    transaction && transaction.durationUs > 0 ? (row.durationUs / transaction.durationUs) * PERCENT : undefined;
+  const eventCount = detail.data?.events.length;
+  const setTab = (t: FlyoutTab) => search.setApm({ [APM_URL.flyoutTab]: t === 'overview' ? undefined : t });
 
   return (
-    <Drawer title={title} subtitle={row.name} onClose={onClose} size="lg">
+    <Drawer title={row.isTransaction ? 'Transaction details' : 'Span details'} onClose={onClose} size="lg">
       <div data-testid="apm-span-flyout" className={styles.body}>
-        <div className={styles.actions}>
-          <LinkButton size="sm" variant="secondary" icon="compass" href={traceDiscoverUrl(view, traceRange, traceId, row.id)}>
-            Open in Discover
-          </LinkButton>
-        </div>
-        <dl className={styles.facts}>
-          <Fact label="Name">{row.name}</Fact>
-          <Fact label="Service">
-            <Link to={{ pathname: prefixRoute(`${APM_ROUTE}/services/${encodeURIComponent(row.service)}/overview`), search: location.search }}>
+        <header className={styles.header}>
+          <h3 className={styles.name} title={row.name}>
+            {row.name}
+          </h3>
+          <div className={styles.badges}>
+            <Link
+              className={styles.service}
+              to={{
+                pathname: prefixRoute(`${APM_ROUTE}/services/${encodeURIComponent(row.service)}/overview`),
+                search: location.search,
+              }}
+            >
               {row.service}
             </Link>
-          </Fact>
+            <Badge color="blue" text={row.kind || 'Unspecified'} data-testid="apm-span-kind" />
+            {row.httpStatus > 0 && <Badge color={severityColor(row.httpStatus)} text={String(row.httpStatus)} />}
+            {row.outcome === 'failure' ? (
+              <Badge color="red" icon="exclamation-triangle" text="Failure" />
+            ) : (
+              <Badge color="green" icon="check" text="Success" />
+            )}
+            {row.spanSubtype && <Badge color="purple" text={row.spanSubtype} />}
+          </div>
+        </header>
+        <div className={styles.tiles}>
+          <div className={styles.tile}>
+            <div className={styles.tileLabel}>Duration</div>
+            <div className={styles.tileValue}>{formatDuration(row.durationUs / 1000)}</div>
+            <div className={styles.meter} aria-hidden>
+              <div className={styles.meterFill} style={{ width: `${Math.max(1, tracePct)}%` }} />
+            </div>
+            <div className={styles.tileHint}>
+              {formatShare(tracePct)}% of trace
+              {txnPct !== undefined && !row.isTransaction && `, ${formatShare(txnPct)}% of transaction`}
+            </div>
+          </div>
+          <div className={styles.tile}>
+            <div className={styles.tileLabel}>Start offset</div>
+            <div className={styles.tileValue}>+{formatDuration(Math.max(0, row.offset) / 1000)}</div>
+            <div className={styles.tileHint}>from the trace start</div>
+          </div>
+          <div className={styles.tile}>
+            <div className={styles.tileLabel}>Started</div>
+            <div className={styles.tileValueSmall}>{dateTime(startMs).format('YYYY-MM-DD HH:mm:ss.SSS')}</div>
+          </div>
+        </div>
+        <div className={styles.actions}>
+          <LinkButton
+            size="sm"
+            variant="secondary"
+            icon="compass"
+            href={traceDiscoverUrl(view, traceRange, traceId, row.id)}
+          >
+            Open in Discover
+          </LinkButton>
           {facts.dependency && (
-            <Fact label="Dependency">
-              <Link to={{ pathname: prefixRoute(`${APM_ROUTE}/dependencies`), search: withParam(location.search, APM_URL.dependency, facts.dependency) }}>
-                {facts.dependency}
-              </Link>
-            </Fact>
+            <LinkButton
+              size="sm"
+              variant="secondary"
+              icon="sitemap"
+              href={`${prefixRoute(`${APM_ROUTE}/dependencies`)}?${withParam(location.search, APM_URL.dependency, facts.dependency)}`}
+            >
+              Dependency: {facts.dependency}
+            </LinkButton>
           )}
           {transaction && !row.isTransaction && (
-            <Fact label="Transaction">
-              <Link
-                to={{
-                  pathname: prefixRoute(`${APM_ROUTE}/services/${encodeURIComponent(transaction.service)}/transactions/view`),
-                  search: withParam(location.search, APM_URL.transactionName, transaction.name),
-                }}
-              >
-                {transaction.name}
-              </Link>
-            </Fact>
+            <LinkButton
+              size="sm"
+              variant="secondary"
+              icon="exchange-alt"
+              href={`${prefixRoute(`${APM_ROUTE}/services/${encodeURIComponent(transaction.service)}/transactions/view`)}?${withParam(
+                location.search,
+                APM_URL.transactionName,
+                transaction.name
+              )}`}
+            >
+              Transaction: {transaction.name}
+            </LinkButton>
           )}
-          <Fact label="Duration">
-            {formatDuration(row.durationUs / 1000)}
-            {share !== undefined && !row.isTransaction && ` (${formatShare(share)}% of transaction)`}
-            {traceDurationUs > 0 && row.isTransaction && ` (${formatShare((row.durationUs / traceDurationUs) * 100)}% of trace)`}
-          </Fact>
-          <Fact label="Started">{dateTime(startMs).format('YYYY-MM-DD HH:mm:ss.SSS')}</Fact>
-          <Fact label="Result">
-            {row.httpStatus > 0 && <Badge color={severityColor(row.httpStatus)} text={String(row.httpStatus)} />}{' '}
-            {row.outcome === 'failure' ? <Badge color="red" text="failure" /> : <Badge color="green" text="success" />}
-            {row.spanSubtype && <Badge color="blue" text={row.spanSubtype} className={styles.chip} />}
-          </Fact>
-          {(row.outgoingLinks > 0 || (detail.data?.incomingLinks ?? 0) > 0) && (
-            <Fact label="Span links">
-              {row.outgoingLinks} outgoing, {detail.data?.incomingLinks ?? 0} incoming
-            </Fact>
-          )}
-        </dl>
+        </div>
         {facts.httpLine && <code className={styles.code}>{facts.httpLine}</code>}
-        {facts.dbStatement && (
-          <div>
-            <div className={styles.heading}>Database statement</div>
-            <pre className={styles.pre} data-testid="apm-span-statement">
-              {facts.dbStatement}
-            </pre>
-          </div>
-        )}
         {detail.data?.statusMessage && showStatusMessage(detail.data.statusMessage, spanErrors) && (
           <Alert severity="warning" title={detail.data.statusMessage} />
         )}
-        {spanErrors.length > 0 && <SpanErrors errors={spanErrors} service={row.service} traceId={traceId} spanId={row.id} search={location.search} />}
         <TabsBar>
-          <Tab label="Metadata" active={tab === 'metadata'} onChangeTab={() => search.setApm({ [APM_URL.flyoutTab]: undefined })} />
-          {logsView && <Tab label={logCount === undefined ? 'Logs' : `Logs (${logCount})`} active={tab === 'logs'} onChangeTab={() => search.setApm({ [APM_URL.flyoutTab]: 'logs' })} />}
+          <Tab label="Overview" active={tab === 'overview'} onChangeTab={() => setTab('overview')} />
+          <Tab label="Attributes" active={tab === 'attributes'} onChangeTab={() => setTab('attributes')} />
+          <Tab
+            label="Events & links"
+            counter={eventCount === undefined ? undefined : eventCount + row.outgoingLinks}
+            active={tab === 'events'}
+            onChangeTab={() => setTab('events')}
+          />
+          {logsView && (
+            <Tab label="Logs" counter={logCount} active={tab === 'logs'} onChangeTab={() => setTab('logs')} />
+          )}
         </TabsBar>
-        {tab === 'metadata' && <Metadata detail={detail.data} loading={detail.loading} error={detail.error} />}
+        {tab !== 'logs' && !detail.data && <Pending loading={detail.loading} error={detail.error} />}
+        {tab === 'overview' && detail.data && (
+          <SpanOverview
+            detail={detail.data}
+            errors={spanErrors}
+            service={row.service}
+            traceId={traceId}
+            spanId={row.id}
+          />
+        )}
+        {tab === 'attributes' && detail.data && <SpanAttributes detail={detail.data} />}
+        {tab === 'events' && detail.data && <SpanEvents detail={detail.data} spanStartUs={row.timestampUs} />}
         {tab === 'logs' && logsView && (
-          <TraceLogs traceId={traceId} start={startMs} end={startMs + row.durationUs / 1000} spanId={row.id} height={LOGS_HEIGHT} />
+          <TraceLogs
+            traceId={traceId}
+            start={startMs}
+            end={startMs + row.durationUs / 1000}
+            spanId={row.id}
+            height={LOGS_HEIGHT}
+          />
         )}
       </div>
     </Drawer>
   );
 }
 
-function Fact({ label, children }: { label: string; children: React.ReactNode }) {
-  const styles = useStyles2(getStyles);
-  return (
-    <>
-      <dt className={styles.dt}>{label}</dt>
-      <dd className={styles.dd}>{children}</dd>
-    </>
-  );
-}
-
-function SpanErrors({ errors, service, traceId, spanId, search }: { errors: TraceError[]; service: string; traceId: string; spanId: string; search: string }) {
-  const styles = useStyles2(getStyles);
-  return (
-    <div data-testid="apm-span-errors">
-      <div className={styles.heading}>
-        {errors.length} {errors.length === 1 ? 'error' : 'errors'}
-        <Link className={styles.viewError} to={viewErrorLink(service, traceId, spanId, search)}>
-          View error
-        </Link>
-      </div>
-      {errors.map((e, i) => (
-        <Alert key={`${e.timestampUs}-${i}`} severity="error" title={e.type || 'Error'}>
-          {errorMessageToShow(e)}
-          {e.stack && <pre className={styles.pre}>{e.stack}</pre>}
-        </Alert>
-      ))}
-    </div>
-  );
-}
-
-function Metadata({ detail, loading, error }: { detail: SpanDetail | null | undefined; loading: boolean; error: string | undefined }) {
+function Pending({ loading, error }: { loading: boolean; error: string | undefined }) {
   const styles = useStyles2(getStyles);
   if (error) {
-    return <Alert severity="error" title="Span details could not be loaded">{error}</Alert>;
+    return (
+      <Alert severity="error" title="Span details could not be loaded">
+        {error}
+      </Alert>
+    );
   }
-  if (!detail) {
-    return <div className={styles.muted}>{loading ? 'Loading…' : 'No details found for this span.'}</div>;
-  }
-  const sections = [
-    { group: 'span attributes', items: detail.spanAttributes },
-    ...groupByPrefix(detail.resourceAttributes),
-    { group: 'scope', items: [{ key: 'scope.name', value: detail.scope }] },
-  ].filter((s) => s.items.length > 0);
-  return (
-    <div data-testid="apm-span-metadata">
-      {sections.map((s) => (
-        <CollapsableSection key={s.group} label={s.group} isOpen={s.group === 'span attributes' || s.group === 'service'}>
-          <table className={styles.table}>
-            <tbody>
-              {s.items.map((p) => (
-                <tr key={p.key}>
-                  <th>{p.key}</th>
-                  <td>{p.value}</td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
-        </CollapsableSection>
-      ))}
-    </div>
-  );
+  return <div className={styles.muted}>{loading ? 'Loading...' : 'No details found for this span.'}</div>;
+}
+
+function currentTab(value: string | null | undefined, hasLogs: boolean): FlyoutTab {
+  const tab = FLYOUT_TABS.find((t) => t === value) ?? 'overview';
+  return tab === 'logs' && !hasLogs ? 'overview' : tab;
 }
 
 function severityColor(status: number) {
@@ -213,21 +224,30 @@ function rangeAround(startMs: number, durationMs: number): TimeRange {
 function getStyles(theme: GrafanaTheme2) {
   return {
     body: css({ display: 'flex', flexDirection: 'column', gap: theme.spacing(2) }),
-    actions: css({ display: 'flex', gap: theme.spacing(1) }),
-    facts: css({ display: 'grid', gridTemplateColumns: 'max-content 1fr', columnGap: theme.spacing(2), rowGap: theme.spacing(0.5), margin: 0 }),
-    dt: css({ color: theme.colors.text.secondary, fontWeight: theme.typography.fontWeightRegular }),
-    dd: css({ margin: 0, wordBreak: 'break-word' }),
-    chip: css({ marginLeft: theme.spacing(0.5) }),
-    heading: css({ fontWeight: theme.typography.fontWeightMedium, marginBottom: theme.spacing(0.5) }),
-    viewError: css({ marginLeft: theme.spacing(2), fontWeight: theme.typography.fontWeightRegular }),
-    code: css({ display: 'block', padding: theme.spacing(0.5, 1), background: theme.colors.background.secondary }),
-    pre: css({ margin: 0, padding: theme.spacing(1), background: theme.colors.background.secondary, whiteSpace: 'pre-wrap', fontSize: theme.typography.bodySmall.fontSize, maxHeight: 280, overflow: 'auto' }),
-    muted: css({ color: theme.colors.text.secondary, padding: theme.spacing(1, 0) }),
-    table: css({
-      width: '100%',
-      borderCollapse: 'collapse',
-      'th, td': { textAlign: 'left', verticalAlign: 'top', padding: theme.spacing(0.25, 1), wordBreak: 'break-word', fontSize: theme.typography.bodySmall.fontSize },
-      th: { width: '38%', fontWeight: theme.typography.fontWeightMedium, color: theme.colors.text.secondary },
+    header: css({ display: 'flex', flexDirection: 'column', gap: theme.spacing(1) }),
+    name: css({ margin: 0, wordBreak: 'break-word' }),
+    badges: css({ display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: theme.spacing(1) }),
+    service: css({ fontWeight: theme.typography.fontWeightMedium }),
+    tiles: css({ display: 'grid', gridTemplateColumns: 'repeat(3, minmax(0, 1fr))', gap: theme.spacing(1.5) }),
+    tile: css({
+      border: `1px solid ${theme.colors.border.weak}`,
+      borderRadius: theme.shape.radius.default,
+      padding: theme.spacing(1, 1.5),
+      background: theme.colors.background.secondary,
     }),
+    tileLabel: css({ color: theme.colors.text.secondary, fontSize: theme.typography.bodySmall.fontSize }),
+    tileValue: css({ fontSize: theme.typography.h3.fontSize, fontWeight: theme.typography.fontWeightMedium }),
+    tileValueSmall: css({ fontWeight: theme.typography.fontWeightMedium, paddingTop: theme.spacing(0.5) }),
+    tileHint: css({ color: theme.colors.text.secondary, fontSize: theme.typography.bodySmall.fontSize }),
+    meter: css({ height: 4, borderRadius: 2, background: theme.colors.border.weak, margin: theme.spacing(0.5, 0) }),
+    meterFill: css({ height: '100%', borderRadius: 2, background: theme.colors.primary.main }),
+    actions: css({ display: 'flex', flexWrap: 'wrap', gap: theme.spacing(1) }),
+    code: css({
+      display: 'block',
+      padding: theme.spacing(0.5, 1),
+      background: theme.colors.background.secondary,
+      fontFamily: theme.typography.fontFamilyMonospace,
+    }),
+    muted: css({ color: theme.colors.text.secondary, padding: theme.spacing(1, 0) }),
   };
 }

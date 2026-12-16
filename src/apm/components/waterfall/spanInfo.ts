@@ -105,3 +105,96 @@ export function errorMessageToShow(e: { message: string; stack: string }): strin
 export function showStatusMessage(statusMessage: string, errors: Array<{ message: string }>): boolean {
   return statusMessage !== '' && !errors.some((e) => e.message !== '' && statusMessage.includes(e.message));
 }
+
+export type SemconvBlockId = 'db' | 'http' | 'rpc' | 'messaging';
+
+export interface SemconvBlock {
+  id: SemconvBlockId;
+  title: string;
+  rows: Array<{ label: string; value: string }>;
+}
+
+/** One block per semantic convention present on the span: label -> attribute keys (new name first). */
+const BLOCK_DEFS: Array<{
+  id: SemconvBlockId;
+  title: string;
+  trigger: readonly string[];
+  rows: Array<[string, readonly string[]]>;
+}> = [
+  {
+    id: 'db',
+    title: 'Database',
+    trigger: KEYS.dbSystem,
+    rows: [
+      ['System', KEYS.dbSystem],
+      ['Namespace', KEYS.dbName],
+      ['Operation', ['db.operation.name', 'db.operation']],
+      ['Collection / table', ['db.collection.name', 'db.sql.table', 'db.redis.database_index']],
+      ['Server', ['server.address', 'net.peer.name', 'network.peer.address']],
+      ['User', ['db.user']],
+      ['Rows returned', ['db.response.returned_rows']],
+    ],
+  },
+  {
+    id: 'http',
+    title: 'HTTP',
+    trigger: [...KEYS.httpMethod, ...KEYS.httpUrl],
+    rows: [
+      ['Method', KEYS.httpMethod],
+      ['URL', KEYS.httpUrl],
+      ['Route', ['http.route']],
+      ['Target', ['url.path', 'http.target']],
+      ['Status code', ['http.response.status_code', 'http.status_code']],
+      ['Scheme', ['url.scheme', 'http.scheme']],
+      ['Server', ['server.address', 'net.peer.name', 'http.host']],
+      ['User agent', ['user_agent.original', 'http.user_agent']],
+    ],
+  },
+  {
+    id: 'rpc',
+    title: 'RPC',
+    trigger: ['rpc.system', 'rpc.system.name'],
+    rows: [
+      ['System', ['rpc.system.name', 'rpc.system']],
+      ['Service', KEYS.rpcService],
+      ['Method', ['rpc.method']],
+      ['Status code', ['rpc.grpc.status_code', 'rpc.response.status_code']],
+    ],
+  },
+  {
+    id: 'messaging',
+    title: 'Messaging',
+    trigger: KEYS.messagingSystem,
+    rows: [
+      ['System', KEYS.messagingSystem],
+      ['Destination', KEYS.messagingDestination],
+      ['Operation', ['messaging.operation.type', 'messaging.operation']],
+      ['Consumer group', ['messaging.consumer.group.name', 'messaging.kafka.consumer.group']],
+      ['Partition', ['messaging.destination.partition.id', 'messaging.kafka.destination.partition']],
+      ['Offset', ['messaging.kafka.message.offset', 'messaging.kafka.offset']],
+      ['Message id', ['messaging.message.id']],
+    ],
+  },
+];
+
+/** The semconv blocks (Database, HTTP, RPC, Messaging) a span's attributes call for; empty rows left out. */
+export function semconvBlocks(attrs: KeyValue[]): SemconvBlock[] {
+  return BLOCK_DEFS.filter((d) => attr(attrs, d.trigger) !== '')
+    .map((d) => ({
+      id: d.id,
+      title: d.title,
+      rows: d.rows.map(([label, keys]) => ({ label, value: attr(attrs, keys) })).filter((r) => r.value !== ''),
+    }))
+    .filter((b) => b.rows.length > 0);
+}
+
+/** The database system of a span ('' when it is not a database span). */
+export function dbSystemOf(attrs: KeyValue[]): string {
+  return attr(attrs, KEYS.dbSystem);
+}
+
+/** Case-insensitive match of an attribute row against the search box (key or value). */
+export function matchesAttribute(p: KeyValue, needle: string): boolean {
+  const n = needle.trim().toLowerCase();
+  return n === '' || p.key.toLowerCase().includes(n) || p.value.toLowerCase().includes(n);
+}
