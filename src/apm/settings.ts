@@ -26,9 +26,14 @@ export const ApmSettingsContext = createContext<ApmSettings>({});
 
 /** The views APM uses, falling back to the first view on the exporter's default table name. */
 export function resolveApmSettings(settings: ApmSettings, views: DataView[]): ResolvedApmSettings {
+  const tracesView = pickView(views, settings.tracesViewId, TRACES_TABLE);
+  // The exporter writes logs next to the traces: prefer a logs view on the same source and database.
+  const sameSource = tracesView
+    ? views.filter((v) => v.datasourceUid === tracesView.datasourceUid && v.database === tracesView.database)
+    : [];
   return {
-    tracesView: pickView(views, settings.tracesViewId, TRACES_TABLE),
-    logsView: pickView(views, settings.logsViewId, LOGS_TABLE),
+    tracesView,
+    logsView: pickView(views, settings.logsViewId, LOGS_TABLE, sameSource),
   };
 }
 
@@ -36,14 +41,18 @@ export function useApmSettings(): ApmSettings {
   return useContext(ApmSettingsContext);
 }
 
-function pickView(views: DataView[], id: string | undefined, defaultTable: string): DataView | null {
+function pickView(views: DataView[], id: string | undefined, defaultTable: string, preferred: DataView[] = []): DataView | null {
   if (id) {
     const chosen = views.find((v) => v.id === id);
     if (chosen) {
       return chosen;
     }
   }
-  // Shared views first: an admin's view wins over a personal one on the same table.
-  const onTable = views.filter((v) => v.logsTable === defaultTable);
+  return firstOnTable(preferred, defaultTable) ?? firstOnTable(views, defaultTable);
+}
+
+/** Shared views first: an admin's view wins over a personal one on the same table. */
+function firstOnTable(views: DataView[], table: string): DataView | null {
+  const onTable = views.filter((v) => v.logsTable === table);
   return onTable.find((v) => v.origin === 'shared') ?? onTable[0] ?? null;
 }

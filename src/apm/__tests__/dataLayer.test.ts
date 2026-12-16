@@ -95,4 +95,13 @@ describe('resolveApmSettings', () => {
     expect(resolved.tracesView?.id).toBe('s');
     expect(resolved.logsView?.id).toBe('l');
   });
+  it('picks the logs view next to the traces view (same source and database)', () => {
+    const at = (v: DataView, ds: string, db: string) => ({ ...v, datasourceUid: ds, database: db });
+    const views = [
+      at(view('other-logs', 'otel_logs', 'shared'), 'dev', 'default'),
+      at(view('traces', 'otel_traces', 'shared'), 'lab', 'otel'),
+      at(view('lab-logs', 'otel_logs', 'shared'), 'lab', 'otel'),
+    ];
+    expect(resolveApmSettings({}, views).logsView?.id).toBe('lab-logs');
+  });
 });

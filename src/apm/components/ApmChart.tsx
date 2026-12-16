@@ -12,7 +12,7 @@ import { XyChart } from '../../lens/render/XyChart';
 import { MetricDim } from '../../lens/state';
 import { ValueFormat } from '../../lens/metricOptions';
 
-export type ApmValueFormat = 'duration' | 'tpm' | 'percent';
+export type ApmValueFormat = 'duration' | 'tpm' | 'percent' | 'count';
 
 export interface ApmSeries {
   name: string;
@@ -33,16 +33,22 @@ interface Props {
   actions?: React.ReactNode;
   loading?: boolean;
   height?: number;
+  /** 'bar' draws stacked bars (log volume by level); default line. */
+  chartType?: 'line' | 'bar';
   'data-testid'?: string;
 }
 
-const DEFAULT_HEIGHT = 200;
+/** Visualize's XY plot is never shorter than this (XyChart HEIGHT_MIN); smaller heights would overflow. */
+const PLOT_MIN_HEIGHT = 200;
+/** Room for the legend Visualize's XY chart appends under the plot. */
+const LEGEND_SPACE = 28;
 
 const FORMATS: Record<ApmValueFormat, ValueFormat> = {
   duration: { id: 'duration', durationUnit: 'ms' },
   // No unit on the axis: Visualize's Y gutter is a fixed 52 px ("1,000.0 tpm" is cut); the title says tpm.
   tpm: { id: 'custom', pattern: '0.0a' },
   percent: { id: 'percent', decimals: 1 },
+  count: { id: 'custom', pattern: '0.[0]a' },
 };
 
 export function ApmChart(p: Props) {
@@ -60,10 +66,10 @@ export function ApmChart(p: Props) {
         <div className={styles.actions}>{p.actions}</div>
       </div>
       <div className={p.loading ? styles.stale : undefined}>
-        <div className={cx(styles.chart, css({ height: p.height ?? DEFAULT_HEIGHT }))}>
+        <div className={cx(styles.chart, css({ height: Math.max(PLOT_MIN_HEIGHT, p.height ?? 0) + LEGEND_SPACE }))}>
           {result.xs.length > 0 ? (
             <XyChart
-              chartType="line"
+              chartType={p.chartType ?? 'line'}
               result={result}
               metrics={metrics}
               bucketMs={p.bucketMs}

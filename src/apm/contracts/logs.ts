@@ -1,0 +1,267 @@
+/**
+ * Logs in APM (feature 20; docs/spec/apm/logs.md APM-LOGS-02..09): a service's log events, their
+ * volume by level, log patterns, and the logs of one trace (counts per span for the waterfall).
+ *
+ * Reads the APM logs data view (settings.ts) with its column mapping for time, service, trace id,
+ * body and severity text; `SeverityNumber` and `SpanId` are the OTel exporter's column names.
+ * Level = OTel severity-number ranges, falling back to the text for SDKs that send 0 (APM-LOGS-08).
+ */
+import { quoteIdentifier, quoteString } from '../../sql/queryBuilder';
+import { SourceConfig } from '../../types';
+import { ContractQuery, Row } from './useContract';
+import { toMillis } from './rows';
+
+export const LOG_SEVERITY_NUMBER = 'SeverityNumber';
+export const LOG_SPAN_ID = 'SpanId';
+/** OTel "ERROR" and above (APM-LOGS-01 default threshold). */
+export const LOG_ERROR_SEVERITY = 17;
+/** Log events shown in the Logs tab (newest first); Discover has the rest. */
+export const LOG_EVENTS_LIMIT = 500;
+/** Patterns listed; the long tail is in Discover. */
+export const LOG_PATTERNS_LIMIT = 100;
+/** Timeline buckets per pattern (Discover's rule). */
+export const PATTERN_BUCKETS = 14;
+/** Trace logs are read from trace start - pad to trace end + pad (traceToLogsLink TIME_PAD_MS). */
+export const TRACE_LOGS_PAD_MS = 5 * 60_000;
+
+export const LOG_LEVELS = ['fatal', 'error', 'warn', 'info', 'debug', 'trace', 'unknown'] as const;
+export type LogLevel = (typeof LOG_LEVELS)[number];
+
+export interface LogsScope {
+  /** The APM logs data view. */
+  view: SourceConfig;
+  /** Extra WHERE conditions (search, pills, environment) compiled for the logs view. */
+  conditions: string[];
+  service?: string;
+}
+
+export interface LogEvent {
+  time: number;
+  level: LogLevel;
+  severityText: string;
+  body: string;
+  service: string;
+  traceId: string;
+  spanId: string;
+}
+
+export interface LevelPoint {
+  time: number;
+  level: LogLevel;
+  count: number;
+}
+
+export interface LogPattern {
+  pattern: string;
+  count: number;
+  /** Counts per timeline bucket, PATTERN_BUCKETS long. */
+  timeline: number[];
+  change: 'spike' | 'other';
+  /** Start of the spike bucket, or of the first bucket with events. */
+  changeAt: number;
+}
+
+export interface TraceLogCounts {
+  total: number;
+  errors: number;
+  services: number;
+  /** Logs per span id ('' = logs with no span). */
+  bySpan: Map<string, number>;
+}
+
+/** APM-LOGS-02: the newest log events of the scope. */
+export function logEventsQuery(scope: LogsScope): ContractQuery<LogEvent[]> {
+  const c = scope.view.columns;
+  return {
+    id: 'DC-LOGS-EVENTS',
+    source: 'raw',
+    sql: `SELECT ${col(c.timestamp)} AS t, ${levelSql(scope.view)} AS level, ${text(c.severity)} AS severityText,
+    ${col(c.body)} AS body, ${text(c.serviceName)} AS service, ${text(c.traceId)} AS traceId, ${quoteIdentifier(LOG_SPAN_ID)} AS spanId
+FROM ${table(scope.view)}
+WHERE ${where(scope).join('\n  AND ')}
+ORDER BY t DESC
+LIMIT ${LOG_EVENTS_LIMIT}`,
+    map: (rows) =>
+      rows.map((r) => ({
+        time: toMillis(r.t),
+        level: asLevel(r.level),
+        severityText: String(r.severityText ?? ''),
+        body: String(r.body ?? ''),
+        service: String(r.service ?? ''),
+        traceId: String(r.traceId ?? ''),
+        spanId: String(r.spanId ?? ''),
+      })),
+  };
+}
+
+/** APM-LOGS-02 histogram: log count per bucket and normalised level (stacks never split INFO/info). */
+export function logVolumeQuery(scope: LogsScope, bucketSeconds: number): ContractQuery<LevelPoint[]> {
+  return {
+    id: 'DC-LOGS-VOLUME',
+    source: 'raw',
+    sql: `SELECT toStartOfInterval(${col(scope.view.columns.timestamp)}, INTERVAL ${Math.round(bucketSeconds)} SECOND) AS bucket,
+    ${levelSql(scope.view)} AS level, count() AS n
+FROM ${table(scope.view)}
+WHERE ${where(scope).join('\n  AND ')}
+GROUP BY bucket, level
+ORDER BY bucket`,
+    map: (rows) => rows.map((r) => ({ time: toMillis(r.bucket), level: asLevel(r.level), count: Number(r.n ?? 0) })),
+  };
+}
+
+/**
+ * APM-LOGS-04: patterns = the body with variable tokens replaced by `*`, counted per timeline bucket.
+ * The top LOG_PATTERNS_LIMIT patterns by count are kept (in TypeScript, from the bucketed rows).
+ */
+export function logPatternsQuery(scope: LogsScope, range: { from: number; to: number }): ContractQuery<LogPattern[]> {
+  const stepMs = Math.max(1000, Math.ceil((range.to - range.from) / PATTERN_BUCKETS));
+  const ts = col(scope.view.columns.timestamp);
+  return {
+    id: 'DC-LOGS-PATTERNS',
+    source: 'raw',
+    sql: `SELECT ${patternSql(col(scope.view.columns.body))} AS pattern,
+    least(${PATTERN_BUCKETS - 1}, intDiv(toUnixTimestamp64Milli(toDateTime64(${ts}, 3)) - ${Math.round(range.from)}, ${stepMs})) AS b,
+    count() AS n
+FROM ${table(scope.view)}
+WHERE ${where(scope).join('\n  AND ')}
+GROUP BY pattern, b`,
+    map: (rows) => toPatterns(rows, range.from, stepMs),
+  };
+}
+
+/** APM-LOGS-07 / 09: one trace's log count, error count, services and logs per span. */
+export function traceLogCountsQuery(view: SourceConfig, traceId: string): ContractQuery<TraceLogCounts> {
+  return {
+    id: 'DC-LOGS-TRACE-COUNTS',
+    source: 'raw',
+    sql: `SELECT ${quoteIdentifier(LOG_SPAN_ID)} AS spanId, count() AS n, countIf(${quoteIdentifier(LOG_SEVERITY_NUMBER)} >= ${LOG_ERROR_SEVERITY}) AS errors,
+    groupUniqArray(${text(view.columns.serviceName)}) AS services
+FROM ${table(view)}
+WHERE ${traceWhere(view, traceId).join('\n  AND ')}
+GROUP BY spanId`,
+    map: (rows) => {
+      const bySpan = new Map<string, number>();
+      const services = new Set<string>();
+      let total = 0;
+      let errors = 0;
+      for (const r of rows) {
+        const n = Number(r.n ?? 0);
+        bySpan.set(String(r.spanId ?? ''), n);
+        total += n;
+        errors += Number(r.errors ?? 0);
+        (Array.isArray(r.services) ? r.services : []).forEach((s) => services.add(String(s)));
+      }
+      return { total, errors, services: services.size, bySpan };
+    },
+  };
+}
+
+/** APM-LOGS-05: one trace's logs, oldest first (reads top-down like the waterfall). */
+export function traceLogsQuery(view: SourceConfig, traceId: string, spanId?: string): ContractQuery<LogEvent[]> {
+  const c = view.columns;
+  const conditions = traceWhere(view, traceId);
+  if (spanId) {
+    conditions.push(`${quoteIdentifier(LOG_SPAN_ID)} = ${quoteString(spanId)}`);
+  }
+  return {
+    id: 'DC-LOGS-TRACE',
+    source: 'raw',
+    sql: `SELECT ${col(c.timestamp)} AS t, ${levelSql(view)} AS level, ${text(c.severity)} AS severityText,
+    ${col(c.body)} AS body, ${text(c.serviceName)} AS service, ${text(c.traceId)} AS traceId, ${quoteIdentifier(LOG_SPAN_ID)} AS spanId
+FROM ${table(view)}
+WHERE ${conditions.join('\n  AND ')}
+ORDER BY t
+LIMIT ${LOG_EVENTS_LIMIT}`,
+    map: (rows) => logEventsQuery({ view, conditions: [] }).map(rows),
+  };
+}
+
+/** The normalised level (APM-LOGS-08): severity-number ranges, the text only when the number is 0. */
+export function levelSql(view: SourceConfig): string {
+  const num = quoteIdentifier(LOG_SEVERITY_NUMBER);
+  const txt = `lower(${text(view.columns.severity)})`;
+  return `multiIf(${num} >= 21, 'fatal', ${num} >= 17, 'error', ${num} >= 13, 'warn', ${num} >= 9, 'info', ${num} >= 5, 'debug', ${num} >= 1, 'trace',
+    ${txt} IN ('fatal', 'emergency', 'alert'), 'fatal', ${txt} IN ('err', 'error', 'critical', 'crit', 'severe'), 'error',
+    ${txt} IN ('warn', 'warning'), 'warn', ${txt} IN ('trace', 'debug', 'info', 'information', 'notice'), 'info', 'unknown')`;
+}
+
+/**
+ * Variable tokens -> `*`: every token holding a digit (ids like `OLJCESPC7Z`, hex, numbers,
+ * durations like `2.8s`, versions) as one `*`, then `{...}` blobs; first 200 characters only.
+ * ClickHouse's regex has no `\b`, so tokens are matched by their character class (lab-checked).
+ */
+export function patternSql(bodyExpr: string): string {
+  const head = `substring(${bodyExpr}, 1, 200)`;
+  const tokens = `replaceRegexpAll(${head}, '[A-Za-z0-9_-]*[0-9][A-Za-z0-9_.:-]*', '*')`;
+  return `replaceRegexpAll(${tokens}, '\\\\{[^}]*\\\\}', '*')`;
+}
+
+/** Rows (pattern, bucket, n) -> top patterns with timeline and change type. */
+export function toPatterns(rows: Row[], from: number, stepMs: number): LogPattern[] {
+  const byPattern = new Map<string, number[]>();
+  for (const r of rows) {
+    const p = String(r.pattern ?? '');
+    const b = Math.min(PATTERN_BUCKETS - 1, Math.max(0, Number(r.b ?? 0)));
+    const timeline = byPattern.get(p) ?? new Array<number>(PATTERN_BUCKETS).fill(0);
+    timeline[b] += Number(r.n ?? 0);
+    byPattern.set(p, timeline);
+  }
+  return [...byPattern.entries()]
+    .map(([pattern, timeline]) => ({ pattern, timeline, count: timeline.reduce((a, n) => a + n, 0), ...changeOf(timeline, from, stepMs) }))
+    .sort((a, b) => b.count - a.count)
+    .slice(0, LOG_PATTERNS_LIMIT);
+}
+
+/** Spike = a bucket above mean + 3 standard deviations with at least 5 events; else Other at the first event. */
+export function changeOf(timeline: number[], from: number, stepMs: number): Pick<LogPattern, 'change' | 'changeAt'> {
+  const mean = timeline.reduce((a, n) => a + n, 0) / timeline.length;
+  const sd = Math.sqrt(timeline.reduce((a, n) => a + (n - mean) ** 2, 0) / timeline.length);
+  const peak = timeline.indexOf(Math.max(...timeline));
+  if (timeline[peak] >= 5 && timeline[peak] > mean + 3 * sd) {
+    return { change: 'spike', changeAt: from + peak * stepMs };
+  }
+  const first = Math.max(0, timeline.findIndex((n) => n > 0));
+  return { change: 'other', changeAt: from + first * stepMs };
+}
+
+/**
+ * Search pills that also fit the logs table: only resource / service / trace columns are shared
+ * with the traces view; span columns (SpanName, Duration...) are dropped, not errored.
+ */
+export function sharedWithLogs(field: string, view: SourceConfig): boolean {
+  const root = field.replace(/[`"]/g, '').split(/[[.]/)[0];
+  const c = view.columns;
+  return [c.serviceName, c.traceId, 'ResourceAttributes', LOG_SPAN_ID].includes(root);
+}
+
+function where(scope: LogsScope): string[] {
+  const c = scope.view.columns;
+  const out = [`${col(c.timestamp)} >= $__fromTime AND ${col(c.timestamp)} <= $__toTime`];
+  if (scope.service) {
+    out.push(`${col(c.serviceName)} = ${quoteString(scope.service)}`);
+  }
+  return [...out, ...scope.conditions];
+}
+
+function traceWhere(view: SourceConfig, traceId: string): string[] {
+  const ts = col(view.columns.timestamp);
+  return [`${col(view.columns.traceId)} = ${quoteString(traceId)}`, `${ts} >= $__fromTime AND ${ts} <= $__toTime`];
+}
+
+function asLevel(v: unknown): LogLevel {
+  const s = String(v ?? '');
+  return (LOG_LEVELS as readonly string[]).includes(s) ? (s as LogLevel) : 'unknown';
+}
+
+function col(name: string): string {
+  return quoteIdentifier(name);
+}
+
+/** A mapped column as text ('' when the view does not map it). */
+function text(name: string): string {
+  return name ? `toString(${quoteIdentifier(name)})` : "''";
+}
+
+function table(view: SourceConfig): string {
+  return `${quoteIdentifier(view.database)}.${quoteIdentifier(view.logsTable)}`;
+}

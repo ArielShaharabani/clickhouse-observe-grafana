@@ -18,6 +18,7 @@ import { PendingPage } from './PendingPage';
 import { ErrorGroupPage } from './ErrorGroupPage';
 import { ErrorsTab } from './ErrorsTab';
 import { ServiceDependenciesTab } from './ServiceDependenciesTab';
+import { ServiceLogsTab } from './ServiceLogsTab';
 import { ServiceOverview } from './ServiceOverview';
 import { TransactionPage } from './TransactionPage';
 import { TransactionsTab } from './TransactionsTab';
@@ -106,7 +107,7 @@ export function ServicePage() {
         <Route path="errors" element={<ErrorsTab service={service} />} />
         <Route path="errors/:groupId" element={<ErrorGroupPage service={service} />} />
         <Route path="metrics" element={<PendingPage feature="Metrics" />} />
-        <Route path="logs" element={<PendingPage feature="Logs" />} />
+        <Route path="logs" element={<ServiceLogsTab service={service} />} />
         <Route path="*" element={<Navigate to={{ pathname: prefixRoute(`${base}/overview`), search: location.search }} replace />} />
       </Routes>
     </div>
