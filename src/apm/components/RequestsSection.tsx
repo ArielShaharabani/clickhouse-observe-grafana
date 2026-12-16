@@ -11,6 +11,7 @@ import { APM_URL } from '../constants';
 import { operationsQuery, OperationRow } from '../contracts/metrics';
 import { useContract } from '../contracts/useContract';
 import { Protocol } from '../metrics/dispatch';
+import { formatDuration } from '../format';
 import { formatCell } from '../metrics/format';
 import { MetricsHandoffScope } from '../metrics/handoff';
 import { PanelDef } from '../metrics/panels';
@@ -90,7 +91,7 @@ export function requestPanels(p: Protocol): { charts: PanelDef[]; base: SeriesSp
 function OperationsTable({ rows, loading, error, toSeconds }: { rows: OperationRow[]; loading: boolean; error: string | undefined; toSeconds: number }) {
   const styles = useStyles2(getStyles);
   type Cell = { row: { original: OperationRow } };
-  const sec = (v: number | null) => (v === null ? '–' : `${formatCell(v * toSeconds * 1000, 'number')} ms`);
+  const sec = (v: number | null) => (v === null ? '–' : formatDuration(v * toSeconds * 1000));
   const columns = [
     { id: 'operation', header: 'Operation', sortType: 'string' as const, cell: ({ row }: Cell) => row.original.operation || '(none)' },
     { id: 'requests', header: <NumericCell>Requests</NumericCell>, cell: ({ row }: Cell) => <NumericCell>{formatCell(row.original.requests, 'number')}</NumericCell> },

@@ -5,7 +5,7 @@
 import React, { useMemo } from 'react';
 import { css } from '@emotion/css';
 import { GrafanaTheme2 } from '@grafana/data';
-import { Alert, Button, CollapsableSection, Icon, MultiCombobox, RadioButtonGroup, Switch, useStyles2 } from '@grafana/ui';
+import { Alert, Button, CollapsableSection, Icon, LoadingPlaceholder, MultiCombobox, RadioButtonGroup, Switch, useStyles2 } from '@grafana/ui';
 import { useApm } from '../ApmContext';
 import { APM_URL } from '../constants';
 import { InstancesTable } from '../components/InstancesTable';
@@ -33,7 +33,7 @@ export function MetricsTab({ service }: { service: string }) {
     );
   }
   if (!catalog || !d) {
-    return null;
+    return <LoadingPlaceholder text="Loading metrics…" />;
   }
   if (catalog.length === 0) {
     return <NoMetrics />;
