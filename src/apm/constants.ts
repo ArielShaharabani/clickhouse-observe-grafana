@@ -93,6 +93,10 @@ export const APM_URL = {
   sampleRangeTo: 'sto',
   /** Dependencies: the selected dependency (destination) name. */
   dependency: 'dep',
+  /** Dependencies: the operation (span name) on the operation page. */
+  spanName: 'op',
+  /** Dependencies: latency range (ms, `from-to`) selected on the operation's latency distribution. */
+  latencyRange: 'lr',
   /** Service map: the service the map is focused on (absent = whole map). */
   mapFocus: 'focus',
   /** Service map: how many hops around the focused service to draw. */

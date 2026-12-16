@@ -33,8 +33,8 @@ interface Props {
   actions?: React.ReactNode;
   loading?: boolean;
   height?: number;
-  /** Line (default) or bars (counts, e.g. error occurrences). */
-  chartType?: 'line' | 'bar';
+  /** Line (default), bars (counts, e.g. error occurrences) or stacked area (time-spent charts). */
+  chartType?: 'line' | 'bar' | 'area';
   'data-testid'?: string;
 }
 
