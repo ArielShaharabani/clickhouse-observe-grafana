@@ -3,7 +3,7 @@
  * on the edges of the service graph (or raw spans when filters need it). `focus` narrows it to one
  * service and its neighbours, which is the service-scoped map.
  */
-import React, { useEffect, useMemo, useRef, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import { css } from '@emotion/css';
 import { GrafanaTheme2, LoadingState } from '@grafana/data';
 import { PanelRenderer } from '@grafana/runtime';
@@ -28,7 +28,7 @@ export interface ServiceMapGraphProps {
   onGraph?: (graph: ServiceGraph) => void;
 }
 
-export function ServiceMapGraph({ focus, hops = DEFAULT_HOPS, height = 560, onGraph }: ServiceMapGraphProps) {
+export function ServiceMapGraph({ focus, hops = DEFAULT_HOPS, height = 640, onGraph }: ServiceMapGraphProps) {
   const styles = useStyles2(getStyles);
   const { config, database, conditions, search, view, refreshNonce, setLoading } = useApm();
   const { timeRange } = search;
@@ -36,7 +36,7 @@ export function ServiceMapGraph({ focus, hops = DEFAULT_HOPS, height = 560, onGr
   const edges = useContract(query, config.datasourceUid, timeRange, refreshNonce);
   const full = useMemo(() => buildServiceGraph(edges.data ?? []), [edges.data]);
   const graph = useMemo(() => buildServiceGraph(edges.data ?? [], { focus, hops }), [edges.data, focus, hops]);
-  const width = useWidth();
+  const [setContainer, width] = useWidth();
 
   useEffect(() => setLoading(LOADING_KEY, edges.loading), [edges.loading, setLoading]);
   useEffect(() => () => setLoading(LOADING_KEY, false), [setLoading]);
@@ -71,7 +71,7 @@ export function ServiceMapGraph({ focus, hops = DEFAULT_HOPS, height = 560, onGr
     );
   }
   return (
-    <div ref={width.ref} className={edges.loading ? styles.stale : undefined} data-testid="apm-map">
+    <div ref={setContainer} className={edges.loading ? styles.stale : undefined} data-testid="apm-map">
       <div className={styles.caption}>
         {graph.nodes.length} services and dependencies, {graph.edges.length} connections
         {edges.source && (
@@ -80,11 +80,11 @@ export function ServiceMapGraph({ focus, hops = DEFAULT_HOPS, height = 560, onGr
           </Tooltip>
         )}
       </div>
-      {width.value > 0 && graph.nodes.length > 0 && (
+      {width > 0 && graph.nodes.length > 0 && (
         <PanelRenderer
           title="Service map"
           pluginId={NODE_GRAPH_PLUGIN}
-          width={width.value}
+          width={width}
           height={height}
           data={{ state: LoadingState.Done, series: frames, timeRange }}
           options={{}}
@@ -100,22 +100,19 @@ function sourceNote(source: string): string {
     : 'From raw spans: the search or filters use span fields the service graph does not have. Browser spans are excluded.';
 }
 
-/** The container's width, tracked with a ResizeObserver. */
-function useWidth() {
-  const ref = useRef<HTMLDivElement>(null);
+/** The container's width, tracked with a ResizeObserver on the element a callback ref hands over. */
+function useWidth(): [(el: HTMLDivElement | null) => void, number] {
+  const [el, setEl] = useState<HTMLDivElement | null>(null);
   const [value, setValue] = useState(0);
   useEffect(() => {
-    const el = ref.current;
     if (!el) {
       return undefined;
     }
-    // eslint-disable-next-line react-hooks/set-state-in-effect
-    setValue(el.clientWidth);
     const obs = new ResizeObserver(() => setValue(el.clientWidth));
     obs.observe(el);
     return () => obs.disconnect();
-  }, []);
-  return { ref, value };
+  }, [el]);
+  return [setEl, value];
 }
 
 const getStyles = (theme: GrafanaTheme2) => ({
