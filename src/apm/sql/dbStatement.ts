@@ -47,10 +47,13 @@ const STATEMENT_EXPR = `coalesce(nullIf(${attr(ATTR.queryText)}, ''), nullIf(${a
 
 const COMMAND_LIST = COMMAND_SYSTEMS.map(quoteString).join(', ');
 
-/** `GET ?` for `GET cart:1234`; a statement without arguments stays as it is. */
+/**
+ * `GET ?` for `GET cart:1234`; a statement without arguments stays as it is. An empty argument
+ * (`HGET ` with a trailing space) is still an argument: it is the same group as `HGET ?`.
+ */
 export function commandNorm(stmt: string): string {
   const t = `trimBoth(${stmt})`;
-  return `concat(upper(splitByChar(' ', ${t})[1]), if(position(${t}, ' ') > 0, ' ?', ''))`;
+  return `concat(upper(splitByChar(' ', ${t})[1]), if(position(trimLeft(${stmt}), ' ') > 0, ' ?', ''))`;
 }
 
 /** The normalised statement of `stmt` (a column) for system `sys` (a column). */

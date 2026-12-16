@@ -26,11 +26,14 @@ const range = (hours: number) => {
 };
 
 describe('APM formats (GLOBAL-05)', () => {
-  it('prints durations in μs / ms / s / min', () => {
+  it('prints durations in μs / ms / s / min / h', () => {
     expect(formatDuration(0.05)).toBe('50 μs');
     expect(formatDuration(9.74)).toBe('9.7 ms');
     expect(formatDuration(1238)).toBe('1.2 s');
     expect(formatDuration(90_000)).toBe('1.5 min');
+    expect(formatDuration(16_500_000)).toBe('4.6 h');
+    expect(formatDuration(3_600_000)).toBe('1 h');
+    expect(formatDuration(59 * 60_000)).toBe('59 min');
     expect(formatDuration(null)).toBe(NOT_AVAILABLE);
   });
 
@@ -40,6 +43,10 @@ describe('APM formats (GLOBAL-05)', () => {
     expect(formatRate(0.0004)).toBe('< 0.1 %');
     expect(formatRate(0.137)).toBe('14 %');
     expect(formatRate(0)).toBe('0 %');
+    expect(formatRate(1)).toBe('100 %');
+    expect(formatRate(0.999)).toBe('99.9 %');
+    expect(formatRate(0.9996)).toBe('> 99.9 %');
+    expect(formatRate(0.9972)).toBe('99.7 %');
   });
 });
 
