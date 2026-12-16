@@ -18,7 +18,7 @@ import {
 } from '@grafana/ui';
 import { Link, useLocation } from 'react-router-dom';
 import { useApm } from '../ApmContext';
-import { DbStatementView } from '../components/DbStatementView';
+import { DbStatement } from '../components/DbStatement';
 import { APM_URL } from '../constants';
 import { dbQueriesQuery, DbQueryRow } from '../contracts/databases';
 import { useContract } from '../contracts/useContract';
@@ -30,6 +30,8 @@ import { rangeSecondsOf } from '../sql/buckets';
 const SOURCE_NOTE =
   'From raw spans: client spans with a db.system. The statement is db.query.text or db.statement (the span name when there is none), normalised so literals do not split a query.';
 const LOADING_KEY = 'databases';
+/** Characters of a statement shown in a table cell. */
+const DB_STATEMENT_CHARS = 200;
 
 export function DatabasesList() {
   const styles = useStyles2(getStyles);
@@ -136,7 +138,7 @@ function useColumns() {
         header: 'Query',
         cell: ({ row }: Cell) => (
           <Link className={styles.link} to={dbQueryLink(location.search, row.original.system, row.original.hash)}>
-            <DbStatementView statement={row.original.statement} system={row.original.system} compact />
+            <DbStatement statement={row.original.statement} compact maxChars={DB_STATEMENT_CHARS} />
           </Link>
         ),
       },

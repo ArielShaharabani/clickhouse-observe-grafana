@@ -11,7 +11,7 @@ import { locationService } from '@grafana/runtime';
 import { Link, useLocation } from 'react-router-dom';
 import { useApm } from '../ApmContext';
 import { ApmChart, ApmSeries, ApmValueFormat } from '../components/ApmChart';
-import { DbStatementView } from '../components/DbStatementView';
+import { DbStatement } from '../components/DbStatement';
 import {
   DbMatch,
   DbSampleRow,
@@ -115,7 +115,7 @@ export function DatabaseQueryPage({ hash, system }: { hash: string; system: stri
       {resolved.data && resolved.data.statements.length === 0 && (
         <div className={styles.empty}>No spans of this query in the time range.</div>
       )}
-      {shown && <DbStatementView statement={shown} system={system} />}
+      {shown && <DbStatement statement={shown} hideToggle={isCommandSystem(system)} />}
       {resolved.data && resolved.data.statements.length > 1 && (
         <div
           className={styles.hint}
