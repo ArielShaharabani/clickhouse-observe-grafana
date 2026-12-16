@@ -99,6 +99,9 @@ export const APM_URL = {
   spanName: 'op',
   /** Dependencies: latency range (ms, `from-to`) selected on the operation's latency distribution. */
   latencyRange: 'lr',
+  /** Databases query detail: the normalised statement hash and the database system (span flyout link contract). */
+  dbQuery: 'dbq',
+  dbSystem: 'dbsys',
   /** Service map: the service the map is focused on (absent = whole map). */
   mapFocus: 'focus',
   /** Service map: how many hops around the focused service to draw. */
