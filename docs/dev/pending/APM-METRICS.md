@@ -40,3 +40,11 @@ Catalog 0.9 s (first run), panel queries 180-350 ms each through `docker exec` (
 - Custom panels / Add as panel (MET-17 persistence), `view` panel full-height mode, Collapse state in localStorage, `interval` URL key, delta-temporality UpDownCounter message, "estimated" marker for histogram quantiles, panel footer notes (partial series).
 - Instance resource attribute drawer, Pods drill-in, per-row "Open traces for this operation".
 - Export interval probe (EXP): the bucket is at least 60 s.
+
+## Fix round (2026-12-16, fix-txnmet)
+
+- `dash=generic` on a service that emits runtime metrics now says the generic view was requested, names the runtimes and offers "Show the runtime dashboard" (the "SDKs do not publish runtime metrics" text stays for services with none).
+- An unknown `inst=` / `node=` value is kept as an option flagged with a warning mark plus a "not seen in this range" warning next to the select (APM-MET-02; `metrics/instanceChoices.ts`).
+- Instance select: URL updates push history (like every APM URL change); re-picking the same selection no longer pushes a duplicate entry. Not reproduced as a push/replace bug, see the result file.
+- Metric panels show a spinner and the loading state until their first query resolves (no "No data" flash).
+- Header search placeholder on service pages no longer suggests `ServiceName:checkout` (the page is already one service); inventory pages keep it.

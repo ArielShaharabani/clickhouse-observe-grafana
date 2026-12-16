@@ -3,7 +3,7 @@
  * trace links from Discover and errors. URL: `span` = the selected row (flyout open), `ftab` = its
  * flyout tab, `cp=1` = critical path, `ttab=logs` = the trace's logs.
  */
-import React, { useContext, useMemo } from 'react';
+import React, { useContext, useMemo, useState } from 'react';
 import { css } from '@emotion/css';
 import { GrafanaTheme2 } from '@grafana/data';
 import { Alert, LinkButton, Tab, TabsBar, useStyles2 } from '@grafana/ui';
@@ -34,6 +34,7 @@ export function TracePage() {
   const params = new URLSearchParams(location.search);
   const tab = params.get(TRACE_TAB_KEY) === 'logs' && logsView ? 'logs' : 'timeline';
   const selected = search.get(APM_URL.spanId);
+  const [missing, setMissing] = useState(false);
 
   if (!isTraceId(traceId)) {
     return (
@@ -51,24 +52,29 @@ export function TracePage() {
         <h2 className={styles.title}>
           Trace <code>{traceId}</code>
         </h2>
-        <LinkButton size="sm" variant="secondary" icon="compass" href={traceDiscoverUrl(view, search.timeRange, traceId)}>
-          Open in Discover
-        </LinkButton>
+        {!missing && (
+          <LinkButton size="sm" variant="secondary" icon="compass" href={traceDiscoverUrl(view, search.timeRange, traceId)}>
+            Open in Discover
+          </LinkButton>
+        )}
       </div>
-      <TabsBar>
-        <Tab label="Timeline" active={tab === 'timeline'} onChangeTab={() => setTab(undefined)} />
-        {logsView && <Tab label="Logs" active={tab === 'logs'} onChangeTab={() => setTab('logs')} />}
-      </TabsBar>
-      {tab === 'timeline' && (
+      {!missing && (
+        <TabsBar>
+          <Tab label="Timeline" active={tab === 'timeline'} onChangeTab={() => setTab(undefined)} />
+          {logsView && <Tab label="Logs" active={tab === 'logs'} onChangeTab={() => setTab('logs')} />}
+        </TabsBar>
+      )}
+      {(tab === 'timeline' || missing) && (
         <TraceWaterfall
           traceId={traceId}
           timeRange={search.timeRange}
           selectedSpanId={selected}
           onSelectSpan={(id) => search.setApm({ [APM_URL.spanId]: id, ...(id ? {} : { [APM_URL.flyoutTab]: undefined }) })}
           focusSpanId={selected}
+          onEmpty={setMissing}
         />
       )}
-      {tab === 'logs' && logsView && (
+      {tab === 'logs' && logsView && !missing && (
         <TraceLogs traceId={traceId} start={search.timeRange.from.valueOf()} end={search.timeRange.to.valueOf()} height={LOGS_HEIGHT} />
       )}
     </div>

@@ -1,6 +1,6 @@
 import { spanDetailQuery, traceErrorsQuery, traceItemsQuery, TraceItem } from '../contracts/trace';
 import { criticalPath } from '../components/waterfall/criticalPath';
-import { groupByPrefix, spanFacts, statusSeverity } from '../components/waterfall/spanInfo';
+import { errorMessageToShow, formatShare, groupByPrefix, showStatusMessage, spanFacts, statusSeverity } from '../components/waterfall/spanInfo';
 import { ancestorsOf, buildWaterfall, foldableIds, visibleRows } from '../components/waterfall/tree';
 
 const T0 = 1_000_000_000;
@@ -198,5 +198,22 @@ describe('spanInfo', () => {
       ['service', 2],
     ]);
     expect([200, 404, 503, 0].map(statusSeverity)).toEqual(['success', 'warning', 'error', 'info']);
+  });
+});
+
+describe('span flyout text', () => {
+  it('shows a tiny share as < 0.1', () => {
+    expect(formatShare(0)).toBe('0.0');
+    expect(formatShare(0.03)).toBe('< 0.1');
+    expect(formatShare(0.1)).toBe('0.1');
+    expect(formatShare(42.26)).toBe('42.3');
+  });
+
+  it('shows the exception message once', () => {
+    expect(errorMessageToShow({ message: 'boom', stack: 'Error: boom\n  at x' })).toBe('');
+    expect(errorMessageToShow({ message: 'boom', stack: 'at x' })).toBe('boom');
+    expect(showStatusMessage('boom', [{ message: 'boom' }])).toBe(false);
+    expect(showStatusMessage('boom', [{ message: 'other' }])).toBe(true);
+    expect(showStatusMessage('', [])).toBe(false);
   });
 });

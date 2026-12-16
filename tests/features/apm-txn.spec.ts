@@ -23,6 +23,15 @@ test.describe('APM transactions', () => {
     await expect(page).toHaveURL(/txn=GET/);
   });
 
+  test('the table sort is kept in the URL and survives a reload', async ({ page }) => {
+    await page.goto(`${APP}/services/${SERVICE}/transactions?${QS}`);
+    await page.getByTestId('apm-transactions').getByRole('columnheader', { name: 'Name' }).click();
+    await expect(page).toHaveURL(/sortField=name/);
+    await page.reload();
+    await expect(page).toHaveURL(/sortField=name/);
+    await expect(page.getByTestId('apm-transactions')).toBeVisible();
+  });
+
   test('a name search with no match shows the empty state', async ({ page }) => {
     await page.goto(`${APP}/services/${SERVICE}/transactions?${QS}`);
     await page.getByTestId('apm-transactions-search').fill('zzzz-no-such-transaction');

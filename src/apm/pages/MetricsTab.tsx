@@ -5,7 +5,7 @@
 import React, { useMemo } from 'react';
 import { css } from '@emotion/css';
 import { GrafanaTheme2 } from '@grafana/data';
-import { Alert, CollapsableSection, MultiCombobox, RadioButtonGroup, Switch, useStyles2 } from '@grafana/ui';
+import { Alert, Button, CollapsableSection, Icon, MultiCombobox, RadioButtonGroup, Switch, useStyles2 } from '@grafana/ui';
 import { useApm } from '../ApmContext';
 import { APM_URL } from '../constants';
 import { InstancesTable } from '../components/InstancesTable';
@@ -15,7 +15,7 @@ import { RequestsSection } from '../components/RequestsSection';
 import { instanceTableQuery } from '../contracts/metrics';
 import { useContract } from '../contracts/useContract';
 import { autoPanels, chosenRuntime } from '../metrics/dispatch';
-import { shortInstance } from '../metrics/format';
+import { instanceChoices, NOT_SEEN_NOTE } from '../metrics/instanceChoices';
 import { INSTANCE_COLUMNS } from '../metrics/instanceColumns';
 import { RUNTIME_LABEL, RUNTIME_PANELS, resolvePanels } from '../metrics/panels';
 import { MetricsState, useMetricsScope } from '../metrics/useMetricsScope';
@@ -66,11 +66,8 @@ export function NoMetrics() {
 
 function Controls({ state }: { state: MetricsState }) {
   const styles = useStyles2(getStyles);
-  const options = (state.options ?? []).map((o) => ({
-    value: o.value,
-    label: shortInstance(o.value),
-    description: `${o.sourceKey || 'unnamed'} · host ${o.host || '–'} · ${o.points} points`,
-  }));
+  // Until the instances are known every selection is assumed seen.
+  const { options, unseen } = instanceChoices(state.options ?? [], state.options ? state.selected : []);
   return (
     <div className={styles.controls}>
       <label className={styles.label} htmlFor="apm-metrics-instances">
@@ -81,9 +78,15 @@ function Controls({ state }: { state: MetricsState }) {
         width={40}
         placeholder="All instances"
         options={options}
-        value={state.selected}
+        value={state.selected.map((v) => options.find((o) => o.value === v) ?? { value: v })}
         onChange={(items) => state.setSelected(items.map((i) => i.value))}
       />
+      {unseen.length > 0 && (
+        <span className={styles.warning} data-testid="apm-metrics-unseen" title={unseen.join(', ')}>
+          <Icon name="exclamation-triangle" size="sm" />
+          {`${unseen.length === 1 ? 'Instance' : `${unseen.length} instances`} ${NOT_SEEN_NOTE}`}
+        </span>
+      )}
       <label className={styles.label} htmlFor="apm-metrics-split">
         Split by instance
       </label>
@@ -108,8 +111,17 @@ function Runtime({ state }: { state: MetricsState }) {
   const { drawn, missing } = useMemo(() => resolvePanels(RUNTIME_PANELS[runtime], d.emitted), [runtime, d.emitted]);
   if (runtime === 'generic') {
     return (
-      <Alert severity="info" title="No runtime metrics for this service" data-testid="apm-metrics-generic">
-        {d.sdkLanguage ? `${d.sdkLanguage} SDKs do not publish runtime metrics by default. ` : ''}Showing the metrics it does report.
+      <Alert severity="info" title={d.runtimes.length > 0 ? 'Generic view' : 'No runtime metrics for this service'} data-testid="apm-metrics-generic">
+        {d.runtimes.length > 0 ? (
+          <>
+            {`Showing the generic view as requested; this service also reports ${d.runtimes.map((r) => RUNTIME_LABEL[r]).join(', ')} runtime metrics. `}
+            <Button size="sm" variant="secondary" onClick={() => search.setApm({ [APM_URL.dashboard]: undefined })}>
+              Show the runtime dashboard
+            </Button>
+          </>
+        ) : (
+          `${d.sdkLanguage ? `${d.sdkLanguage} SDKs do not publish runtime metrics by default. ` : ''}Showing the metrics it does report.`
+        )}
       </Alert>
     );
   }
@@ -174,6 +186,13 @@ const getStyles = (theme: GrafanaTheme2) => ({
     color: ${theme.colors.text.secondary};
     font-size: ${theme.typography.bodySmall.fontSize};
     margin: 0;
+  `,
+  warning: css`
+    display: inline-flex;
+    align-items: center;
+    gap: ${theme.spacing(0.5)};
+    color: ${theme.colors.warning.text};
+    font-size: ${theme.typography.bodySmall.fontSize};
   `,
   badge: css`
     margin-left: auto;

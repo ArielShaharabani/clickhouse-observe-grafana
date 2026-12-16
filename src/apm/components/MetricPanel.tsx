@@ -6,7 +6,7 @@ import React, { useMemo } from 'react';
 import { css } from '@emotion/css';
 import { dateTime, GrafanaTheme2 } from '@grafana/data';
 import { locationService } from '@grafana/runtime';
-import { IconButton, useStyles2, useTheme2 } from '@grafana/ui';
+import { IconButton, Spinner, useStyles2, useTheme2 } from '@grafana/ui';
 import { useApm } from '../ApmContext';
 import { panelQuery, PanelSeries } from '../contracts/metrics';
 import { useContract } from '../contracts/useContract';
@@ -37,6 +37,8 @@ export function MetricPanel({ def, scope, handoff, height }: Props) {
     () => toApmSeries(res.data ?? [], (i) => theme.visualization.getColorByName(palette[i % palette.length])),
     [res.data, palette, theme]
   );
+  // The first request has not started on the first render: no data and no error yet still means loading.
+  const pending = res.data === undefined && !res.error;
   const extra = (res.data?.length ?? 0) - series.length;
   const visualize = visualizeMetricUrl(handoff, def.series);
   const discover = discoverMetricUrl(handoff, def.series);
@@ -57,7 +59,7 @@ export function MetricPanel({ def, scope, handoff, height }: Props) {
         timeRange={timeRange}
         bucketMs={scope.bucketSeconds * 1000}
         onBrush={onBrush}
-        loading={res.loading}
+        loading={res.loading || pending}
         height={height}
         note={`${def.note} ${SOURCE_NOTE}`}
         actions={
@@ -79,6 +81,7 @@ export function MetricPanel({ def, scope, handoff, height }: Props) {
           </>
         }
       />
+      {pending && <Spinner className={styles.spinner} aria-label="Loading" />}
       {res.error && <div className={styles.error}>{res.error}</div>}
       {extra > 0 && <div className={styles.footer}>{`+${extra} more series not drawn`}</div>}
       {scope.split && scope.instances.length >= MAX_SPLIT_INSTANCES && (
@@ -102,9 +105,15 @@ function peak(s: PanelSeries): number {
 
 const getStyles = (theme: GrafanaTheme2) => ({
   wrap: css`
+    position: relative;
     min-width: 0;
     /* The chart legend draws below the panel border. */
     margin-bottom: ${theme.spacing(3)};
+  `,
+  spinner: css`
+    position: absolute;
+    top: 50%;
+    left: 50%;
   `,
   error: css`
     color: ${theme.colors.error.text};

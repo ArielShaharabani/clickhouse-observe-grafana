@@ -1,25 +1,39 @@
 /**
  * The Transactions table (APM-TXN-05): one row per transaction group with latency, throughput and
  * failed-rate sparklines and the impact bar. Names link to the transaction detail page; the name
- * search filters the fetched groups on the client.
+ * search filters the fetched groups on the client. Sort, page and page size live in the URL
+ * (sortField, sortDirection, page, pageSize) like the Traces list.
  */
-import React, { useMemo, useState } from 'react';
+import React, { useCallback, useMemo, useState } from 'react';
 import { css } from '@emotion/css';
 import { GrafanaTheme2 } from '@grafana/data';
-import { Input, InteractiveTable, Tooltip, useStyles2, useTheme2 } from '@grafana/ui';
+import { Combobox, Input, InteractiveTable, Pagination, Tooltip, useStyles2, useTheme2 } from '@grafana/ui';
 import { Link, useLocation } from 'react-router-dom';
 import { prefixRoute } from '../../utils/utils.routing';
+import { useApm } from '../ApmContext';
 import { APM_ROUTE, APM_URL } from '../constants';
 import { TimePoint, TransactionGroup } from '../contracts/serviceOverview';
 import { formatDuration, formatRate, formatThroughput } from '../format';
 import { ApmScope } from '../handoff';
 import { SpanSource } from '../sql/source';
+import {
+  DEFAULT_TXN_PAGE_SIZE,
+  DEFAULT_TXN_SORT,
+  latencyOf,
+  parsePage,
+  parseTxnPageSize,
+  parseTxnSort,
+  sortTransactions,
+  TXN_PAGE_SIZES,
+  TXN_SORT_FIELD_OF_COLUMN,
+  txnColumnOfField,
+  TxnSort,
+} from '../transactionsTable';
 import { HandoffButtons } from './HandoffButtons';
 import { Spark } from './Spark';
 import { LATENCY_AGGS, LatencyAgg, sourceNote } from './TransactionCharts';
 
 const IMPACT_HELP = 'The most used and slowest endpoints in your service. Calculated by multiplying latency by throughput.';
-export const TXN_PAGE_SIZE = 10;
 
 interface Props {
   groups: TransactionGroup[] | undefined;
@@ -38,11 +52,39 @@ export function TransactionsTable(p: Props) {
   const styles = useStyles2(getStyles);
   const theme = useTheme2();
   const location = useLocation();
+  const { search } = useApm();
+  const { setApm } = search;
   const [query, setQuery] = useState('');
-  const rows = useMemo(() => {
+  const sort = parseTxnSort(search.get(APM_URL.sortField), search.get(APM_URL.sortDirection));
+  const pageSize = parseTxnPageSize(search.get(APM_URL.pageSize));
+  const sorted = useMemo(() => {
     const q = query.trim().toLowerCase();
-    return (p.groups ?? []).filter((g) => !q || g.name.toLowerCase().includes(q));
-  }, [p.groups, query]);
+    const filtered = (p.groups ?? []).filter((g) => !q || g.name.toLowerCase().includes(q));
+    return sortTransactions(filtered, sort, p.latencyAgg);
+  }, [p.groups, query, sort.field, sort.direction, p.latencyAgg]); // eslint-disable-line react-hooks/exhaustive-deps
+  const page = parsePage(search.get(APM_URL.page), sorted.length, pageSize);
+  const rows = useMemo(() => sorted.slice(page * pageSize, (page + 1) * pageSize), [sorted, page, pageSize]);
+  const onSort = useCallback(
+    ({ sortBy }: { sortBy: Array<{ id: string; desc?: boolean }> }) => {
+      const next: TxnSort = sortBy[0]
+        ? { field: TXN_SORT_FIELD_OF_COLUMN[sortBy[0].id] ?? DEFAULT_TXN_SORT.field, direction: sortBy[0].desc ? 'desc' : 'asc' }
+        : DEFAULT_TXN_SORT;
+      if (next.field === sort.field && next.direction === sort.direction) {
+        return;
+      }
+      const isDefault = next.field === DEFAULT_TXN_SORT.field && next.direction === DEFAULT_TXN_SORT.direction;
+      setApm({
+        [APM_URL.sortField]: isDefault ? undefined : next.field,
+        [APM_URL.sortDirection]: isDefault ? undefined : next.direction,
+        [APM_URL.page]: undefined,
+      });
+    },
+    [setApm, sort.field, sort.direction]
+  );
+  const initialSort = useMemo(
+    () => [{ id: txnColumnOfField(sort.field), desc: sort.direction === 'desc' }],
+    [] // eslint-disable-line react-hooks/exhaustive-deps
+  );
   const latencyColumn = LATENCY_AGGS.find((a) => a.value === p.latencyAgg)!.column;
   const detailPath = `${APM_ROUTE}/services/${encodeURIComponent(p.service)}/transactions/view`;
 
@@ -57,12 +99,11 @@ export function TransactionsTable(p: Props) {
         <span className={styles.metricText}>{text}</span>
       </div>
     );
-    const latencyOf = (g: TransactionGroup) => (p.latencyAgg === 'p95' ? g.p95Ms : p.latencyAgg === 'p99' ? g.p99Ms : g.avgMs);
     return [
       {
         id: 'name',
+        sortType: 'basic' as const, // sorting itself is done on the URL state (transactionsTable.ts)
         header: 'Name',
-        sortType: 'string' as const,
         cell: ({ row }: Cell) => {
           const params = new URLSearchParams(location.search);
           params.set(APM_URL.transactionName, row.original.name);
@@ -78,36 +119,36 @@ export function TransactionsTable(p: Props) {
       },
       {
         id: 'avgMs',
+        sortType: 'basic' as const, // sorting itself is done on the URL state (transactionsTable.ts)
         header: latencyColumn,
-        sortType: numberSort((g) => latencyOf(g)),
         sortDescFirst: true,
         cell: ({ row }: Cell) =>
-          metric(formatDuration(latencyOf(row.original)), series(row.original.name, (t) => t.avgMs), theme.visualization.getColorByName('blue')),
+          metric(formatDuration(latencyOf(row.original, p.latencyAgg)), series(row.original.name, (t) => t.avgMs), theme.visualization.getColorByName('blue')),
       },
       {
         id: 'tpm',
+        sortType: 'basic' as const, // sorting itself is done on the URL state (transactionsTable.ts)
         header: 'Throughput',
-        sortType: numberSort((g) => g.tpm),
         sortDescFirst: true,
         cell: ({ row }: Cell) =>
           metric(formatThroughput(row.original.tpm), series(row.original.name, (t) => t.tpm), theme.visualization.getColorByName('green')),
       },
       {
         id: 'failureRate',
+        sortType: 'basic' as const, // sorting itself is done on the URL state (transactionsTable.ts)
         header: 'Failed transaction rate',
-        sortType: numberSort((g) => g.failureRate),
         sortDescFirst: true,
         cell: ({ row }: Cell) =>
           metric(formatRate(row.original.failureRate), series(row.original.name, (t) => t.failureRate), theme.visualization.getColorByName('red')),
       },
       {
         id: 'impact',
+        sortType: 'basic' as const, // sorting itself is done on the URL state (transactionsTable.ts)
         header: (
           <Tooltip content={IMPACT_HELP}>
             <span>Impact</span>
           </Tooltip>
         ),
-        sortType: numberSort((g) => g.impact),
         sortDescFirst: true,
         cell: ({ row }: Cell) => (
           <div className={styles.impactTrack} aria-label={`Impact ${Math.round(row.original.impact)} of 100`}>
@@ -118,6 +159,7 @@ export function TransactionsTable(p: Props) {
       {
         id: 'actions',
         header: '',
+        disableSortBy: true,
         cell: ({ row }: Cell) => <HandoffButtons scope={{ ...p.scope, transactionName: row.original.name }} />,
       },
     ];
@@ -141,29 +183,38 @@ export function TransactionsTable(p: Props) {
         data-testid="apm-transactions-search"
       />
       <div className={p.loading ? styles.stale : undefined}>
-        {p.groups && rows.length === 0 ? (
+        {p.groups && sorted.length === 0 ? (
           <div className={styles.empty}>No transactions found</div>
         ) : (
-          <InteractiveTable
-            columns={columns}
-            data={rows}
-            getRowId={(g: TransactionGroup) => g.name}
-            pageSize={TXN_PAGE_SIZE}
-            initialSortBy={[{ id: 'impact', desc: true }]}
-          />
+          <>
+            <InteractiveTable
+              columns={columns}
+              data={rows}
+              getRowId={(g: TransactionGroup) => g.name}
+              fetchData={onSort}
+              initialSortBy={initialSort}
+            />
+            <div className={styles.pager} data-testid="apm-transactions-pager">
+              <span className={styles.pagerLabel}>Rows per page</span>
+              <Combobox
+                aria-label="Rows per page"
+                width={8}
+                value={pageSize}
+                options={TXN_PAGE_SIZES.map((n) => ({ label: String(n), value: n }))}
+                onChange={(o) => setApm({ [APM_URL.pageSize]: o.value === DEFAULT_TXN_PAGE_SIZE ? undefined : String(o.value), [APM_URL.page]: undefined })}
+              />
+              <Pagination
+                currentPage={page + 1}
+                numberOfPages={Math.max(1, Math.ceil(sorted.length / pageSize))}
+                onNavigate={(n) => setApm({ [APM_URL.page]: n > 1 ? String(n - 1) : undefined })}
+                hideWhenSinglePage
+              />
+            </div>
+          </>
         )}
       </div>
     </div>
   );
-}
-
-/** Sort nulls last whatever the direction (react-table flips the result for descending). */
-function numberSort(pick: (g: TransactionGroup) => number | null) {
-  return (a: { original: TransactionGroup }, b: { original: TransactionGroup }) => {
-    const x = pick(a.original) ?? -Infinity;
-    const y = pick(b.original) ?? -Infinity;
-    return x === y ? 0 : x > y ? 1 : -1;
-  };
 }
 
 const getStyles = (theme: GrafanaTheme2) => ({
@@ -223,6 +274,17 @@ const getStyles = (theme: GrafanaTheme2) => ({
   stale: css`
     opacity: 0.6;
     transition: opacity 0.2s;
+  `,
+  pager: css`
+    display: flex;
+    align-items: center;
+    justify-content: flex-end;
+    gap: ${theme.spacing(1)};
+    margin-top: ${theme.spacing(1)};
+  `,
+  pagerLabel: css`
+    color: ${theme.colors.text.secondary};
+    font-size: ${theme.typography.bodySmall.fontSize};
   `,
   empty: css`
     padding: ${theme.spacing(3)};

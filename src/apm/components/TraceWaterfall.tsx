@@ -38,6 +38,8 @@ export interface TraceWaterfallProps {
   onSelectSpan?: (spanId: string | undefined) => void;
   /** Height cap in px; undefined = grow with the rows (Kibana does not cap). */
   maxHeight?: number;
+  /** Reports whether the trace was looked up and has no spans (the host hides tabs that need a trace). */
+  onEmpty?: (empty: boolean) => void;
 }
 
 /** With more rows than this only the first levels start open (Kibana's initial open state). */
@@ -47,7 +49,7 @@ const AXIS_TICKS = [0, 0.25, 0.5, 0.75, 1];
 const PARTIAL_MESSAGE = 'The trace document is incomplete and not all spans have arrived yet. Try refreshing the page or adjusting the time range.';
 const MISSING_ENTRY_MESSAGE = 'The selected transaction is missing from this waterfall. A different transaction from the same trace is shown instead.';
 
-export function TraceWaterfall({ traceId, timeRange, focusSpanId, selectedSpanId, onSelectSpan, maxHeight }: TraceWaterfallProps) {
+export function TraceWaterfall({ traceId, timeRange, focusSpanId, selectedSpanId, onSelectSpan, maxHeight, onEmpty }: TraceWaterfallProps) {
   const styles = useStyles2(getStyles);
   const theme = useTheme2();
   const { config, database, search, refreshNonce, setLoading } = useApm();
@@ -59,6 +61,8 @@ export function TraceWaterfall({ traceId, timeRange, focusSpanId, selectedSpanId
   useEffect(() => () => setLoading(loadKey, false), [loadKey, setLoading]);
 
   const waterfall = useMemo(() => buildWaterfall(items.data ?? [], errors.data ?? []), [items.data, errors.data]);
+  const isEmpty = items.data !== undefined && waterfall.state === 'empty';
+  useEffect(() => onEmpty?.(isEmpty), [isEmpty, onEmpty]);
   const [ownSelected, setOwnSelected] = useState<string | undefined>();
   const controlled = onSelectSpan !== undefined;
   const selectedId = controlled ? selectedSpanId : ownSelected;
@@ -95,7 +99,7 @@ export function TraceWaterfall({ traceId, timeRange, focusSpanId, selectedSpanId
       </Alert>
     );
   }
-  if (items.data && waterfall.state === 'empty') {
+  if (isEmpty) {
     return (
       <div className={styles.empty} data-testid="apm-waterfall-empty">
         No spans found for trace {traceId}. It may be older than the retention or outside the data view.

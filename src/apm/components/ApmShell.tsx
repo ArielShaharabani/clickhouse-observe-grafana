@@ -58,6 +58,9 @@ export function ApmShell({ children }: { children: React.ReactNode }) {
   return <ApmShellBody>{children}</ApmShellBody>;
 }
 
+const SEARCH_PLACEHOLDER = 'Filter spans with KQL  ·  ServiceName:checkout  ·  ResourceAttributes.service.version:3.2.0';
+const SERVICE_SEARCH_PLACEHOLDER = 'Filter spans with KQL  ·  SpanName:"GET /api"  ·  ResourceAttributes.service.version:3.2.0';
+
 function ApmShellBody({ children }: { children: React.ReactNode }) {
   const styles = useStyles2(getStyles);
   const config = useContext(SourceConfigContext);
@@ -65,7 +68,10 @@ function ApmShellBody({ children }: { children: React.ReactNode }) {
   const search = useApmSearch();
   const { timeRange } = search;
   // The Traces list shows an invalid query as its empty state (Kibana), not as an error bar.
-  const onTracesList = /\/apm\/traces\/?$/.test(useLocation().pathname);
+  const { pathname } = useLocation();
+  const onTracesList = /\/apm\/traces\/?$/.test(pathname);
+  // A service page is already scoped to one service: its example filters on other fields.
+  const searchPlaceholder = /\/apm\/services\/[^/]+/.test(pathname) ? SERVICE_SEARCH_PLACEHOLDER : SEARCH_PLACEHOLDER;
 
   const discovery = useFieldDiscovery(config, timeRange, { textIndexes: false });
   const fieldIndex = useMemo(() => buildFieldIndex(discovery.fields), [discovery.fields]);
@@ -143,7 +149,7 @@ function ApmShellBody({ children }: { children: React.ReactNode }) {
       <FieldsContext.Provider value={discovery}>
         <QueryBar
           hideDataViewPicker
-          placeholder="Filter spans with KQL  ·  ServiceName:checkout  ·  ResourceAttributes.service.version:3.2.0"
+          placeholder={searchPlaceholder}
           search={search.search}
           filters={search.filters}
           timeRange={timeRange}

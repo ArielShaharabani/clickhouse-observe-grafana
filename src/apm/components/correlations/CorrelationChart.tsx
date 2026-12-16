@@ -2,6 +2,8 @@
  * The chart above the correlation tables (APM-LIC-06/07): the group's latency distribution on the
  * same log-spaced bins and log count axis as the Latency distribution card, the `95p` marker, the
  * failed series (failure tab) and the overlay of the selected correlation's latency histogram.
+ * The overlay is an outline with a faint fill: when a correlation covers every failure its bars
+ * equal the failed ones, and a solid overlay would hide the failed series.
  * Custom SVG for the same reason as LatencyDistribution (log latency bins have no Grafana panel).
  */
 import React, { useEffect, useRef, useState } from 'react';
@@ -72,7 +74,7 @@ export function CorrelationChart({ data, loading, showFailed, overlay }: Props) 
             {b.count > 0 && <rect x={xOf(i)} width={barW} y={yOf(b.count)} height={yOf(0) - yOf(b.count)} fill={blue} opacity={0.6} />}
             {showFailed && b.failed > 0 && <rect x={xOf(i)} width={barW} y={yOf(b.failed)} height={yOf(0) - yOf(b.failed)} fill={red} opacity={0.75} />}
             {overlay && (overlay.counts[i] ?? 0) > 0 && (
-              <rect data-testid="apm-correlation-overlay" x={xOf(i)} width={barW} y={yOf(overlay.counts[i])} height={yOf(0) - yOf(overlay.counts[i])} fill={orange} opacity={0.85} />
+              <rect data-testid="apm-correlation-overlay" x={xOf(i)} width={barW} y={yOf(overlay.counts[i])} height={yOf(0) - yOf(overlay.counts[i])} fill={orange} fillOpacity={0.2} stroke={orange} strokeWidth={1.5} />
             )}
           </g>
         ))}

@@ -52,3 +52,7 @@ Items query returns in tens of ms; errors and detail about 1.3 s for the three q
 - Stack trace and Links tabs of the flyout (stack is shown inline with the error); outgoing/incoming link lists (counts only).
 - Virtualised rows: traces over a few thousand spans render all visible rows (initial fold keeps big traces to two levels).
 - Waterfall `entryId` (subtree only) is implemented in `buildWaterfall` but not exposed as a prop.
+
+## Fix round (2026-12-16, fix-txnmet)
+
+- Flyout: the exception message is shown once (status-message banner dropped when an exception carries it, card message dropped when the stack repeats it); a tiny duration share reads "< 0.1%"; a missing trace page hides the Timeline / Logs tabs and "Open in Discover" (`TraceWaterfall` got an optional `onEmpty` prop).
