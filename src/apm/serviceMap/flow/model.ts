@@ -23,6 +23,8 @@ export interface MapScale {
   maxEdgeCalls: number;
   /** One trace in this many was counted (1 = all): the popovers mark values with ~ above 1. */
   sampleEvery?: number;
+  /** Long range (probe mode): destinations were learned from short windows, values are marked with ~. */
+  approximate?: boolean;
 }
 
 export type MapNodeData = {

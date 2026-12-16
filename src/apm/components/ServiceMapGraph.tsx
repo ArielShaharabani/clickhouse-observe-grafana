@@ -6,7 +6,7 @@
  */
 import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { css } from '@emotion/css';
-import { GrafanaTheme2, TimeRange } from '@grafana/data';
+import { GrafanaTheme2 } from '@grafana/data';
 import { Alert, Icon, Tooltip, useStyles2, useTheme2 } from '@grafana/ui';
 import {
   Background,
@@ -20,7 +20,13 @@ import {
 } from '@xyflow/react';
 import '@xyflow/react/dist/style.css';
 import { useApm } from '../ApmContext';
-import { messagingConsumersQuery, serviceLanguagesQuery, serviceMapEdgesQuery } from '../contracts/serviceMap';
+import {
+  isProbeRange,
+  messagingConsumersQuery,
+  ProbeCoverage,
+  serviceLanguagesQuery,
+  serviceMapEdgesQuery,
+} from '../contracts/serviceMap';
 import { useContract } from '../contracts/useContract';
 import { rangeSecondsOf } from '../sql/buckets';
 import { buildFlow, findMatches, stepMatch } from '../serviceMap/flow/build';
@@ -94,17 +100,24 @@ export function ServiceMapGraph({
   const styles = useStyles2(getStyles);
   const { config, database, conditions, search, view, refreshNonce, setLoading } = useApm();
   const { timeRange } = search;
-  const query = serviceMapEdgesQuery({ database, tracesTable: config.logsTable, conditions, sampleEvery });
+  const rangeSeconds = rangeSecondsOf(timeRange);
+  // Long ranges: destinations are probed on short windows and the sampling choice does not apply.
+  const probe = isProbeRange(rangeSeconds);
+  const query = serviceMapEdgesQuery({
+    database,
+    tracesTable: config.logsTable,
+    conditions,
+    sampleEvery,
+    rangeSeconds,
+  });
   const edges = useContract(query, config.datasourceUid, timeRange, refreshNonce);
   // Language icons and topic -> consumer edges: small side queries, the map draws without them meanwhile.
   const tables = { database, tracesTable: config.logsTable };
-  // Sampling is a URL param: it re-resolves a relative range ('now'), which must not re-run these.
-  const sideRange = useStableRange(timeRange, refreshNonce);
-  const languages = useContract(serviceLanguagesQuery(tables), config.datasourceUid, sideRange, refreshNonce);
+  const languages = useContract(serviceLanguagesQuery(tables), config.datasourceUid, timeRange, refreshNonce);
   const consumers = useContract(
     messagingConsumersQuery({ ...tables, conditions }),
     config.datasourceUid,
-    sideRange,
+    timeRange,
     refreshNonce
   );
   const extras = useMemo(
@@ -123,7 +136,6 @@ export function ServiceMapGraph({
   useEffect(() => () => setLoading(LOADING_KEY, false), [setLoading]);
   useEffect(() => onGraph?.(full), [full, onGraph]);
 
-  const rangeSeconds = rangeSecondsOf(timeRange);
   const urlContext: UrlContext = useMemo(
     () => ({ search: search.params.toString(), view, query: search.search, filters: search.filters, timeRange }),
     [search.params, search.search, search.filters, view, timeRange]
@@ -149,8 +161,8 @@ export function ServiceMapGraph({
     <div className={edges.loading ? styles.stale : styles.root} data-testid="apm-map">
       <div className={styles.caption}>
         {graph.nodes.length} services and dependencies, {graph.edges.length} connections
-        <Tooltip content={sourceNote(sampleEvery)}>
-          <Icon name="info-circle" size="sm" aria-label={sourceNote(sampleEvery)} />
+        <Tooltip content={sourceNote(sampleEvery, probe, edges.data?.probe)}>
+          <Icon name="info-circle" size="sm" aria-label={sourceNote(sampleEvery, probe, edges.data?.probe)} />
         </Tooltip>
       </div>
       {graph.nodes.length > MAX_DRAWN_NODES && !forced ? (
@@ -162,7 +174,8 @@ export function ServiceMapGraph({
               graph={graph}
               focus={focus}
               direction={direction}
-              sampleEvery={sampleEvery}
+              sampleEvery={probe ? 1 : sampleEvery}
+              approximate={probe}
               rangeSeconds={rangeSeconds}
               urlContext={urlContext}
             />
@@ -178,11 +191,12 @@ interface CanvasProps {
   focus?: string;
   direction: MapDirection;
   sampleEvery: number;
+  approximate: boolean;
   rangeSeconds: number;
   urlContext: UrlContext;
 }
 
-function Canvas({ graph, focus, direction, sampleEvery, rangeSeconds, urlContext }: CanvasProps) {
+function Canvas({ graph, focus, direction, sampleEvery, approximate, rangeSeconds, urlContext }: CanvasProps) {
   const styles = useStyles2(getStyles);
   const theme = useTheme2();
   const flow = useReactFlow();
@@ -197,8 +211,8 @@ function Canvas({ graph, focus, direction, sampleEvery, rangeSeconds, urlContext
   const fullscreen = useFullscreen(wrapper);
 
   const base = useMemo(
-    () => buildFlow(graph, { rangeSeconds, direction, focus, sampleEvery }),
-    [graph, rangeSeconds, direction, focus, sampleEvery]
+    () => buildFlow(graph, { rangeSeconds, direction, focus, sampleEvery, approximate }),
+    [graph, rangeSeconds, direction, focus, sampleEvery, approximate]
   );
   // Dragged positions hold until the drawing (data, layout, focus) changes or the user resets them.
   const [moved, setMoved] = useState<{ layout: unknown; pos: Record<string, XY> }>({ layout: base.nodes, pos: {} });
@@ -435,14 +449,6 @@ function Canvas({ graph, focus, direction, sampleEvery, rangeSeconds, urlContext
   );
 }
 
-/** The range as first resolved for these bounds; a new one only when the bounds or the refresh change. */
-function useStableRange(timeRange: TimeRange, refreshNonce: number): TimeRange {
-  const { from, to } = timeRange.raw;
-  const key = `${String(from.valueOf())}|${String(to.valueOf())}|${refreshNonce}`;
-  // eslint-disable-next-line react-hooks/exhaustive-deps -- the raw bounds identify the range
-  return useMemo(() => timeRange, [key]);
-}
-
 function resolve(p: Popover, graph: ServiceGraph) {
   if (p.kind === 'node') {
     const node = graph.nodes.find((n) => n.id === p.id);
@@ -458,12 +464,23 @@ function resolve(p: Popover, graph: ServiceGraph) {
   );
 }
 
-function sourceNote(sampleEvery: number): string {
+function sourceNote(sampleEvery: number, probe: boolean, coverage?: ProbeCoverage): string {
+  if (probe) {
+    return probeNote(coverage);
+  }
   const sample =
     sampleEvery > 1
       ? ` Counts are scaled up from one trace in ${sampleEvery} (about ${Math.round(100 / sampleEvery)}%): values are approximate (~).`
       : ' All traces are counted.';
   return `From raw spans: server spans joined to their parent client spans, and client spans no instrumented service answered (dependencies). Browser spans are excluded.${sample}`;
+}
+
+function probeNote(coverage?: ProbeCoverage): string {
+  const unseen =
+    coverage && coverage.total > 0 && coverage.unseen > 0
+      ? ` ${Math.round((100 * coverage.unseen) / coverage.total)}% of the calls have a span name the probe did not see and are left out of the connections.`
+      : '';
+  return `Approximate (long range): every call is counted, but where the calls go was learned from a few short windows of the range, and a connection's latency is the caller's own span.${unseen} Sampling does not apply.`;
 }
 
 /** Minimap node fill: the health colour of the node. */

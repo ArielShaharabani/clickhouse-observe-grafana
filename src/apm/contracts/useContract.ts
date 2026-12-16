@@ -30,7 +30,7 @@ export interface ContractState<T> {
 }
 
 /**
- * Runs `query` whenever its SQL or the range changes; null = nothing to run yet. While a new
+ * Runs `query` whenever its SQL, the range's raw bounds or the refresh nonce change; null = nothing to run yet. While a new
  * request runs the previous data stays (Observe shows stale data dimmed, never an empty pane).
  */
 export function useContract<T>(
@@ -41,8 +41,10 @@ export function useContract<T>(
 ): ContractState<T> {
   const [state, setState] = useState<ContractState<T>>({ data: undefined, loading: false, error: undefined, source: undefined });
   const sql = query?.sql;
-  const from = timeRange.from.valueOf();
-  const to = timeRange.to.valueOf();
+  // The raw bounds ('now-24h' or absolute ms) identify the range: any URL change re-resolves a relative
+  // range to a new "now", which must not re-run the query (a refresh does, through the nonce).
+  const from = String(timeRange.raw.from.valueOf());
+  const to = String(timeRange.raw.to.valueOf());
   useEffect(() => {
     if (!query || !datasourceUid) {
       return undefined;

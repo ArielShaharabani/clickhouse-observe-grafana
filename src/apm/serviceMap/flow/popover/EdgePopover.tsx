@@ -4,7 +4,7 @@ import { IconButton, LinkButton, useStyles2 } from '@grafana/ui';
 import { EdgePopoverProps } from '../model';
 import { StatList, useEscape } from './NodePopover';
 import { popoverStyles } from './Popover.styles';
-import { callStats, edgeAriaLabel, NOTE_SAMPLED, NOTE_TWO_WAY, POPOVER_LABEL } from './stats';
+import { approximateNote, callStats, edgeAriaLabel, NOTE_TWO_WAY, POPOVER_LABEL } from './stats';
 
 const ARROW_ONE_WAY = '→';
 const ARROW_TWO_WAY = '↔';
@@ -30,7 +30,7 @@ export function EdgePopover({ edge, source, target, scale, discover, onClose }: 
         />
       </div>
       <StatList stats={callStats(edge.calls, edge.failed, edge.latencyMs, scale, edge.quantiles)} />
-      {(scale.sampleEvery ?? 1) > 1 && <p className={styles.note}>{NOTE_SAMPLED}</p>}
+      {approximateNote(scale) && <p className={styles.note}>{approximateNote(scale)}</p>}
       {edge.bidirectional && <p className={styles.note}>{NOTE_TWO_WAY}</p>}
       <div className={styles.actions}>
         <LinkButton size="sm" variant="secondary" href={discover} data-testid="apm-map-popover-discover">

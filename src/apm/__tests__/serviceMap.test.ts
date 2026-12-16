@@ -1,8 +1,10 @@
 import {
   consumerStats,
+  isProbeRange,
   languageMap,
   mapStats,
   messagingConsumersQuery,
+  probeWindows,
   sampleEveryOf,
   serviceLanguagesQuery,
   serviceMapEdgesQuery,
@@ -89,6 +91,68 @@ describe('service map query (DC-MAP-01, HyperDX style)', () => {
     const exact = callStats(600, 6, 8, { rangeSeconds: 600, sampleEvery: 1 });
     expect(exact.find((s) => s.label.startsWith('Throughput'))!.value.startsWith('~')).toBe(false);
     expect(exact).toHaveLength(3);
+  });
+});
+
+describe('probe mode for long ranges (DC-MAP-01)', () => {
+  const HOUR = 3600;
+
+  it('keeps the exact query, byte for byte, up to EXACT_MAX_SECONDS', () => {
+    const exact = serviceMapEdgesQuery(input).sql;
+    expect(serviceMapEdgesQuery({ ...input, rangeSeconds: 3 * HOUR }).sql).toBe(exact);
+    expect(serviceMapEdgesQuery({ ...input, rangeSeconds: 600 }).sql).toBe(exact);
+    expect(isProbeRange(3 * HOUR)).toBe(false);
+    expect(isProbeRange(3 * HOUR + 1)).toBe(true);
+    expect(isProbeRange(undefined)).toBe(false);
+  });
+
+  it('switches to the probe query above the threshold: no sampling, joins only on the windows', () => {
+    const sql = serviceMapEdgesQuery({ ...input, rangeSeconds: 24 * HOUR }).sql;
+    expect(sql).toContain('probeCalls');
+    expect(sql).not.toContain('cityHash64');
+    expect(sql).not.toContain('LEFT ANTI JOIN servers');
+    expect(sql).toContain('max_execution_time = 60');
+    // The attribute reads (destination) are on the probe exits only, not on the volume CTE.
+    const volume = sql.slice(sql.indexOf('volume AS ('), sql.indexOf('SELECT r.kind'));
+    expect(volume).not.toContain('SpanAttributes');
+    expect(volume).toContain('GROUP BY ServiceName, SpanName');
+  });
+
+  it('applies the search to the volume of the exit spans only', () => {
+    const sql = serviceMapEdgesQuery({
+      ...input,
+      rangeSeconds: 24 * HOUR,
+      conditions: ["ServiceName = 'frontend'"],
+    }).sql;
+    const volume = sql.slice(sql.indexOf('volume AS ('), sql.indexOf('SELECT r.kind'));
+    expect(volume).toContain("AND ServiceName = 'frontend'");
+    expect(sql.slice(0, sql.indexOf('volume AS ('))).not.toContain("ServiceName = 'frontend'");
+  });
+
+  it('spreads the probe windows from the range start to its end', () => {
+    expect(probeWindows(24 * HOUR, 3, 5)).toEqual([
+      [0, 300],
+      [43050, 43350],
+      [86100, 86400],
+    ]);
+    expect(probeWindows(4 * HOUR, 1, 5)).toEqual([[0, 300]]);
+    expect(probeWindows(120, 3, 5)).toEqual([
+      [0, 120],
+      [0, 120],
+      [0, 120],
+    ]);
+  });
+
+  it('maps the coverage rows and leaves them out of the edges and nodes', () => {
+    const data = mapStats([
+      { kind: 'edge', source: 'web', target: 'api', calls: 100, failed: 1, avgMs: 8, q: [1e6, 2e6, 3e6] },
+      { kind: 'none', source: '', target: '', calls: 880, failed: 0, avgMs: 0, q: [0, 0, 0] },
+      { kind: 'unseen', source: '', target: '', calls: 20, failed: 0, avgMs: 0, q: [0, 0, 0] },
+    ]);
+    expect(data.edges).toHaveLength(1);
+    expect(data.nodes).toHaveLength(0);
+    expect(data.probe).toEqual({ total: 1000, unseen: 20 });
+    expect(mapStats([{ kind: 'edge', source: 'web', target: 'api', calls: 5 }]).probe).toBeUndefined();
   });
 });
 
