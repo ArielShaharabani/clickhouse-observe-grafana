@@ -71,12 +71,14 @@ export function useMetricsScope(service: string): MetricsState {
     [allInstances, split, selected, optionsRes.data]
   );
   const written = useRef('');
-  written.current = selected.join(INSTANCE_SEPARATOR);
+  useEffect(() => {
+    written.current = selected.join(INSTANCE_SEPARATOR);
+  }, [selected]);
   const setSelected = useCallback(
     (v: string[]) => {
       const next = v.slice(0, MAX_SELECTED_INSTANCES).join(INSTANCE_SEPARATOR);
       // The select reports one pick twice in a row: the repeat must not push a duplicate history
-      // entry (Back would stay on the same URL). `written` follows the URL on every render.
+      // entry (Back would stay on the same URL). `written` follows the URL after every change.
       if (next === written.current) {
         return;
       }
