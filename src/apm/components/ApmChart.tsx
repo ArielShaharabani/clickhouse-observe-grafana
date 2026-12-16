@@ -33,6 +33,8 @@ interface Props {
   actions?: React.ReactNode;
   loading?: boolean;
   height?: number;
+  /** 'area' stacks the series (time-spent charts); default 'line'. */
+  chartType?: 'line' | 'area';
   'data-testid'?: string;
 }
 
@@ -63,7 +65,7 @@ export function ApmChart(p: Props) {
         <div className={cx(styles.chart, css({ height: p.height ?? DEFAULT_HEIGHT }))}>
           {result.xs.length > 0 ? (
             <XyChart
-              chartType="line"
+              chartType={p.chartType ?? 'line'}
               result={result}
               metrics={metrics}
               bucketMs={p.bucketMs}

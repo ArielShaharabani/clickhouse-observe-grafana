@@ -1,0 +1,170 @@
+/**
+ * The table every dependency view shares (APM-DEPMAP-01/03/04/06): a name column, then latency,
+ * throughput and failed-rate with a sparkline each, and the impact bar. Default sort: impact desc.
+ * The name cell is supplied by the page (a link to a dependency, a service or an operation).
+ */
+import React, { useMemo } from 'react';
+import { css } from '@emotion/css';
+import { GrafanaTheme2 } from '@grafana/data';
+import { Icon, InteractiveTable, Tooltip, useStyles2, useTheme2 } from '@grafana/ui';
+import { DependencyRow, SeriesPoint } from '../contracts/dependencies';
+import { formatDuration, formatRate, formatThroughput } from '../format';
+import { Spark } from './Spark';
+
+export const DEPENDENCY_PAGE_SIZE = 25;
+
+const FAILED_HELP =
+  'The percentage of failed calls: exit spans with status Error. HTTP 4xx responses are failures only when the instrumentation marks them as errors.';
+const IMPACT_HELP = 'The most used and slowest dependencies. Calculated by multiplying latency by throughput, scaled 0 to 100.';
+
+interface Props<T extends DependencyRow> {
+  rows: T[];
+  nameHeader: string;
+  renderName: (row: T) => React.ReactNode;
+  /** Series per row name (sparklines); missing = no sparkline yet. */
+  series?: Map<string, SeriesPoint[]>;
+  /** Bucket length of `series`, seconds (throughput per minute). */
+  bucketSeconds: number;
+  /** Row key: defaults to the name. */
+  getRowId?: (row: T) => string;
+  'data-testid'?: string;
+}
+
+export function DependencyTable<T extends DependencyRow>({ rows, nameHeader, renderName, series, bucketSeconds, getRowId, ...rest }: Props<T>) {
+  const styles = useStyles2(getStyles);
+  const theme = useTheme2();
+  const columns = useMemo(() => {
+    const points = (name: string, pick: (p: SeriesPoint) => number | null) => {
+      const pts = series?.get(name) ?? [];
+      return { times: pts.map((p) => p.time), values: pts.map(pick) };
+    };
+    const metric = (text: string, s: { times: number[]; values: Array<number | null> }, color: string) => (
+      <div className={styles.metric}>
+        <Spark times={s.times} values={s.values} color={color} />
+        <span className={styles.metricText}>{text}</span>
+      </div>
+    );
+    const minutes = bucketSeconds / 60;
+    return [
+      {
+        id: 'name',
+        header: nameHeader,
+        sortType: 'string' as const,
+        cell: ({ row }: { row: { original: T } }) => renderName(row.original),
+      },
+      {
+        id: 'latencyMs',
+        header: 'Latency (avg.)',
+        sortType: numberSort<T>('latencyMs'),
+        sortDescFirst: true,
+        cell: ({ row }: { row: { original: T } }) =>
+          metric(
+            formatDuration(row.original.latencyMs),
+            points(row.original.name, (p) => (p.calls > 0 ? p.totalMs / p.calls : null)),
+            theme.visualization.getColorByName('blue')
+          ),
+      },
+      {
+        id: 'throughput',
+        header: 'Throughput',
+        sortType: numberSort<T>('throughput'),
+        sortDescFirst: true,
+        cell: ({ row }: { row: { original: T } }) =>
+          metric(
+            formatThroughput(row.original.throughput),
+            points(row.original.name, (p) => p.calls / minutes),
+            theme.visualization.getColorByName('green')
+          ),
+      },
+      {
+        id: 'failureRate',
+        header: () => <HeaderHelp label="Failed transaction rate" help={FAILED_HELP} />,
+        sortType: numberSort<T>('failureRate'),
+        sortDescFirst: true,
+        cell: ({ row }: { row: { original: T } }) =>
+          metric(
+            formatRate(row.original.failureRate),
+            points(row.original.name, (p) => (p.calls > 0 ? p.failures / p.calls : null)),
+            theme.visualization.getColorByName('red')
+          ),
+      },
+      {
+        id: 'impact',
+        header: () => <HeaderHelp label="Impact" help={IMPACT_HELP} />,
+        sortType: numberSort<T>('impact'),
+        sortDescFirst: true,
+        cell: ({ row }: { row: { original: T } }) => <ImpactBar impact={row.original.impact} />,
+      },
+    ];
+  }, [series, bucketSeconds, nameHeader, renderName, styles, theme]);
+  return (
+    <InteractiveTable
+      columns={columns}
+      data={rows}
+      getRowId={getRowId ?? ((r: T) => r.name)}
+      pageSize={DEPENDENCY_PAGE_SIZE}
+      initialSortBy={[{ id: 'impact', desc: true }]}
+      {...rest}
+    />
+  );
+}
+
+/** Kibana's two-layer bar: a grey track, the blue fill is the impact. */
+function ImpactBar({ impact }: { impact: number }) {
+  const styles = useStyles2(getStyles);
+  return (
+    <div className={styles.track} role="meter" aria-label="Impact" aria-valuemin={0} aria-valuemax={100} aria-valuenow={Math.round(impact)}>
+      <div className={styles.fill} style={{ width: `${Math.max(0, Math.min(100, impact))}%` }} />
+    </div>
+  );
+}
+
+function HeaderHelp({ label, help }: { label: string; help: string }) {
+  const styles = useStyles2(getStyles);
+  return (
+    <span className={styles.header}>
+      {label}
+      <Tooltip content={help}>
+        <Icon name="info-circle" size="sm" aria-label={help} />
+      </Tooltip>
+    </span>
+  );
+}
+
+/** Sort nulls last whatever the direction (react-table flips the result for descending). */
+function numberSort<T extends DependencyRow>(key: 'latencyMs' | 'throughput' | 'failureRate' | 'impact') {
+  return (a: { original: T }, b: { original: T }) => {
+    const x = a.original[key] ?? -Infinity;
+    const y = b.original[key] ?? -Infinity;
+    return x === y ? 0 : x > y ? 1 : -1;
+  };
+}
+
+const getStyles = (theme: GrafanaTheme2) => ({
+  metric: css`
+    display: flex;
+    align-items: center;
+    gap: ${theme.spacing(1)};
+  `,
+  metricText: css`
+    min-width: 72px;
+    text-align: right;
+    font-variant-numeric: tabular-nums;
+  `,
+  track: css`
+    width: 96px;
+    height: 8px;
+    border-radius: ${theme.shape.radius.pill};
+    background: ${theme.colors.background.secondary};
+    overflow: hidden;
+  `,
+  fill: css`
+    height: 100%;
+    background: ${theme.colors.primary.main};
+  `,
+  header: css`
+    display: inline-flex;
+    align-items: center;
+    gap: ${theme.spacing(0.5)};
+  `,
+});
