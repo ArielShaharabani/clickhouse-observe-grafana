@@ -185,7 +185,7 @@ export function binIndexOf(bins: DistributionBin[], ms: number): number {
   return i < 0 ? bins.length - 1 : i;
 }
 
-function groupScope(input: GroupInput): string[] {
+export function groupScope(input: GroupInput): string[] {
   return [
     `ServiceName = ${quoteString(input.service)}`,
     'Timestamp >= $__fromTime AND Timestamp <= $__toTime',
@@ -196,7 +196,7 @@ function groupScope(input: GroupInput): string[] {
   ];
 }
 
-function table(input: Pick<GroupInput, 'database' | 'tracesTable'>): string {
+export function table(input: Pick<GroupInput, 'database' | 'tracesTable'>): string {
   return `${quoteIdentifier(input.database)}.${quoteIdentifier(input.tracesTable)}`;
 }
 

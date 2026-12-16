@@ -2,7 +2,7 @@
  * Transaction detail (feature 8; behaviour-transactions-traces.md APM-TXN-06..10 + APM-WATERFALL-01):
  * the charts scoped to one transaction group, the latency distribution with click-drag range
  * selection, and the trace sample card with its pager and the TraceWaterfall. The correlation tabs
- * are a later phase and show a placeholder.
+ * are components/correlations/CorrelationTabs.tsx.
  */
 import React, { useEffect, useState } from 'react';
 import { css } from '@emotion/css';
@@ -12,6 +12,7 @@ import { Link, useLocation } from 'react-router-dom';
 import { prefixRoute } from '../../utils/utils.routing';
 import { useApm } from '../ApmContext';
 import { APM_ROUTE, APM_URL } from '../constants';
+import { FailedCorrelationsTab, LatencyCorrelationsTab } from '../components/correlations/CorrelationTabs';
 import { LatencyDistribution } from '../components/LatencyDistribution';
 import { TraceSamples } from '../components/TraceSamples';
 import { TransactionCharts } from '../components/TransactionCharts';
@@ -19,7 +20,6 @@ import { rootProbeQuery } from '../contracts/serviceOverview';
 import { latencyDistributionQuery, traceSamplesQuery } from '../contracts/transaction';
 import { useContract } from '../contracts/useContract';
 import { ApmScope } from '../handoff';
-import { PendingPage } from './PendingPage';
 import { comparisonOf } from './ServicePage';
 
 const DETAIL_TABS = [
@@ -113,8 +113,10 @@ export function TransactionPage({ service, transactionType }: { service: string;
           />
           <TraceSamples samples={samples.data} loading={samples.loading} index={sampleIndex} scope={scope} filtered={selection !== undefined} />
         </>
+      ) : tab === 'latency' ? (
+        <LatencyCorrelationsTab group={group} scope={scope} distribution={distribution.data} distributionLoading={distribution.loading} />
       ) : (
-        <PendingPage feature={DETAIL_TABS.find((t) => t.id === tab)!.label} />
+        <FailedCorrelationsTab group={group} scope={scope} distribution={distribution.data} distributionLoading={distribution.loading} />
       )}
     </div>
   );
