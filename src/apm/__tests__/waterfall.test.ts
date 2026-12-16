@@ -4,6 +4,7 @@ import {
   errorMessageToShow,
   formatShare,
   groupByPrefix,
+  pluralize,
   showStatusMessage,
   spanFacts,
   statusSeverity,
@@ -312,5 +313,20 @@ describe('span flyout text', () => {
     expect(showStatusMessage('boom', [{ message: 'other' }])).toBe(false);
     expect(showStatusMessage('boom', [])).toBe(true);
     expect(showStatusMessage('', [])).toBe(false);
+  });
+});
+
+describe('span facts and labels', () => {
+  it('pluralises counts', () => {
+    expect(pluralize(1, 'error')).toBe('1 error');
+    expect(pluralize(3, 'error')).toBe('3 errors');
+  });
+  it('http line falls back to the path when there is no full url', () => {
+    const attrs = [
+      { key: 'http.request.method', value: 'GET' },
+      { key: 'url.path', value: '/api/cart' },
+    ];
+    expect(spanFacts(attrs, 'Server').httpLine).toBe('GET /api/cart');
+    expect(spanFacts([...attrs, { key: 'url.full', value: 'http://h/api/cart' }], 'Server').httpLine).toBe('GET http://h/api/cart');
   });
 });

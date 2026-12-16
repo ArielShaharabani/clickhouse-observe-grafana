@@ -22,6 +22,7 @@ import { useLogsScope } from '../state/useLogsScope';
 import { useTraceLogCounts } from '../state/useTraceLogCounts';
 import { TraceLogs } from './TraceLogs';
 import { TraceWaterfall } from './TraceWaterfall';
+import { pluralize } from './waterfall/spanInfo';
 
 export const SAMPLE_TABS = [
   { id: 'timeline', label: 'Timeline' },
@@ -145,6 +146,9 @@ function SummaryLine({ sample, detail }: { sample: TraceSample; detail: SampleDe
   const method = firstOf(attrs, HTTP_METHOD_KEYS);
   const url = firstOf(attrs, HTTP_URL_KEYS);
   const agent = attrs[USER_AGENT_KEY];
+  // The badge describes the transaction itself (StatusCode, as everywhere in APM: a 4xx on a server span is not a failure);
+  // errors of other spans of the trace get their own cue, the same count as the waterfall header.
+  const traceErrors = detail?.traceErrors ?? 0;
   const share = detail && detail.traceDurationMs > 0 ? (100 * sample.durationMs) / detail.traceDurationMs : undefined;
   return (
     <div className={styles.summary} data-testid="apm-sample-summary">
@@ -162,6 +166,7 @@ function SummaryLine({ sample, detail }: { sample: TraceSample; detail: SampleDe
       )}
       {status ? <Badge color={statusColor(status)} text={status} /> : <Badge color={sample.failed ? 'red' : 'green'} text={sample.failed ? 'Failure' : 'Success'} />}
       {sample.failed && status && <Badge color="red" text="Failure" />}
+      {traceErrors > 0 && <Badge color="red" icon="exclamation-triangle" text={`${pluralize(traceErrors, 'error')} in trace`} data-testid="apm-sample-trace-errors" />}
       {agent && (
         <>
           <span className={styles.sep}>|</span>

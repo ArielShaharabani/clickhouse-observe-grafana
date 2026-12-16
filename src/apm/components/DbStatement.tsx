@@ -46,7 +46,10 @@ export function DbStatement({
   const [norm, setNorm] = useState(normalized);
   const [copied, setCopied] = useState(false);
   const shown = useMemo(() => (norm ? normalizeStatement(statement, command) : statement), [norm, statement, command]);
-  const text = useMemo(() => (compact ? oneLine(shown, maxChars) : formatSql(shown, command)), [compact, shown, maxChars, command]);
+  const text = useMemo(
+    () => (compact ? oneLine(shown, maxChars) : formatSql(shown, command)),
+    [compact, shown, maxChars, command]
+  );
   const tokens = useMemo(() => highlight(text, command), [text, command]);
 
   if (compact) {
