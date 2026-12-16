@@ -33,8 +33,8 @@ interface Props {
   actions?: React.ReactNode;
   loading?: boolean;
   height?: number;
-  /** 'bar' draws stacked bars (log volume by level); default line. */
-  chartType?: 'line' | 'bar';
+  /** Line (default), bars (counts, e.g. error occurrences) or stacked area (time-spent charts). */
+  chartType?: 'line' | 'bar' | 'area';
   'data-testid'?: string;
 }
 
@@ -47,8 +47,8 @@ const FORMATS: Record<ApmValueFormat, ValueFormat> = {
   duration: { id: 'duration', durationUnit: 'ms' },
   // No unit on the axis: Visualize's Y gutter is a fixed 52 px ("1,000.0 tpm" is cut); the title says tpm.
   tpm: { id: 'custom', pattern: '0.0a' },
+  count: { id: 'custom', pattern: '0,0' },
   percent: { id: 'percent', decimals: 1 },
-  count: { id: 'custom', pattern: '0.[0]a' },
 };
 
 export function ApmChart(p: Props) {

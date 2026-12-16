@@ -86,8 +86,36 @@ export const APM_URL = {
   criticalPath: 'cp',
   /** Transaction detail lower tab: samples (default) | latency | failed (correlations, later phase). */
   detailTab: 'dtab',
+  /** Transaction detail sample card tab: timeline (default) | metadata | logs. */
+  sampleTab: 'stab',
+  /** Latency distribution drag selection, microseconds (Kibana's sampleRangeFrom / sampleRangeTo). */
+  sampleRangeFrom: 'sfrom',
+  sampleRangeTo: 'sto',
   /** Dependencies: the selected dependency (destination) name. */
   dependency: 'dep',
+  /** Dependencies: the operation (span name) on the operation page. */
+  spanName: 'op',
+  /** Dependencies: latency range (ms, `from-to`) selected on the operation's latency distribution. */
+  latencyRange: 'lr',
+  /** Service map: the service the map is focused on (absent = whole map). */
+  mapFocus: 'focus',
+  /** Service map: how many hops around the focused service to draw. */
+  mapHops: 'hops',
   /** Logs tab: events (default, absent) | patterns (APM-LOGS-02). */
   logMode: 'mode',
 } as const;
+
+/** Service graph connector attribute keys (edge series; docs/spec/apm/lab/SCHEMA.md). */
+export const SG_ATTR = {
+  client: 'client',
+  server: 'server',
+  connectionType: 'connection_type',
+  failed: 'failed',
+  virtualNode: 'virtual_node',
+  clientDb: 'client_db.system.name',
+  clientMessaging: 'client_messaging.system',
+} as const;
+/** `virtual_node` attribute: which side of the edge no instrumented service answered for. */
+export const SG_VIRTUAL = { client: 'client', server: 'server' } as const;
+/** Service graph `client` of a request nobody called from an instrumented service. */
+export const SG_USER_CLIENT = 'user';
