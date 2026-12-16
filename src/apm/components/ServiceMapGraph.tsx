@@ -220,7 +220,9 @@ function Canvas({ graph, focus, direction, sampleEvery, rangeSeconds, urlContext
   );
   const onNodesChange = useCallback(
     (changes: Array<NodeChange<MapFlowNode>>) => {
-      const measured = changes.flatMap((c) => (c.type === 'dimensions' && c.dimensions ? [{ id: c.id, size: c.dimensions }] : []));
+      const measured = changes.flatMap((c) =>
+        c.type === 'dimensions' && c.dimensions ? [{ id: c.id, size: c.dimensions }] : []
+      );
       if (measured.length > 0) {
         setSizes((s) => {
           const next = { ...s };
