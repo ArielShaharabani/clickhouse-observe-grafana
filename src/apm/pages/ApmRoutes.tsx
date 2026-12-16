@@ -7,6 +7,7 @@ import { Navigate, Route, Routes, useLocation } from 'react-router-dom';
 import { prefixRoute } from '../../utils/utils.routing';
 import { ApmShell } from '../components/ApmShell';
 import { APM_ROUTE } from '../constants';
+import { DatabasesPage } from './DatabasesPage';
 import { DependenciesPage } from './DependenciesPage';
 import { ServiceMapPage } from './ServiceMapPage';
 import { ServicePage } from './ServicePage';
@@ -24,6 +25,7 @@ export function ApmRoutes() {
         <Route path="traces" element={<TracesPage />} />
         <Route path="traces/:traceId" element={<TracePage />} />
         <Route path="dependencies/*" element={<DependenciesPage />} />
+        <Route path="databases/*" element={<DatabasesPage />} />
         <Route path="service-map" element={<ServiceMapPage />} />
         <Route
           path="*"

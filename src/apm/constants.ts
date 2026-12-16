@@ -102,6 +102,9 @@ export const APM_URL = {
   /** Databases query detail: the normalised statement hash and the database system (span flyout link contract). */
   dbQuery: 'dbq',
   dbSystem: 'dbsys',
+  /** Databases list: namespace filter and sort (time = total time, default | calls). */
+  dbNamespace: 'dbns',
+  dbSort: 'dbsort',
   /** Service map: the service the map is focused on (absent = whole map). */
   mapFocus: 'focus',
   /** Service map: how many hops around the focused service to draw. */
