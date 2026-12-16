@@ -42,6 +42,7 @@ export interface TransactionGroup {
   name: string;
   avgMs: number | null;
   p95Ms: number | null;
+  p99Ms: number | null;
   tpm: number;
   failureRate: number | null;
   /** Share of the service's total transaction time, 0..100 (DC-SHARED-06, share formula). */
@@ -163,7 +164,7 @@ WHERE ${smInRange()}
 GROUP BY name
 HAVING calls > 0`
       : `SELECT SpanName AS name, count() AS calls, countIf(${RAW_FAILED}) AS failures, sum(${RAW_DURATION_MS}) AS sumMs,
-    quantileTDigest(0.95)(${RAW_DURATION_MS}) AS p95Ms
+    quantileTDigest(0.95)(${RAW_DURATION_MS}) AS p95Ms, quantileTDigest(0.99)(${RAW_DURATION_MS}) AS p99Ms
 FROM ${table(input)}
 WHERE ${rawScope(input).join('\n  AND ')}
 GROUP BY name`;
@@ -226,11 +227,14 @@ function toGroups(rows: Row[], source: SpanSource, minutes: number): Transaction
   return rows.map((r) => {
     const calls = Number(r.calls ?? 0);
     const sumMs = Number(r.sumMs ?? 0);
+    const quantile = (q: number, rawKey: string) =>
+      source === 'sm' ? histogramQuantile(numbers(r.buckets), numbers(r.bounds), q) : calls > 0 ? Number(r[rawKey]) : null;
     return {
       name: String(r.name ?? ''),
       calls,
       avgMs: calls > 0 ? sumMs / calls : null,
-      p95Ms: source === 'sm' ? histogramQuantile(numbers(r.buckets), numbers(r.bounds), 0.95) : calls > 0 ? Number(r.p95Ms) : null,
+      p95Ms: quantile(0.95, 'p95Ms'),
+      p99Ms: quantile(0.99, 'p99Ms'),
       tpm: minutes > 0 ? calls / minutes : 0,
       failureRate: calls > 0 ? Number(r.failures ?? 0) / calls : null,
       impact: total > 0 ? (100 * sumMs) / total : 0,

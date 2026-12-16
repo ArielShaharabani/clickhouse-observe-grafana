@@ -65,8 +65,8 @@ Order = the user's priorities in https://claude.ai/artifact/WxAFprSavAMhvfag9inj
 
 | Phase | Branch | Features (feature-list rows) | Status | PR |
 | --- | --- | --- | --- | --- |
-| 0 | `feat/apm-foundation` | 7 settings, 5 search bar / filters / environment, data layer, nav + routes | in-progress | |
-| 1 | `feat/apm-services` | 1 inventory, 2 overview charts, 3 transaction groups, 6 hand-offs | todo | |
+| 0 | `feat/apm-foundation` | 7 settings, 5 search bar / filters / environment, data layer, nav + routes | review | PR 97 |
+| 1 | `feat/apm-services` | 1 inventory, 2 overview charts, 3 transaction groups, 6 hand-offs | review | PR 98 |
 | 2 | `feat/apm-traces` | 4 waterfall (trace-view spike first), 8 transaction detail | todo | |
 | 3 | `feat/apm-errors-map` | 9 errors, 10 service map, 11 dependencies | todo | |
 | 4 | `feat/apm-signals` | 12 metrics tab, 20 logs tab + trace logs, 16 top-level traces | todo | |

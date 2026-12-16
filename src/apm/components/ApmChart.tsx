@@ -40,7 +40,8 @@ const DEFAULT_HEIGHT = 200;
 
 const FORMATS: Record<ApmValueFormat, ValueFormat> = {
   duration: { id: 'duration', durationUnit: 'ms' },
-  tpm: { id: 'custom', pattern: '0,0.0 tpm' },
+  // No unit on the axis: Visualize's Y gutter is a fixed 52 px ("1,000.0 tpm" is cut); the title says tpm.
+  tpm: { id: 'custom', pattern: '0.0a' },
   percent: { id: 'percent', decimals: 1 },
 };
 
