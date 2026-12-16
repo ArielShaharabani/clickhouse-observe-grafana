@@ -74,7 +74,9 @@ export function TraceWaterfall({ traceId, timeRange, focusSpanId, selectedSpanId
   const setCollapsed = (set: ReadonlySet<string>) => setUserFold({ key: foldKey, set });
 
   const focusRef = useRef<HTMLDivElement | null>(null);
-  useEffect(() => focusRef.current?.scrollIntoView?.({ block: 'center' }), [waterfall.rows, focusSpanId]);
+  useEffect(() => {
+    focusRef.current?.scrollIntoView?.({ block: 'center' });
+  }, [waterfall.rows, focusSpanId]);
 
   const visible = useMemo(() => visibleRows(waterfall.rows, collapsed), [waterfall.rows, collapsed]);
   const selected = waterfall.rows.find((r) => r.id === selectedId);
