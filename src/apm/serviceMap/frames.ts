@@ -27,11 +27,7 @@ const EDGES_FRAME = 'edges';
 const COLOR_OK = 'green';
 const COLOR_FAILED = 'red';
 
-export function toNodeGraphFrames(
-  graph: ServiceGraph,
-  rangeSeconds: number,
-  urls: (node: GraphNode) => NodeUrls
-): DataFrame[] {
+export function toNodeGraphFrames(graph: ServiceGraph, rangeSeconds: number, urls: (node: GraphNode) => NodeUrls): DataFrame[] {
   const minutes = Math.max(rangeSeconds / 60, 1 / 60);
   const nodeUrls = graph.nodes.map(urls);
   const linkField = (name: string, key: keyof NodeUrls, title: string): Field =>
@@ -46,10 +42,30 @@ export function toNodeGraphFrames(
     meta: { preferredVisualisationType: 'nodeGraph' },
     fields: [
       { name: 'id', type: FieldType.string, values: graph.nodes.map((n) => n.id) },
-      { name: 'title', type: FieldType.string, values: graph.nodes.map((n) => n.name) },
-      { name: 'subTitle', type: FieldType.string, values: graph.nodes.map((n) => NODE_KIND_LABEL[n.kind]) },
-      { name: 'mainStat', type: FieldType.string, values: graph.nodes.map((n) => formatDuration(n.latencyMs)), config: { displayName: 'Latency (avg.)' } },
-      { name: 'secondaryStat', type: FieldType.string, values: graph.nodes.map((n) => formatThroughput(n.calls / minutes)), config: { displayName: 'Throughput' } },
+      {
+        name: 'title',
+        type: FieldType.string,
+        values: graph.nodes.map((n) => n.name),
+        config: { displayName: 'Name' },
+      },
+      {
+        name: 'subTitle',
+        type: FieldType.string,
+        values: graph.nodes.map((n) => NODE_KIND_LABEL[n.kind]),
+        config: { displayName: 'Type' },
+      },
+      {
+        name: 'mainStat',
+        type: FieldType.string,
+        values: graph.nodes.map((n) => formatDuration(n.latencyMs)),
+        config: { displayName: 'Latency (avg.)' },
+      },
+      {
+        name: 'secondaryStat',
+        type: FieldType.string,
+        values: graph.nodes.map((n) => formatThroughput(n.calls / minutes)),
+        config: { displayName: 'Throughput' },
+      },
       {
         name: 'arc__ok',
         type: FieldType.number,
@@ -62,8 +78,18 @@ export function toNodeGraphFrames(
         values: graph.nodes.map((n) => (n.calls > 0 ? n.failed / n.calls : 0)),
         config: { displayName: 'Failed', color: { mode: 'fixed', fixedColor: COLOR_FAILED } },
       },
-      { name: 'detail__Calls received', type: FieldType.number, values: graph.nodes.map((n) => n.calls), config: { displayName: 'Calls received' } },
-      { name: 'detail__Failed rate', type: FieldType.string, values: graph.nodes.map((n) => formatRate(n.calls > 0 ? n.failed / n.calls : null)), config: { displayName: 'Failed rate' } },
+      {
+        name: 'detail__Calls received',
+        type: FieldType.string,
+        values: graph.nodes.map((n) => formatCount(n.calls)),
+        config: { displayName: 'Calls received' },
+      },
+      {
+        name: 'detail__Failed rate',
+        type: FieldType.string,
+        values: graph.nodes.map((n) => formatRate(n.calls > 0 ? n.failed / n.calls : null)),
+        config: { displayName: 'Failed rate' },
+      },
       linkField('details_url', 'details', 'Details'),
       linkField('discover_url', 'discover', 'Explore spans in Discover'),
       linkField('focus_url', 'focus', 'Focus map on this node'),
@@ -76,13 +102,47 @@ export function toNodeGraphFrames(
       { name: 'id', type: FieldType.string, values: graph.edges.map((e: GraphEdge) => e.id) },
       { name: 'source', type: FieldType.string, values: graph.edges.map((e) => e.source) },
       { name: 'target', type: FieldType.string, values: graph.edges.map((e) => e.target) },
-      { name: 'mainStat', type: FieldType.string, values: graph.edges.map((e) => formatThroughput(e.calls / minutes)), config: { displayName: 'Throughput' } },
-      { name: 'secondaryStat', type: FieldType.string, values: graph.edges.map((e) => formatDuration(e.latencyMs)), config: { displayName: 'Latency (avg.)' } },
-      { name: 'detail__Calls', type: FieldType.number, values: graph.edges.map((e) => e.calls), config: { displayName: 'Calls' } },
-      { name: 'detail__Failed', type: FieldType.number, values: graph.edges.map((e) => e.failed), config: { displayName: 'Failed' } },
-      { name: 'detail__Failed rate', type: FieldType.string, values: graph.edges.map((e) => formatRate(e.calls > 0 ? e.failed / e.calls : null)), config: { displayName: 'Failed rate' } },
-      { name: 'color', type: FieldType.string, values: graph.edges.map((e) => (e.calls > 0 && e.failed / e.calls >= 0.1 ? COLOR_FAILED : '')) },
+      {
+        name: 'mainStat',
+        type: FieldType.string,
+        values: graph.edges.map((e) => formatThroughput(e.calls / minutes)),
+        config: { displayName: 'Throughput' },
+      },
+      {
+        name: 'secondaryStat',
+        type: FieldType.string,
+        values: graph.edges.map((e) => formatDuration(e.latencyMs)),
+        config: { displayName: 'Latency (avg.)' },
+      },
+      {
+        name: 'detail__Calls',
+        type: FieldType.string,
+        values: graph.edges.map((e) => formatCount(e.calls)),
+        config: { displayName: 'Calls' },
+      },
+      {
+        name: 'detail__Failed',
+        type: FieldType.string,
+        values: graph.edges.map((e) => formatCount(e.failed)),
+        config: { displayName: 'Failed' },
+      },
+      {
+        name: 'detail__Failed rate',
+        type: FieldType.string,
+        values: graph.edges.map((e) => formatRate(e.calls > 0 ? e.failed / e.calls : null)),
+        config: { displayName: 'Failed rate' },
+      },
+      {
+        name: 'color',
+        type: FieldType.string,
+        values: graph.edges.map((e) => (e.calls > 0 && e.failed / e.calls >= 0.1 ? COLOR_FAILED : '')),
+      },
     ],
   });
   return [nodes, edges];
+}
+
+/** The popover shows a number field with two decimals and its unit text, so counts go in as text. */
+function formatCount(n: number): string {
+  return Math.round(n).toLocaleString('en-US');
 }

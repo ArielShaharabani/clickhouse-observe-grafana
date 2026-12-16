@@ -21,6 +21,12 @@ import { dependencyLink, serviceLink } from './dependencyLinks';
 /** Series in the stacked chart: the dependencies that take the most time (Kibana: 20). */
 export const TIME_SPENT_SERIES = 20;
 
+/**
+ * Series colours in an order where neighbours differ in hue (the theme palette lists several greens
+ * and yellows in a row, which made two dependencies look like one).
+ */
+const SERIES_COLORS = ['blue', 'orange', 'green', 'purple', 'red', 'yellow', '#14b8a6', '#ec4899', '#a16207', '#64748b', 'light-blue', 'dark-green'];
+
 export function ServiceDependenciesTab({ service }: { service: string }) {
   const styles = useStyles2(getStyles);
   const theme = useTheme2();
@@ -58,7 +64,7 @@ export function ServiceDependenciesTab({ service }: { service: string }) {
   const rowSeries = useMemo(() => mergeSeries(sparks.data ?? new Map(), nameOf), [sparks.data, nameOf]);
   const stacked = useMemo(() => mergeSeries(timeSpent.data ?? new Map(), nameOf), [timeSpent.data, nameOf]);
   const lines: ApmSeries[] = useMemo(
-    () => timeSpentSeries(rows, stacked, (i) => theme.visualization.getColorByName(theme.visualization.palette[i % theme.visualization.palette.length])),
+    () => timeSpentSeries(rows, stacked, (i) => theme.visualization.getColorByName(SERIES_COLORS[i % SERIES_COLORS.length])),
     [rows, stacked, theme]
   );
   const renderName = useMemo(

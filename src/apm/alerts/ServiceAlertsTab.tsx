@@ -9,7 +9,7 @@ import { config } from '@grafana/runtime';
 import { Alert, Badge, BadgeColor, Combobox, IconButton, InteractiveTable, Stack, useStyles2 } from '@grafana/ui';
 import { useApm } from '../ApmContext';
 import { environmentLabel } from '../contracts/environments';
-import { ENVIRONMENT_ALL } from '../constants';
+import { APM_URL, ENVIRONMENT_ALL } from '../constants';
 import { deleteApmRule, setRulePaused } from './api';
 import { ALERT_API } from './constants';
 import { KIND_LABEL, KIND_UNIT } from './ruleModel';
@@ -23,6 +23,7 @@ const STATUS_FILTERS = [
   { value: 'recovered', label: 'Recovered' },
 ] as const;
 type StatusFilter = (typeof STATUS_FILTERS)[number]['value'];
+const DEFAULT_STATUS: StatusFilter = 'active';
 const FIRING = 'firing';
 const PENDING = 'pending';
 
@@ -30,13 +31,15 @@ export function ServiceAlertsTab({ service }: { service: string }) {
   const styles = useStyles2(getStyles);
   const { search, refreshNonce } = useApm();
   const alerts = useApmAlerts(refreshNonce);
-  const [status, setStatus] = useState<StatusFilter>('active');
+  const status = statusOf(search.get(APM_URL.alertStatus));
   const [editing, setEditing] = useState<ApmRule>();
 
   const rules = useMemo(
     () =>
       alerts.rules.filter(
-        (r) => r.params.service === service && (search.environment === ENVIRONMENT_ALL || r.params.environment === search.environment || r.params.environment === ENVIRONMENT_ALL)
+        (r) =>
+          r.params.service === service &&
+          (search.environment === ENVIRONMENT_ALL || r.params.environment === search.environment || r.params.environment === ENVIRONMENT_ALL)
       ),
     [alerts.rules, service, search.environment]
   );
@@ -57,13 +60,23 @@ export function ServiceAlertsTab({ service }: { service: string }) {
         <label className={styles.label} htmlFor="apm-alert-status">
           Status
         </label>
-        <Combobox id="apm-alert-status" width={16} value={status} options={[...STATUS_FILTERS]} onChange={(o) => setStatus(o.value as StatusFilter)} />
+        <Combobox
+          id="apm-alert-status"
+          width={16}
+          value={status}
+          options={[...STATUS_FILTERS]}
+          onChange={(o) => search.setApm({ [APM_URL.alertStatus]: o.value === DEFAULT_STATUS ? undefined : o.value })}
+        />
         <span className={styles.label}>Environment: {environmentLabel(search.environment)}</span>
         <a className={styles.manage} href={`${config.appSubUrl}${ALERT_API.manageRules}`}>
           Manage rules in Grafana
         </a>
       </Stack>
-      {alerts.error && <Alert severity="error" title="Could not read Grafana alerting">{alerts.error}</Alert>}
+      {alerts.error && (
+        <Alert severity="error" title="Could not read Grafana alerting">
+          {alerts.error}
+        </Alert>
+      )}
 
       <h4 className={styles.heading}>Alerts</h4>
       {shown.length === 0 ? (
@@ -77,9 +90,17 @@ export function ServiceAlertsTab({ service }: { service: string }) {
           data={shown}
           columns={[
             { id: 'status', header: 'Status', cell: ({ row }) => <StateBadge state={row.original.alert.state} /> },
-            { id: 'since', header: 'Last status update', cell: ({ row }) => dateTime(row.original.alert.activeAt).format('YYYY-MM-DD HH:mm:ss') },
+            {
+              id: 'since',
+              header: 'Last status update',
+              cell: ({ row }) => dateTime(row.original.alert.activeAt).format('YYYY-MM-DD HH:mm:ss'),
+            },
             { id: 'rule', header: 'Rule name', cell: ({ row }) => row.original.rule.title },
-            { id: 'group', header: 'Group', cell: ({ row }) => row.original.alert.labels.transaction || row.original.alert.labels.service || '' },
+            {
+              id: 'group',
+              header: 'Group',
+              cell: ({ row }) => row.original.alert.labels.transaction || row.original.alert.labels.service || '',
+            },
             { id: 'value', header: 'Reason', cell: ({ row }) => reason(row.original.rule, row.original.alert) },
           ]}
         />
@@ -99,10 +120,15 @@ export function ServiceAlertsTab({ service }: { service: string }) {
             {
               id: 'cond',
               header: 'Condition',
-              cell: ({ row }) => `> ${row.original.params.threshold} ${KIND_UNIT[row.original.params.kind]} / ${row.original.params.windowSize}${row.original.params.windowUnit}`,
+              cell: ({ row }) =>
+                `> ${row.original.params.threshold} ${KIND_UNIT[row.original.params.kind]} / ${row.original.params.windowSize}${row.original.params.windowUnit}`,
             },
             { id: 'every', header: 'Interval', cell: ({ row }) => `${row.original.params.intervalMinutes} m` },
-            { id: 'state', header: 'State', cell: ({ row }) => <RuleState rule={row.original} state={alerts.states.get(row.original.uid)} /> },
+            {
+              id: 'state',
+              header: 'State',
+              cell: ({ row }) => <RuleState rule={row.original} state={alerts.states.get(row.original.uid)} />,
+            },
             {
               id: 'actions',
               header: '',
@@ -134,6 +160,11 @@ export function ServiceAlertsTab({ service }: { service: string }) {
       )}
     </div>
   );
+}
+
+/** URL values are untrusted: anything unknown is the default. */
+function statusOf(raw: string | undefined): StatusFilter {
+  return STATUS_FILTERS.find((f) => f.value === raw)?.value ?? DEFAULT_STATUS;
 }
 
 function RuleState({ rule, state }: { rule: ApmRule; state: ApmRuleState | undefined }) {

@@ -60,6 +60,17 @@ export const DESTINATION = `multiIf(
     ${attr(ATTR.httpUrl)} != '', extract(${attr(ATTR.httpUrl)}, '^[a-z]+://([^/]+)'),
     ${attr(ATTR.peerService)})`;
 
+/**
+ * A condition on the exit spans' `dep` that also accepts the names the service graph (and so the map)
+ * gives a backend: the server address or peer service the SDK recorded (`astronomy-db`,
+ * `valkey-cart`) and the bare messaging system (`kafka`, every topic of it), next to the raw
+ * destination (`postgresql`, `redis`, `kafka/orders`).
+ */
+export function destinationIn(names: string[]): string {
+  const list = names.map(quoteString).join(', ');
+  return `(dep IN (${list}) OR ${attr(ATTR.serverAddress)} IN (${list}) OR ${attr(ATTR.peerService)} IN (${list}) OR ${attr(ATTR.messagingSystem)} IN (${list}))`;
+}
+
 /** Kibana's span.type: db, messaging or external. */
 export const DESTINATION_TYPE = `multiIf(
     ${attr(ATTR.dbSystem)} != '' OR ${attr(ATTR.dbSystemName)} != '', 'db',

@@ -44,7 +44,11 @@ export function RuleFlyout({ initial, uid, onClose, onSaved }: Props) {
   const [p, setP] = useState<RuleParams>(initial);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string>();
-  const [contact, setContact] = useState({ name: '', type: 'email' as (typeof CONTACT_POINT_TYPES)[number], target: '' });
+  const [contact, setContact] = useState({
+    name: '',
+    type: 'email' as (typeof CONTACT_POINT_TYPES)[number],
+    target: '',
+  });
   const contactPoints = useAsync(listContactPoints, [saving]);
   const ctx: RuleContext = { datasourceUid: config.datasourceUid, database };
   const patch = (next: Partial<RuleParams>) => setP((cur) => ({ ...cur, ...next }));
@@ -75,29 +79,43 @@ export function RuleFlyout({ initial, uid, onClose, onSaved }: Props) {
 
   return (
     <Drawer title={uid ? `Edit rule: ${KIND_LABEL[p.kind]}` : `Create rule: ${KIND_LABEL[p.kind]}`} onClose={onClose} size="md">
-      <div className={styles.form} data-testid="apm-rule-flyout">
+      <div className={styles.form} data-testid="apm-rule-flyout" onKeyDown={keepFlyoutOpen}>
         <h4 className={styles.section}>Definition</h4>
         <Field label="Rule name">
           <Input value={p.name} aria-label="Rule name" onChange={(e) => patch({ name: e.currentTarget.value })} />
         </Field>
-        <Stack gap={2} wrap="wrap">
-          <Field label="Service">
-            <Input value={p.service} disabled width={22} aria-label="Service" />
-          </Field>
-          <Field label="Environment">
-            <Input value={environmentLabel(p.environment)} disabled width={22} aria-label="Environment" />
-          </Field>
-          {p.kind !== 'errorCount' && (
-            <>
-              <Field label="Type" description="request or messaging; empty = all">
-                <Input value={p.transactionType} width={18} aria-label="Transaction type" onChange={(e) => patch({ transactionType: e.currentTarget.value })} />
-              </Field>
-              <Field label="Name" description="empty = all transactions">
-                <Input value={p.transactionName} width={30} aria-label="Transaction name" onChange={(e) => patch({ transactionName: e.currentTarget.value })} />
-              </Field>
-            </>
-          )}
-        </Stack>
+        <div className={styles.facts}>
+          <div>
+            <div className={styles.factLabel}>Service</div>
+            <div data-testid="apm-rule-service">{p.service}</div>
+          </div>
+          <div>
+            <div className={styles.factLabel}>Environment</div>
+            <div data-testid="apm-rule-environment">{environmentLabel(p.environment)}</div>
+          </div>
+        </div>
+        {p.kind !== 'errorCount' && (
+          <Stack gap={2} wrap="wrap">
+            <Field label="Type">
+              <Input
+                value={p.transactionType}
+                width={22}
+                placeholder="request or messaging; empty = all"
+                aria-label="Transaction type"
+                onChange={(e) => patch({ transactionType: e.currentTarget.value })}
+              />
+            </Field>
+            <Field label="Name">
+              <Input
+                value={p.transactionName}
+                width={30}
+                placeholder="empty = all transactions"
+                aria-label="Transaction name"
+                onChange={(e) => patch({ transactionName: e.currentTarget.value })}
+              />
+            </Field>
+          </Stack>
+        )}
         <Stack gap={2} wrap="wrap" alignItems="flex-end">
           {p.kind === 'latency' && (
             <Field label="When">
@@ -111,11 +129,25 @@ export function RuleFlyout({ initial, uid, onClose, onSaved }: Props) {
             </Field>
           )}
           <Field label={`Is above (${KIND_UNIT[p.kind]})`}>
-            <Input type="number" min={0} width={14} value={p.threshold} aria-label="Threshold" onChange={(e) => patch({ threshold: Number(e.currentTarget.value) })} />
+            <Input
+              type="number"
+              min={0}
+              width={14}
+              value={p.threshold}
+              aria-label="Threshold"
+              onChange={(e) => patch({ threshold: Number(e.currentTarget.value) })}
+            />
           </Field>
           <Field label="For the last">
             <Stack gap={1}>
-              <Input type="number" min={1} width={10} value={p.windowSize} aria-label="Window size" onChange={(e) => patch({ windowSize: Number(e.currentTarget.value) })} />
+              <Input
+                type="number"
+                min={1}
+                width={10}
+                value={p.windowSize}
+                aria-label="Window size"
+                onChange={(e) => patch({ windowSize: Number(e.currentTarget.value) })}
+              />
               <Combobox
                 width={14}
                 value={p.windowUnit}
@@ -131,10 +163,24 @@ export function RuleFlyout({ initial, uid, onClose, onSaved }: Props) {
         <h4 className={styles.section}>Schedule</h4>
         <Stack gap={2} wrap="wrap">
           <Field label="Check every (minutes)">
-            <Input type="number" min={1} width={12} value={p.intervalMinutes} aria-label="Check every" onChange={(e) => patch({ intervalMinutes: Math.max(1, Number(e.currentTarget.value)) })} />
+            <Input
+              type="number"
+              min={1}
+              width={12}
+              value={p.intervalMinutes}
+              aria-label="Check every"
+              onChange={(e) => patch({ intervalMinutes: Math.max(1, Number(e.currentTarget.value)) })}
+            />
           </Field>
           <Field label="Alert after N consecutive matches">
-            <Input type="number" min={1} width={12} value={p.alertDelay} aria-label="Alert delay" onChange={(e) => patch({ alertDelay: Math.max(1, Number(e.currentTarget.value)) })} />
+            <Input
+              type="number"
+              min={1}
+              width={12}
+              value={p.alertDelay}
+              aria-label="Alert delay"
+              onChange={(e) => patch({ alertDelay: Math.max(1, Number(e.currentTarget.value)) })}
+            />
           </Field>
         </Stack>
 
@@ -155,7 +201,12 @@ export function RuleFlyout({ initial, uid, onClose, onSaved }: Props) {
         {creatingContact && (
           <Stack gap={2} wrap="wrap">
             <Field label="Name">
-              <Input width={22} aria-label="Contact point name" value={contact.name} onChange={(e) => setContact({ ...contact, name: e.currentTarget.value })} />
+              <Input
+                width={22}
+                aria-label="Contact point name"
+                value={contact.name}
+                onChange={(e) => setContact({ ...contact, name: e.currentTarget.value })}
+              />
             </Field>
             <Field label="Type">
               <Combobox
@@ -167,12 +218,21 @@ export function RuleFlyout({ initial, uid, onClose, onSaved }: Props) {
               />
             </Field>
             <Field label={contact.type === 'email' ? 'Addresses (; separated)' : 'Webhook URL'}>
-              <Input width={36} aria-label="Contact point target" value={contact.target} onChange={(e) => setContact({ ...contact, target: e.currentTarget.value })} />
+              <Input
+                width={36}
+                aria-label="Contact point target"
+                value={contact.target}
+                onChange={(e) => setContact({ ...contact, target: e.currentTarget.value })}
+              />
             </Field>
           </Stack>
         )}
 
-        {error && <Alert severity="error" title="The rule could not be saved">{error}</Alert>}
+        {error && (
+          <Alert severity="error" title="The rule could not be saved">
+            {error}
+          </Alert>
+        )}
         <Stack gap={1}>
           <Button variant="secondary" onClick={onClose}>
             Cancel
@@ -186,17 +246,30 @@ export function RuleFlyout({ initial, uid, onClose, onSaved }: Props) {
   );
 }
 
+/** Esc inside an open dropdown closes the dropdown only, not the flyout (and the form with it). */
+function keepFlyoutOpen(e: React.KeyboardEvent) {
+  if (e.key === 'Escape' && (e.target as HTMLElement).getAttribute('aria-expanded') === 'true') {
+    e.stopPropagation();
+  }
+}
+
 /** The groups the rule's query returns now, with the ones above the threshold marked. */
 function Preview({ rows, loading, error, params }: { rows: PreviewRow[] | undefined; loading: boolean; error?: string; params: RuleParams }) {
   const styles = useStyles2(getStyles);
   if (error) {
-    return <Alert severity="warning" title="Preview failed">{error}</Alert>;
+    return (
+      <Alert severity="warning" title="Preview failed">
+        {error}
+      </Alert>
+    );
   }
   const shown = (rows ?? []).slice(0, PREVIEW_LIMIT);
   return (
     <div className={styles.preview} data-testid="apm-rule-preview">
       <div className={styles.previewTitle}>
-        {loading ? 'Evaluating…' : `Current value over the last ${params.windowSize}${params.windowUnit} (${executorSource(params) === 'sm' ? 'spanmetrics' : 'raw spans'})`}
+        {loading
+          ? 'Evaluating…'
+          : `Current value over the last ${params.windowSize}${params.windowUnit} (${executorSource(params) === 'sm' ? 'spanmetrics' : 'raw spans'})`}
       </div>
       {!loading && shown.length === 0 && <div className={styles.muted}>No data in the window: the rule would not fire.</div>}
       {shown.map((r) => (
@@ -241,6 +314,15 @@ const getStyles = (theme: GrafanaTheme2) => ({
     display: flex;
     flex-direction: column;
     gap: ${theme.spacing(1)};
+  `,
+  facts: css`
+    display: flex;
+    gap: ${theme.spacing(4)};
+  `,
+  factLabel: css`
+    color: ${theme.colors.text.secondary};
+    font-size: ${theme.typography.bodySmall.fontSize};
+    margin-bottom: ${theme.spacing(0.5)};
   `,
   section: css`
     margin: ${theme.spacing(1, 0, 0)};

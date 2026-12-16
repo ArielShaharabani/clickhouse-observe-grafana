@@ -3,7 +3,7 @@
  * bucket (all spans, failed spans on top), the 95th percentile marker and a click-and-drag range
  * selection that filters the trace samples. The count axis is logarithmic, as in Kibana.
  */
-import React, { useMemo, useRef, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { css } from '@emotion/css';
 import { GrafanaTheme2 } from '@grafana/data';
 import { useStyles2, useTheme2 } from '@grafana/ui';
@@ -21,7 +21,8 @@ interface Props {
   onSelect: (selection: LatencySelection | undefined) => void;
 }
 
-const WIDTH = 600;
+/** Used until the container is measured. */
+const DEFAULT_WIDTH = 600;
 const HEIGHT = 140;
 const PAD = { left: 36, right: 8, top: 8, bottom: 22 };
 /** A drag shorter than this many pixels is a click (clears the selection). */
@@ -32,9 +33,10 @@ export function OperationLatencyDistribution({ distribution, selection, onSelect
   const styles = useStyles2(getStyles);
   const theme = useTheme2();
   const svgRef = useRef<SVGSVGElement>(null);
+  const [wrap, width] = useWidth();
   const [drag, setDrag] = useState<{ from: number; to: number } | null>(null);
   const { buckets, p95Ms } = distribution;
-  const plotWidth = WIDTH - PAD.left - PAD.right;
+  const plotWidth = width - PAD.left - PAD.right;
   const plotHeight = HEIGHT - PAD.top - PAD.bottom;
   const first = buckets[0]?.fromMs ?? 0;
   const last = buckets[buckets.length - 1]?.toMs ?? 1;
@@ -48,7 +50,7 @@ export function OperationLatencyDistribution({ distribution, selection, onSelect
 
   const localX = (e: React.PointerEvent) => {
     const rect = svgRef.current!.getBoundingClientRect();
-    return ((e.clientX - rect.left) / rect.width) * WIDTH;
+    return ((e.clientX - rect.left) / rect.width) * width;
   };
   const onDown = (e: React.PointerEvent) => {
     svgRef.current?.setPointerCapture(e.pointerId);
@@ -62,7 +64,7 @@ export function OperationLatencyDistribution({ distribution, selection, onSelect
     }
     const [a, b] = [Math.min(drag.from, drag.to), Math.max(drag.from, drag.to)];
     setDrag(null);
-    onSelect(b - a < MIN_DRAG_PX ? undefined : { fromMs: msOfX(Math.max(a, PAD.left)), toMs: msOfX(Math.min(b, WIDTH - PAD.right)) });
+    onSelect(b - a < MIN_DRAG_PX ? undefined : { fromMs: msOfX(Math.max(a, PAD.left)), toMs: msOfX(Math.min(b, width - PAD.right)) });
   };
 
   const shown = drag
@@ -74,11 +76,11 @@ export function OperationLatencyDistribution({ distribution, selection, onSelect
   const barWidth = buckets.length > 0 ? plotWidth / buckets.length : 0;
 
   return (
-    <div className={styles.wrap}>
+    <div className={styles.wrap} ref={wrap}>
       <svg
         ref={svgRef}
         className={styles.svg}
-        viewBox={`0 0 ${WIDTH} ${HEIGHT}`}
+        viewBox={`0 0 ${width} ${HEIGHT}`}
         role="img"
         aria-label="Latency distribution. Click and drag to select a range."
         onPointerDown={onDown}
@@ -90,26 +92,42 @@ export function OperationLatencyDistribution({ distribution, selection, onSelect
           const x = PAD.left + i * barWidth;
           return (
             <g key={b.fromMs}>
-              <rect x={x} y={barY(b.all)} width={Math.max(barWidth - 1, 1)} height={PAD.top + plotHeight - barY(b.all)} fill={theme.visualization.getColorByName('blue')} opacity={0.7}>
+              <rect
+                x={x}
+                y={barY(b.all)}
+                width={Math.max(barWidth - 1, 1)}
+                height={PAD.top + plotHeight - barY(b.all)}
+                fill={theme.visualization.getColorByName('blue')}
+                opacity={0.7}
+              >
                 <title>{`${formatDuration(b.fromMs)} - ${formatDuration(b.toMs)}: ${b.all} spans, ${b.failed} failed`}</title>
               </rect>
               {b.failed > 0 && (
-                <rect x={x} y={barY(b.failed)} width={Math.max(barWidth - 1, 1)} height={PAD.top + plotHeight - barY(b.failed)} fill={theme.visualization.getColorByName('red')} opacity={0.85} />
+                <rect
+                  x={x}
+                  y={barY(b.failed)}
+                  width={Math.max(barWidth - 1, 1)}
+                  height={PAD.top + plotHeight - barY(b.failed)}
+                  fill={theme.visualization.getColorByName('red')}
+                  opacity={0.85}
+                />
               )}
             </g>
           );
         })}
-        <line x1={PAD.left} x2={WIDTH - PAD.right} y1={PAD.top + plotHeight} y2={PAD.top + plotHeight} stroke={theme.colors.border.medium} />
+        <line x1={PAD.left} x2={width - PAD.right} y1={PAD.top + plotHeight} y2={PAD.top + plotHeight} stroke={theme.colors.border.medium} />
         {ticks.map((t) => (
           <text key={t} x={xOf(t)} y={HEIGHT - 6} textAnchor="middle" fontSize={10} fill={theme.colors.text.secondary}>
             {formatDuration(t)}
           </text>
         ))}
-        {[1, 10, 100, 1000, 10000, 100000].filter((n) => Math.log10(n + 1) <= maxLog).map((n) => (
-          <text key={n} x={PAD.left - 4} y={barY(n) + 3} textAnchor="end" fontSize={10} fill={theme.colors.text.secondary}>
-            {n.toLocaleString('en-US')}
-          </text>
-        ))}
+        {[1, 10, 100, 1000, 10000, 100000]
+          .filter((n) => Math.log10(n + 1) <= maxLog)
+          .map((n) => (
+            <text key={n} x={PAD.left - 4} y={barY(n) + 3} textAnchor="end" fontSize={10} fill={theme.colors.text.secondary}>
+              {n.toLocaleString('en-US')}
+            </text>
+          ))}
         {p95Ms !== null && (
           <g>
             <line x1={xOf(p95Ms)} x2={xOf(p95Ms)} y1={PAD.top} y2={PAD.top + plotHeight} stroke={theme.colors.text.primary} strokeDasharray="3 3" />
@@ -118,7 +136,20 @@ export function OperationLatencyDistribution({ distribution, selection, onSelect
             </text>
           </g>
         )}
-        {shown && <rect x={shown.from} y={PAD.top} width={shown.to - shown.from} height={plotHeight} fill={theme.colors.primary.main} opacity={0.25} pointerEvents="none" />}
+        {shown && (
+          <rect
+            x={shown.from}
+            y={PAD.top}
+            width={shown.to - shown.from}
+            height={plotHeight}
+            fill={theme.colors.text.primary}
+            fillOpacity={0.2}
+            stroke={theme.colors.text.primary}
+            strokeWidth={1}
+            pointerEvents="none"
+            data-testid="apm-latency-selection-overlay"
+          />
+        )}
       </svg>
       <div className={styles.legend}>
         <span className={styles.all}>All spans</span>
@@ -133,6 +164,21 @@ export function OperationLatencyDistribution({ distribution, selection, onSelect
   );
 }
 
+/** The container's width, tracked with a ResizeObserver; the chart draws at that width so it fills the card. */
+function useWidth(): [(el: HTMLDivElement | null) => void, number] {
+  const [el, setEl] = useState<HTMLDivElement | null>(null);
+  const [width, setWidth] = useState(DEFAULT_WIDTH);
+  useEffect(() => {
+    if (!el) {
+      return undefined;
+    }
+    const obs = new ResizeObserver(() => el.clientWidth > 0 && setWidth(el.clientWidth));
+    obs.observe(el);
+    return () => obs.disconnect();
+  }, [el]);
+  return [setEl, width];
+}
+
 const getStyles = (theme: GrafanaTheme2) => ({
   wrap: css`
     display: flex;
@@ -142,7 +188,6 @@ const getStyles = (theme: GrafanaTheme2) => ({
   svg: css`
     width: 100%;
     height: auto;
-    max-height: 200px;
     cursor: crosshair;
     touch-action: none;
     user-select: none;

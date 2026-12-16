@@ -46,3 +46,9 @@ SQL impact: new read-only queries on `otel.otel_metrics_histogram`, `otel.otel_m
 - "Recovered" instances: Grafana's rules API only lists active instances; the filter shows an empty list for it until a state-history source is added.
 - Error count by exception type / transaction name (grouped per service only).
 - Rules are listed from the provisioning API: a viewer without alerting read permission sees the API error on the tab.
+
+## Fix round (manual QA, 2026-12-16)
+- Alerts tab Status filter in the URL (`astatus`, absent = active).
+- Esc inside an open dropdown of the rule flyout closes the dropdown only (`keepFlyoutOpen`).
+- Flyout: Service / Environment are plain read-only text (not disabled inputs); Type / Name use placeholders instead of descriptions so the row aligns.
+- Services inventory sort / page in the URL (`sortField`, `sortDirection`, `page`, `pageSize`, same keys and pager as the traces list; `servicesTable.ts`).

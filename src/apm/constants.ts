@@ -111,6 +111,8 @@ export const APM_URL = {
   /** Traces list: 0-based page (absent = first) and rows per page (absent = 25). */
   page: 'page',
   pageSize: 'pageSize',
+  /** Service Alerts tab: status filter active (default, absent) | all | recovered. */
+  alertStatus: 'astatus',
   /** Metrics tab (APM-MET-02): selected instances, comma separated (at most 20). */
   instances: 'inst',
   /** Metrics tab: split = one series per instance instead of the aggregate. */
