@@ -38,7 +38,7 @@ Reading `SpanAttributes` of 1.5 M exit spans costs about 4 s; a rollup (`otel_de
 | --- | --- |
 | jest `src/apm/__tests__/dependencies.test.ts` (contracts SQL + map, impact, collapse, distribution, KQL hand-off) | pass |
 | e2e `tests/features/apm-deps.spec.ts` | not run (coordinator) |
-| Browser check with screenshots (`C:\Users\Ariel\co-wt\apm-deps-shots\`) | see report |
+| Browser check with screenshots (`C:\Users\Ariel\co-wt\apm-deps-shots\`) pass (inventory, detail, operations, operation, service tab) |
 
 ## Deferred
 - Sort, page and page size in the URL (`sortField`, `page`): the tables sort client-side, not URL-bound.
