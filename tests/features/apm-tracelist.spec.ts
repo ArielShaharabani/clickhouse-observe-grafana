@@ -17,7 +17,7 @@ test('lists root transactions with a runtime icon and impact descending by defau
 
 test('sorting by Traces per minute is kept in the URL', async ({ page }) => {
   await page.goto(TRACES);
-  await page.getByRole('columnheader', { name: /Traces per minute/ }).getByRole('button').click();
+  await page.getByRole('button', { name: 'Sort column Traces per minute' }).click();
   await expect(page).toHaveURL(/sortField=transactionsPerMinute/);
   await expect(page).toHaveURL(/sortDirection=(asc|desc)/);
 });
@@ -25,7 +25,7 @@ test('sorting by Traces per minute is kept in the URL', async ({ page }) => {
 test('page size and page are kept in the URL', async ({ page }) => {
   await page.goto(`${TRACES}&pageSize=10`);
   await expect(page.getByTestId('apm-traces-pager')).toBeVisible();
-  await page.getByRole('button', { name: /^2$/ }).click();
+  await page.getByTestId('apm-traces-pager').getByText('2', { exact: true }).click();
   await expect(page).toHaveURL(/page=1/);
 });
 

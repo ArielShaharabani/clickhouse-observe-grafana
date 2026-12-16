@@ -9,7 +9,9 @@ import { buildAppPageUrl } from '../state/sharedSearch';
 import { ColumnType, SelectedColumn } from '../types';
 import { ApmScope } from './handoff';
 
-const EXPLORE_COLUMNS: Array<{ id: string; expr: string; name: string; type: ColumnType }> = [
+type ColumnSpec = { id: string; expr: string; name: string; type: ColumnType };
+
+const EXPLORE_COLUMNS: ColumnSpec[] = [
   { id: 'SpanName', expr: 'SpanName', name: 'Span name', type: 'string' },
   { id: 'SpanKind', expr: 'SpanKind', name: 'Kind', type: 'exact' },
   { id: 'Duration', expr: 'Duration', name: 'Duration', type: 'number' },
@@ -27,12 +29,17 @@ export function exploreTracesUrl(scope: ApmScope, root?: { service: string; name
     filters,
     timeRange: scope.timeRange,
     viewId: scope.view.id,
-    columns: exploreColumns(),
+    columns: exploreColumns(scope.view.columns),
   });
 }
 
-export function exploreColumns(): SelectedColumn[] {
-  return EXPLORE_COLUMNS.map((c) => ({
+/** Time and service first (the view's own columns), then the span columns. */
+export function exploreColumns(view: { timestamp: string; serviceName: string }): SelectedColumn[] {
+  const lead: ColumnSpec[] = [
+    { id: 'timestamp', expr: view.timestamp, name: 'Time', type: 'time' },
+    { id: 'serviceName', expr: view.serviceName, name: 'Service', type: 'exact' },
+  ];
+  return [...lead, ...EXPLORE_COLUMNS].filter((c) => c.expr).map((c) => ({
     id: c.id,
     key: makeColumnKey(c.id),
     sqlExpr: c.expr,

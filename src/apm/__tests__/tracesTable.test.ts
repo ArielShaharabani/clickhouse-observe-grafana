@@ -57,6 +57,6 @@ describe('traces table state', () => {
   });
 
   it('opens Discover with the explorer columns', () => {
-    expect(exploreColumns().map((c) => c.sqlExpr)).toEqual(['SpanName', 'SpanKind', 'Duration', 'StatusCode']);
+    expect(exploreColumns({ timestamp: 'Timestamp', serviceName: 'ServiceName' }).map((c) => c.sqlExpr)).toEqual(['Timestamp', 'ServiceName', 'SpanName', 'SpanKind', 'Duration', 'StatusCode']);
   });
 });
