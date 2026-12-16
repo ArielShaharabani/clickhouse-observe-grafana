@@ -102,8 +102,8 @@ describe('buildWaterfall', () => {
     const w = buildWaterfall(
       [item('r', '', 0, 1000), item('c', 'r', 100, 100)],
       [
-        { spanId: 'c', timestampUs: T0 + 150, type: 'E', message: 'm', stack: '' },
-        { spanId: 'zz', timestampUs: T0 + 150, type: 'E', message: 'm', stack: '' },
+        { spanId: 'c', timestampUs: T0 + 150, type: 'E', message: 'm', stack: '', fromStatus: false },
+        { spanId: 'zz', timestampUs: T0 + 150, type: 'E', message: 'm', stack: '', fromStatus: false },
       ]
     );
     expect(w.marks).toEqual([expect.objectContaining({ spanId: 'c', at: 150 })]);
@@ -161,6 +161,21 @@ describe('criticalPath', () => {
     expect(path.has('a')).toBe(false);
   });
 
+  it('keeps children that end after the root (real intervals, not the parent window)', () => {
+    const w = buildWaterfall([
+      item('r', '', 0, 100_000),
+      item('a', 'r', 10_000, 20_000),
+      item('late', 'r', 50_000, 100_000),
+      item('deep', 'late', 120_000, 60_000),
+    ]);
+    const path = criticalPath(w.rows);
+    expect(path.has('late')).toBe(true);
+    expect(path.has('deep')).toBe(true);
+    expect(path.has('a')).toBe(true);
+    const deep = path.get('deep')!.find((s) => s.self)!;
+    expect(deep.offset + deep.duration).toBe(180_000);
+  });
+
   it('a leaf root is all self time', () => {
     const w = buildWaterfall([item('r', '', 0, 500)]);
     expect(
@@ -214,12 +229,19 @@ describe('contracts', () => {
       timestampUs: 5,
     });
   });
-  it('errors read exception events', () => {
+  it('errors read exception events and error-status spans without one', () => {
     const q = traceErrorsQuery(input)!;
     expect(q.sql).toContain('ARRAY JOIN Events.Timestamp');
     expect(q.sql).toContain("evName = 'exception'");
-    expect(q.map([{ spanId: 's', timestampUs: 1, type: 'E', message: 'm', stack: 'st' }])).toEqual([
-      { spanId: 's', timestampUs: 1, type: 'E', message: 'm', stack: 'st' },
+    expect(q.sql).toContain("StatusCode = 'Error' AND NOT has(Events.Name, 'exception')");
+    expect(
+      q.map([
+        { spanId: 's', timestampUs: 1, type: 'E', message: 'm', stack: 'st', fromStatus: 0 },
+        { spanId: 't', timestampUs: 2, type: '', message: 'boom', stack: '', fromStatus: 1 },
+      ])
+    ).toEqual([
+      { spanId: 's', timestampUs: 1, type: 'E', message: 'm', stack: 'st', fromStatus: false },
+      { spanId: 't', timestampUs: 2, type: '', message: 'boom', stack: '', fromStatus: true },
     ]);
   });
   it('detail zips attribute maps, links and the incoming count', () => {
@@ -287,7 +309,8 @@ describe('span flyout text', () => {
     expect(errorMessageToShow({ message: 'boom', stack: 'Error: boom\n  at x' })).toBe('');
     expect(errorMessageToShow({ message: 'boom', stack: 'at x' })).toBe('boom');
     expect(showStatusMessage('boom', [{ message: 'boom' }])).toBe(false);
-    expect(showStatusMessage('boom', [{ message: 'other' }])).toBe(true);
+    expect(showStatusMessage('boom', [{ message: 'other' }])).toBe(false);
+    expect(showStatusMessage('boom', [])).toBe(true);
     expect(showStatusMessage('', [])).toBe(false);
   });
 });

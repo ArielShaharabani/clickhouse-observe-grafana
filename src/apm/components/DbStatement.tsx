@@ -11,6 +11,7 @@ import { css, cx } from '@emotion/css';
 import { GrafanaTheme2 } from '@grafana/data';
 import { IconButton, Switch, useStyles2 } from '@grafana/ui';
 import { formatSql, highlight, normalizeStatement, Token, TokenType } from '../dbStatement/format';
+import { isCommandSystem } from '../sql/dbStatement';
 
 interface Props {
   statement: string;
@@ -22,6 +23,8 @@ interface Props {
   normalized?: boolean;
   /** Hide the normalised toggle (the statement is already normalised). */
   hideToggle?: boolean;
+  /** The span's db.system: a command system (redis ...) is never formatted or normalised as SQL. */
+  system?: string;
   maxHeight?: number;
 }
 
@@ -35,14 +38,16 @@ export function DbStatement({
   maxChars = DEFAULT_MAX_CHARS,
   normalized = false,
   hideToggle,
+  system,
   maxHeight = DEFAULT_MAX_HEIGHT,
 }: Props) {
   const styles = useStyles2(getStyles);
+  const command = system !== undefined && isCommandSystem(system);
   const [norm, setNorm] = useState(normalized);
   const [copied, setCopied] = useState(false);
-  const shown = useMemo(() => (norm ? normalizeStatement(statement) : statement), [norm, statement]);
-  const text = useMemo(() => (compact ? oneLine(shown, maxChars) : formatSql(shown)), [compact, shown, maxChars]);
-  const tokens = useMemo(() => highlight(text), [text]);
+  const shown = useMemo(() => (norm ? normalizeStatement(statement, command) : statement), [norm, statement, command]);
+  const text = useMemo(() => (compact ? oneLine(shown, maxChars) : formatSql(shown, command)), [compact, shown, maxChars, command]);
+  const tokens = useMemo(() => highlight(text, command), [text, command]);
 
   if (compact) {
     return (
