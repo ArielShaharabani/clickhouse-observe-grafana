@@ -54,7 +54,7 @@ export function DbStatement({
 
   if (compact) {
     return (
-      <code className={cx(styles.code, styles.compact)} title={statement} data-testid="apm-db-statement">
+      <code className={cx(styles.code, styles.compact)} data-testid="apm-db-statement">
         <Tokens tokens={tokens} />
       </code>
     );
