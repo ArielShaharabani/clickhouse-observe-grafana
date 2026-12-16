@@ -1,6 +1,6 @@
 /**
  * Service map (feature 10; behaviour-dependencies-map.md DEPMAP-07..09, behaviour-licensed.md LIC-01..05):
- * Grafana's Node graph on the service graph edges. Click a node for its menu: details (service
+ * a React Flow canvas on the service graph edges. Click a node or edge for its popover: details (service
  * overview / dependency), Discover, focus. `focus` + `hops` in the URL give the service-scoped map.
  */
 import React, { useMemo, useState } from 'react';
@@ -10,6 +10,7 @@ import { Button, Combobox, Input, useStyles2 } from '@grafana/ui';
 import { useApm } from '../ApmContext';
 import { DEFAULT_HOPS, ServiceMapGraph } from '../components/ServiceMapGraph';
 import { APM_URL } from '../constants';
+import { directionOf, LAYOUT_VERTICAL, LayoutToggle } from '../serviceMap/flow/controls/LayoutToggle';
 import { ServiceGraph } from '../serviceMap/graph';
 
 const MAX_HOPS = 10;
@@ -19,6 +20,7 @@ export function ServiceMapPage() {
   const { search } = useApm();
   const focus = search.get(APM_URL.mapFocus);
   const hops = hopsOf(search.get(APM_URL.mapHops));
+  const direction = directionOf(search.get(APM_URL.mapLayout));
   const [graph, setGraph] = useState<ServiceGraph>({ nodes: [], edges: [] });
   const options = useMemo(
     () => graph.nodes.map((n) => ({ value: n.name, label: n.name, description: n.kind })).sort((a, b) => a.label.localeCompare(b.label)),
@@ -63,8 +65,12 @@ export function ServiceMapPage() {
             </Button>
           </>
         )}
+        <LayoutToggle
+          value={direction}
+          onChange={(d) => search.setApm({ [APM_URL.mapLayout]: d === 'TB' ? LAYOUT_VERTICAL : undefined })}
+        />
       </div>
-      <ServiceMapGraph focus={focus} hops={hops} onGraph={setGraph} />
+      <ServiceMapGraph focus={focus} hops={hops} direction={direction} onGraph={setGraph} />
     </div>
   );
 }
