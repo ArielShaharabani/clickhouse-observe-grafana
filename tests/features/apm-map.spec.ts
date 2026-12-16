@@ -5,7 +5,9 @@ import { test } from '../fixtures';
 // URL. Needs the APM lab datasource and the shared APM data views (see apm-container.sh).
 
 const APP = '/a/poortuna-clickhouse-observe-app';
-const MAP = `${APP}/apm/service-map?ds=shared_apm_traces`;
+test.skip(!process.env.APM_LAB, 'needs the OpenTelemetry lab (APM_LAB=1)');
+
+const MAP = `${APP}/apm/service-map?ds=shared_apm_traces&from=now-1h&to=now`;
 
 test('draws the whole map and its source note', async ({ page }) => {
   await page.goto(MAP);

@@ -5,10 +5,14 @@ import { test } from '../fixtures';
 // Needs the OpenTelemetry lab data (docs/dev/pending/APM-INSTANCES.md); not run by the agent.
 
 const APM = '/a/poortuna-clickhouse-observe-app/apm';
+/** Lab data source and a live range (the plugin's default range is the fixture week, no lab data). */
+const LAB = 'ds=shared_apm_traces&from=now-1h&to=now';
+
+test.skip(!process.env.APM_LAB, 'needs the OpenTelemetry lab (APM_LAB=1)');
 
 test.describe('APM instances', () => {
   test('overview lists the instances with a bubble chart and expandable details', async ({ page }) => {
-    await page.goto(`${APM}/services/ad/overview`);
+    await page.goto(`${APM}/services/ad/overview?${LAB}`);
     const panel = page.getByTestId('apm-instances');
     await expect(panel).toBeVisible();
     await expect(panel.getByRole('heading', { name: 'Instances latency distribution' })).toBeVisible();
@@ -19,7 +23,7 @@ test.describe('APM instances', () => {
   });
 
   test('Filter overview by instance adds a filter pill', async ({ page }) => {
-    await page.goto(`${APM}/services/ad/overview`);
+    await page.goto(`${APM}/services/ad/overview?${LAB}`);
     await page.getByTestId('apm-instances-table').getByRole('button', { name: 'Filter overview by instance' }).first().click();
     await expect(page).toHaveURL(/filters=/);
   });
@@ -27,7 +31,7 @@ test.describe('APM instances', () => {
 
 test.describe('APM deployment markers', () => {
   test('a single version draws no markers', async ({ page }) => {
-    await page.goto(`${APM}/services/ad/overview`);
+    await page.goto(`${APM}/services/ad/overview?${LAB}`);
     await expect(page.getByTestId('apm-chart-latency')).toBeVisible();
     await expect(page.getByTestId('lens-annotation')).toHaveCount(0);
   });

@@ -52,6 +52,7 @@ test.describe('APM transactions', () => {
     await page.goto(`${APP}/services/${SERVICE}/transactions/view?${QS}&type=request&txn=GET`);
     const chart = page.getByRole('img', { name: 'Latency distribution histogram' });
     await expect(chart).toBeVisible();
+    await chart.scrollIntoViewIfNeeded();
     const box = (await chart.boundingBox())!;
     await page.mouse.move(box.x + box.width * 0.3, box.y + 60);
     await page.mouse.down();

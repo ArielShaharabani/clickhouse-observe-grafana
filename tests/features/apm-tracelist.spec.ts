@@ -40,7 +40,7 @@ test('a query that matches nothing, or does not parse, shows the empty state', a
 
 test('Explore traces opens Discover with the span columns', async ({ page }) => {
   await page.goto(TRACES);
-  await page.getByRole('button', { name: 'Explore traces' }).click();
+  await page.getByRole('button', { name: 'Explore traces', exact: true }).click();
   await expect(page).toHaveURL(/\/logs\?/);
   await expect(page).toHaveURL(/cols=/);
 });

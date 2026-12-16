@@ -11,6 +11,13 @@ const ALERTS = `${APP}/apm/services/payment/alerts?ds=shared_apm_traces&from=now
 const RULE_NAME = 'e2e latency payment';
 
 test.describe('APM alerts', () => {
+  // A failed run stops before its own clean-up: delete rules left behind by earlier runs.
+  test.beforeEach(async ({ page }) => {
+    const rules: Array<{ uid: string; title: string }> = await (await page.request.get('/api/v1/provisioning/alert-rules')).json();
+    for (const r of rules.filter((x) => x.title === RULE_NAME)) {
+      await page.request.delete(`/api/v1/provisioning/alert-rules/${r.uid}`);
+    }
+  });
   test('creates a latency rule from the Alerts menu and lists it on the Alerts tab', async ({ page }) => {
     await page.goto(OVERVIEW);
     await page.getByTestId('apm-alerts-menu').click();
@@ -34,7 +41,7 @@ test.describe('APM alerts', () => {
 
     // clean up: delete the rule again
     await page.getByRole('button', { name: 'Delete rule' }).first().click();
-    await expect(page.getByTestId('apm-rules-table')).not.toContainText(RULE_NAME);
+    await expect(page.getByText('No alert rules for this service yet', { exact: false })).toBeVisible();
   });
 
   test('shows the empty state when no alert is active', async ({ page }) => {
