@@ -3,6 +3,7 @@ import { TimeRange } from '@grafana/data';
 import { DataView, FilterPill } from '../../types';
 import { prefixRoute } from '../../utils/utils.routing';
 import { APM_ROUTE, APM_URL, RAW_KIND } from '../constants';
+import { dependencyKql } from '../dependencyHandoff';
 import { discoverSpansUrl } from '../handoff';
 import { MapLinks } from './flow/model';
 import { GraphEdge, GraphNode, ServiceGraph } from './graph';
@@ -24,9 +25,15 @@ export function nodeUrls(graph: ServiceGraph, ctx: UrlContext): (node: GraphNode
   });
 }
 
-/** An edge: the client spans of the calling service, the spans that made the calls the edge draws. */
+/**
+ * An edge: the exit spans of the calling service that name the edge's target (the destination
+ * attributes the map derives it from: server address, peer service, db / messaging system...).
+ * A two-way edge covers both directions.
+ */
 export function edgeDiscoverUrl(edge: GraphEdge, graph: ServiceGraph, ctx: UrlContext): string {
-  return clientSpansUrl([nameOf(graph, edge.source)], ctx);
+  const forward = callsKql(nameOf(graph, edge.source), targetNames(graph, edge.target));
+  const reverse = edge.bidirectional ? callsKql(nameOf(graph, edge.target), [nameOf(graph, edge.source)]) : '';
+  return queryUrl(reverse ? `(${forward}) or (${reverse})` : forward, ctx);
 }
 
 export function serviceUrl(service: string, search: string): string {
@@ -69,8 +76,26 @@ function discoverUrl(node: GraphNode, graph: ServiceGraph, ctx: UrlContext): str
 }
 
 function clientSpansUrl(callers: string[], ctx: UrlContext): string {
-  const names = callers.map((c) => `"${c.replace(/[\\"]/g, '\\$&')}"`).join(' or ');
-  const kql = `ServiceName:(${names}) and SpanKind:${RAW_KIND.client}`;
+  return queryUrl(`ServiceName:(${quoted(callers)}) and SpanKind:${RAW_KIND.client}`, ctx);
+}
+
+/** The exit spans `caller` made to any of `targets`. */
+function callsKql(caller: string, targets: string[]): string {
+  const to = targets.map((t) => `(${dependencyKql(t)})`).join(' or ');
+  return `ServiceName:(${quoted([caller])}) and (${to})`;
+}
+
+/** A group node stands for several dependencies: its members are the targets. */
+function targetNames(graph: ServiceGraph, id: string): string[] {
+  const node = graph.nodes.find((n) => n.id === id);
+  return node?.kind === 'group' && node.members?.length ? node.members : [node?.name ?? id];
+}
+
+function quoted(names: string[]): string {
+  return names.map((c) => `"${c.replace(/[\\"]/g, '\\$&')}"`).join(' or ');
+}
+
+function queryUrl(kql: string, ctx: UrlContext): string {
   const query = ctx.query.trim();
   return discoverSpansUrl({
     view: ctx.view,

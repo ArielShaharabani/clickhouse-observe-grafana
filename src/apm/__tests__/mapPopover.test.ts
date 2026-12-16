@@ -38,4 +38,30 @@ describe('popover urls', () => {
     const url = decodeURIComponent(edgeDiscoverUrl(graph.edges[0], graph, ctx));
     expect(url).toContain('ServiceName:("cart")');
   });
+  it('filters an edge to the exit spans that name its target', () => {
+    const calls = {
+      nodes: [node({ id: 'frontend', name: 'frontend' }), node({ id: 'cart', name: 'cart' })],
+      edges: [{ id: 'frontend~cart', source: 'frontend', target: 'cart', calls: 1, failed: 0, latencyMs: 1 }],
+    };
+    const url = decodeURIComponent(edgeDiscoverUrl(calls.edges[0], calls, ctx));
+    expect(url).toContain('ServiceName:("frontend")');
+    expect(url).toContain('SpanAttributes.server.address:"cart"');
+    expect(url).toContain('SpanAttributes.peer.service:"cart"');
+  });
+  it('covers every member of a group target and both directions of a two-way edge', () => {
+    const grouped = {
+      nodes: [node({ id: 'a', name: 'a' }), node({ id: 'g', name: '2 resources', kind: 'group', members: ['x', 'y'] })],
+      edges: [{ id: 'a~g', source: 'a', target: 'g', calls: 1, failed: 0, latencyMs: 1 }],
+    };
+    const url = decodeURIComponent(edgeDiscoverUrl(grouped.edges[0], grouped, ctx));
+    expect(url).toContain('SpanAttributes.server.address:"x"');
+    expect(url).toContain('SpanAttributes.server.address:"y"');
+    const two = {
+      nodes: [node({ id: 'a', name: 'a' }), node({ id: 'b', name: 'b' })],
+      edges: [{ id: 'a~b', source: 'a', target: 'b', calls: 1, failed: 0, latencyMs: 1, bidirectional: true }],
+    };
+    const both = decodeURIComponent(edgeDiscoverUrl(two.edges[0], two, ctx));
+    expect(both).toContain('ServiceName:("a")');
+    expect(both).toContain('ServiceName:("b")');
+  });
 });
