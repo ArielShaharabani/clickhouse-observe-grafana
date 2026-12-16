@@ -32,9 +32,9 @@ const DEFAULT_HEIGHT = 420;
 export function TraceLogs({ traceId, start, end, spanId, height = DEFAULT_HEIGHT }: TraceLogsProps) {
   const styles = useStyles2(getStyles);
   const { refreshNonce } = useApm();
-  const { view } = useLogsScope();
+  const { view, roles } = useLogsScope();
   const range = traceLogsRange(start, end);
-  const logs = useContract(view ? traceLogsQuery(view, traceId, spanId) : null, view?.datasourceUid ?? '', range, refreshNonce);
+  const logs = useContract(view ? traceLogsQuery(view, traceId, spanId, roles) : null, view?.datasourceUid ?? '', range, refreshNonce);
   if (!view) {
     return null;
   }
@@ -49,7 +49,7 @@ export function TraceLogs({ traceId, start, end, spanId, height = DEFAULT_HEIGHT
     <div className={styles.wrap} data-testid="apm-trace-logs">
       <div className={styles.header}>
         <span className={styles.count}>{logs.data ? `${logs.data.length} log${logs.data.length === 1 ? '' : 's'}` : ''}</span>
-        <Button size="sm" variant="secondary" icon="compass" onClick={() => locationService.push(traceLogsDiscoverUrl(view, traceId, start, end, spanId))}>
+        <Button size="sm" variant="secondary" icon="compass" onClick={() => locationService.push(traceLogsDiscoverUrl(view, traceId, start, end, spanId, roles.spanId))}>
           Trace logs in Discover
         </Button>
       </div>
@@ -70,10 +70,10 @@ export function traceLogsRange(start: number, end: number) {
 }
 
 /** Discover on the logs view, pills on the trace (and span) id, padded trace window (APM-LOGS-06). */
-export function traceLogsDiscoverUrl(view: DataView, traceId: string, start: number, end: number, spanId?: string): string {
+export function traceLogsDiscoverUrl(view: DataView, traceId: string, start: number, end: number, spanId?: string, spanIdColumn = LOG_SPAN_ID): string {
   const filters = [makeFilter(view.columns.traceId, traceId, '=')];
   if (spanId) {
-    filters.push(makeFilter(LOG_SPAN_ID, spanId, '='));
+    filters.push(makeFilter(spanIdColumn, spanId, '='));
   }
   return buildAppPageUrl('logs', { search: '', filters, timeRange: traceLogsRange(start, end), viewId: view.id, columns: [] });
 }

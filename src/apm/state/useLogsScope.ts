@@ -9,13 +9,14 @@ import { buildFilterConditions, buildSearchClause } from '../../sql/queryBuilder
 import { DataView } from '../../types';
 import { useApm } from '../ApmContext';
 import { environmentCondition } from '../contracts/environments';
-import { sharedWithLogs } from '../contracts/logs';
-import { resolveApmSettings, useApmSettings } from '../settings';
+import { LogRoles, sharedWithLogs } from '../contracts/logs';
+import { logRolesOf, resolveApmSettings, useApmSettings } from '../settings';
 
 export interface LogsScopeState {
   /** Null = no logs data view: logs features are hidden (APM-LOGS-01). */
   view: DataView | null;
   conditions: string[];
+  roles: LogRoles;
   /** The search did not compile for the logs view (shown as a note; the search is then not applied). */
   searchError: string | null;
   /** Pills left out because their field is not on the logs table. */
@@ -26,12 +27,13 @@ export function useLogsScope(): LogsScopeState {
   const { views } = useContext(DataViewContext);
   const settings = useApmSettings();
   const { search } = useApm();
+  const roles = useMemo(() => logRolesOf(settings), [settings]);
   const view = useMemo(() => resolveApmSettings(settings, views).logsView, [settings, views]);
   return useMemo(() => {
     if (!view) {
-      return { view: null, conditions: [], searchError: null, droppedPills: 0 };
+      return { view: null, roles, conditions: [], searchError: null, droppedPills: 0 };
     }
-    const pills = search.filters.filter((f) => sharedWithLogs(f.field, view));
+    const pills = search.filters.filter((f) => sharedWithLogs(f.field, view, roles));
     const conditions = buildFilterConditions(pills, view);
     let searchError: string | null = null;
     if (search.search.trim()) {
@@ -44,9 +46,10 @@ export function useLogsScope(): LogsScopeState {
     const env = environmentCondition(search.environment);
     return {
       view,
+      roles,
       conditions: env ? [...conditions, env] : conditions,
       searchError,
       droppedPills: search.filters.length - pills.length,
     };
-  }, [view, search.filters, search.search, search.environment]);
+  }, [view, roles, search.filters, search.search, search.environment]);
 }

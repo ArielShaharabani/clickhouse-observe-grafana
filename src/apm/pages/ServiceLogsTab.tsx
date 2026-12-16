@@ -58,7 +58,7 @@ export function ServiceLogsTab({ service }: { service: string }) {
   const mode: LogsMode = search.get(APM_URL.logMode) === 'patterns' ? 'patterns' : 'events';
   const { timeRange } = search;
   const bucket = bucketSeconds(rangeSecondsOf(timeRange), CHART_BUCKETS);
-  const scope: LogsScope | null = logs.view ? { view: logs.view, conditions: logs.conditions, service } : null;
+  const scope: LogsScope | null = logs.view ? { view: logs.view, conditions: logs.conditions, service, roles: logs.roles } : null;
   const uid = logs.view?.datasourceUid ?? config.datasourceUid;
 
   const volume = useContract(scope ? logVolumeQuery(scope, bucket) : null, uid, timeRange, refreshNonce);

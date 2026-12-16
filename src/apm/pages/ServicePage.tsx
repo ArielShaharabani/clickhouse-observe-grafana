@@ -18,6 +18,7 @@ import { PendingPage } from './PendingPage';
 import { ErrorGroupPage } from './ErrorGroupPage';
 import { ErrorsTab } from './ErrorsTab';
 import { ServiceDependenciesTab } from './ServiceDependenciesTab';
+import { useLogsScope } from '../state/useLogsScope';
 import { ServiceLogsTab } from './ServiceLogsTab';
 import { ServiceOverview } from './ServiceOverview';
 import { TransactionPage } from './TransactionPage';
@@ -45,6 +46,7 @@ export function ServicePage() {
   const location = useLocation();
   const navigate = useNavigate();
   const { config, database, search, refreshNonce } = useApm();
+  const logs = useLogsScope();
   const types = useContract(
     transactionTypesQuery({ database, tracesTable: config.logsTable, service }),
     config.datasourceUid,
@@ -87,7 +89,7 @@ export function ServicePage() {
         </div>
       </div>
       <TabsBar>
-        {SERVICE_TABS.map((t) => (
+        {SERVICE_TABS.filter((t) => t.id !== 'logs' || logs.view).map((t) => (
           <Tab
             key={t.id}
             label={t.label}

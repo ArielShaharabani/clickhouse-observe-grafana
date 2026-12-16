@@ -13,6 +13,19 @@ import { toMillis } from './rows';
 
 export const LOG_SEVERITY_NUMBER = 'SeverityNumber';
 export const LOG_SPAN_ID = 'SpanId';
+const WHERE_JOIN = '\n  AND ';
+/** Log attribute that marks an exception record (OTel semantic conventions). */
+export const LOG_EXCEPTION_TYPE = "LogAttributes['exception.type']";
+export const LOG_EXCEPTION_MESSAGE = "LogAttributes['exception.message']";
+/** Error log groups listed (the Errors tab pages through them). */
+export const LOG_ERROR_GROUPS_LIMIT = 100;
+
+/** Columns the logs data view maps beyond the shared roles (APM-LOGS-01); defaults = the OTel exporter's. */
+export interface LogRoles {
+  spanId: string;
+  severityNumber: string;
+}
+export const DEFAULT_LOG_ROLES: LogRoles = { spanId: LOG_SPAN_ID, severityNumber: LOG_SEVERITY_NUMBER };
 /** OTel "ERROR" and above (APM-LOGS-01 default threshold). */
 export const LOG_ERROR_SEVERITY = 17;
 /** Log events shown in the Logs tab (newest first); Discover has the rest. */
@@ -33,6 +46,7 @@ export interface LogsScope {
   /** Extra WHERE conditions (search, pills, environment) compiled for the logs view. */
   conditions: string[];
   service?: string;
+  roles?: LogRoles;
 }
 
 export interface LogEvent {
@@ -75,8 +89,8 @@ export function logEventsQuery(scope: LogsScope): ContractQuery<LogEvent[]> {
   return {
     id: 'DC-LOGS-EVENTS',
     source: 'raw',
-    sql: `SELECT ${col(c.timestamp)} AS t, ${levelSql(scope.view)} AS level, ${text(c.severity)} AS severityText,
-    ${col(c.body)} AS body, ${text(c.serviceName)} AS service, ${text(c.traceId)} AS traceId, ${quoteIdentifier(LOG_SPAN_ID)} AS spanId
+    sql: `SELECT ${col(c.timestamp)} AS t, ${levelSql(scope.view, scope.roles)} AS level, ${text(c.severity)} AS severityText,
+    ${col(c.body)} AS body, ${text(c.serviceName)} AS service, ${text(c.traceId)} AS traceId, ${quoteIdentifier(roleOf(scope.roles).spanId)} AS spanId
 FROM ${table(scope.view)}
 WHERE ${where(scope).join('\n  AND ')}
 ORDER BY t DESC
@@ -100,7 +114,7 @@ export function logVolumeQuery(scope: LogsScope, bucketSeconds: number): Contrac
     id: 'DC-LOGS-VOLUME',
     source: 'raw',
     sql: `SELECT toStartOfInterval(${col(scope.view.columns.timestamp)}, INTERVAL ${Math.round(bucketSeconds)} SECOND) AS bucket,
-    ${levelSql(scope.view)} AS level, count() AS n
+    ${levelSql(scope.view, scope.roles)} AS level, count() AS n
 FROM ${table(scope.view)}
 WHERE ${where(scope).join('\n  AND ')}
 GROUP BY bucket, level
@@ -130,11 +144,11 @@ GROUP BY pattern, b`,
 }
 
 /** APM-LOGS-07 / 09: one trace's log count, error count, services and logs per span. */
-export function traceLogCountsQuery(view: SourceConfig, traceId: string): ContractQuery<TraceLogCounts> {
+export function traceLogCountsQuery(view: SourceConfig, traceId: string, roles?: LogRoles): ContractQuery<TraceLogCounts> {
   return {
     id: 'DC-LOGS-TRACE-COUNTS',
     source: 'raw',
-    sql: `SELECT ${quoteIdentifier(LOG_SPAN_ID)} AS spanId, count() AS n, countIf(${quoteIdentifier(LOG_SEVERITY_NUMBER)} >= ${LOG_ERROR_SEVERITY}) AS errors,
+    sql: `SELECT ${quoteIdentifier(roleOf(roles).spanId)} AS spanId, count() AS n, countIf(${errorSql(view, roles)}) AS errors,
     groupUniqArray(${text(view.columns.serviceName)}) AS services
 FROM ${table(view)}
 WHERE ${traceWhere(view, traceId).join('\n  AND ')}
@@ -157,17 +171,17 @@ GROUP BY spanId`,
 }
 
 /** APM-LOGS-05: one trace's logs, oldest first (reads top-down like the waterfall). */
-export function traceLogsQuery(view: SourceConfig, traceId: string, spanId?: string): ContractQuery<LogEvent[]> {
+export function traceLogsQuery(view: SourceConfig, traceId: string, spanId?: string, roles?: LogRoles): ContractQuery<LogEvent[]> {
   const c = view.columns;
   const conditions = traceWhere(view, traceId);
   if (spanId) {
-    conditions.push(`${quoteIdentifier(LOG_SPAN_ID)} = ${quoteString(spanId)}`);
+    conditions.push(`${quoteIdentifier(roleOf(roles).spanId)} = ${quoteString(spanId)}`);
   }
   return {
     id: 'DC-LOGS-TRACE',
     source: 'raw',
-    sql: `SELECT ${col(c.timestamp)} AS t, ${levelSql(view)} AS level, ${text(c.severity)} AS severityText,
-    ${col(c.body)} AS body, ${text(c.serviceName)} AS service, ${text(c.traceId)} AS traceId, ${quoteIdentifier(LOG_SPAN_ID)} AS spanId
+    sql: `SELECT ${col(c.timestamp)} AS t, ${levelSql(view, roles)} AS level, ${text(c.severity)} AS severityText,
+    ${col(c.body)} AS body, ${text(c.serviceName)} AS service, ${text(c.traceId)} AS traceId, ${quoteIdentifier(roleOf(roles).spanId)} AS spanId
 FROM ${table(view)}
 WHERE ${conditions.join('\n  AND ')}
 ORDER BY t
@@ -177,8 +191,8 @@ LIMIT ${LOG_EVENTS_LIMIT}`,
 }
 
 /** The normalised level (APM-LOGS-08): severity-number ranges, the text only when the number is 0. */
-export function levelSql(view: SourceConfig): string {
-  const num = quoteIdentifier(LOG_SEVERITY_NUMBER);
+export function levelSql(view: SourceConfig, roles?: LogRoles): string {
+  const num = quoteIdentifier(roleOf(roles).severityNumber);
   const txt = `lower(${text(view.columns.severity)})`;
   return `multiIf(${num} >= 21, 'fatal', ${num} >= 17, 'error', ${num} >= 13, 'warn', ${num} >= 9, 'info', ${num} >= 5, 'debug', ${num} >= 1, 'trace',
     ${txt} IN ('fatal', 'emergency', 'alert'), 'fatal', ${txt} IN ('err', 'error', 'critical', 'crit', 'severe'), 'error',
@@ -228,10 +242,19 @@ export function changeOf(timeline: number[], from: number, stepMs: number): Pick
  * Search pills that also fit the logs table: only resource / service / trace columns are shared
  * with the traces view; span columns (SpanName, Duration...) are dropped, not errored.
  */
-export function sharedWithLogs(field: string, view: SourceConfig): boolean {
+export function sharedWithLogs(field: string, view: SourceConfig, roles?: LogRoles): boolean {
   const root = field.replace(/[`"]/g, '').split(/[[.]/)[0];
   const c = view.columns;
-  return [c.serviceName, c.traceId, 'ResourceAttributes', LOG_SPAN_ID].includes(root);
+  return [c.serviceName, c.traceId, 'ResourceAttributes', roleOf(roles).spanId].includes(root);
+}
+
+/** APM-LOGS-11: an error log = error level (the admin threshold) or an `exception.type` attribute. */
+export function errorSql(view: SourceConfig, roles?: LogRoles): string {
+  return `(${quoteIdentifier(roleOf(roles).severityNumber)} >= ${LOG_ERROR_SEVERITY} OR ${LOG_EXCEPTION_TYPE} != '' OR ${levelSql(view, roles)} IN ('error', 'fatal'))`;
+}
+
+function roleOf(roles?: LogRoles): LogRoles {
+  return roles ?? DEFAULT_LOG_ROLES;
 }
 
 function where(scope: LogsScope): string[] {
@@ -264,4 +287,63 @@ function text(name: string): string {
 
 function table(view: SourceConfig): string {
   return `${quoteIdentifier(view.database)}.${quoteIdentifier(view.logsTable)}`;
+}
+
+export interface ErrorLogGroup {
+  service: string;
+  type: string;
+  message: string;
+  count: number;
+  lastSeen: number;
+  sampleTraceId: string;
+  sampleSpanId: string;
+}
+
+/**
+ * APM-LOGS-11: error logs grouped by service and exception type (type-only key, the message of one
+ * sample); logs of exception-less errors group by the body head. Feeds the Errors tab's log source.
+ */
+export function errorLogGroupsQuery(scope: LogsScope): ContractQuery<ErrorLogGroup[]> {
+  const c = scope.view.columns;
+  const roles = roleOf(scope.roles);
+  const type = `if(${LOG_EXCEPTION_TYPE} != '', ${LOG_EXCEPTION_TYPE}, substring(${col(c.body)}, 1, 80))`;
+  return {
+    id: 'DC-LOGS-ERRORS',
+    source: 'raw',
+    sql: `SELECT ${text(c.serviceName)} AS service, ${type} AS type, any(${LOG_EXCEPTION_MESSAGE}) AS message, count() AS n,
+    max(${col(c.timestamp)}) AS lastSeen, anyIf(${text(c.traceId)}, ${text(c.traceId)} != '') AS traceId, anyIf(${quoteIdentifier(roles.spanId)}, ${text(c.traceId)} != '') AS spanId
+FROM ${table(scope.view)}
+WHERE ${[...where(scope), errorSql(scope.view, scope.roles)].join(WHERE_JOIN)}
+GROUP BY service, type
+ORDER BY n DESC
+LIMIT ${LOG_ERROR_GROUPS_LIMIT}`,
+    map: (rows) =>
+      rows.map((r) => ({
+        service: String(r.service ?? ''),
+        type: String(r.type ?? ''),
+        message: String(r.message ?? ''),
+        count: Number(r.n ?? 0),
+        lastSeen: toMillis(r.lastSeen),
+        sampleTraceId: String(r.traceId ?? ''),
+        sampleSpanId: String(r.spanId ?? ''),
+      })),
+  };
+}
+
+/**
+ * APM-LOGS-11 dedupe: an error log whose trace + span already has an exception span event of the
+ * same type is the same failure; keep only the logs without such a span error. `spanErrors` are
+ * `${traceId}/${spanId}/${type}` keys from the traces side.
+ */
+export function dedupeLogErrors(groups: ErrorLogGroup[], spanErrors: Set<string>): { kept: ErrorLogGroup[]; both: ErrorLogGroup[] } {
+  const kept: ErrorLogGroup[] = [];
+  const both: ErrorLogGroup[] = [];
+  for (const g of groups) {
+    (spanErrors.has(spanErrorKey(g.sampleTraceId, g.sampleSpanId, g.type)) ? both : kept).push(g);
+  }
+  return { kept, both };
+}
+
+export function spanErrorKey(traceId: string, spanId: string, type: string): string {
+  return `${traceId}/${spanId}/${type}`;
 }

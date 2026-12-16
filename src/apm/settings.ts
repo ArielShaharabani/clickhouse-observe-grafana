@@ -9,17 +9,29 @@
 import { createContext, useContext } from 'react';
 import { TRACES_TABLE, LOGS_TABLE } from './constants';
 import { DataView } from '../types';
+import { DEFAULT_LOG_ROLES, LogRoles } from './contracts/logs';
 
 export interface ApmSettings {
   /** Data view on the exporter's traces table. Unset = the first view on a table named otel_traces. */
   tracesViewId?: string;
   /** Data view on the exporter's logs table, for the Logs tab and trace logs. Unset = first otel_logs view. */
   logsViewId?: string;
+  /** Logs column roles beyond the data view's mapping (APM-LOGS-01); unset = the exporter's names. */
+  logsSpanIdColumn?: string;
+  logsSeverityNumberColumn?: string;
 }
 
 export interface ResolvedApmSettings {
   tracesView: DataView | null;
   logsView: DataView | null;
+}
+
+/** The span id and severity number columns of the logs table. */
+export function logRolesOf(settings: ApmSettings): LogRoles {
+  return {
+    spanId: settings.logsSpanIdColumn?.trim() || DEFAULT_LOG_ROLES.spanId,
+    severityNumber: settings.logsSeverityNumberColumn?.trim() || DEFAULT_LOG_ROLES.severityNumber,
+  };
 }
 
 export const ApmSettingsContext = createContext<ApmSettings>({});
