@@ -14,6 +14,8 @@ import { APM_ROUTE, APM_URL } from '../constants';
 import { transactionTypesQuery } from '../contracts/serviceOverview';
 import { useContract } from '../contracts/useContract';
 import { rangeSecondsOf } from '../sql/buckets';
+import { AlertsMenu } from '../alerts/AlertsMenu';
+import { ServiceAlertsTab } from '../alerts/ServiceAlertsTab';
 import { InfrastructureTab } from './InfrastructureTab';
 import { MetricsTab } from './MetricsTab';
 import { ErrorGroupPage } from './ErrorGroupPage';
@@ -33,6 +35,7 @@ const SERVICE_TABS = [
   { id: 'metrics', label: 'Metrics' },
   { id: 'infrastructure', label: 'Infrastructure' },
   { id: 'logs', label: 'Logs' },
+  { id: 'alerts', label: 'Alerts' },
 ] as const;
 
 /** Comparison offsets (Kibana's "Day before" / "Week before"); the exporter keeps 72 h. */
@@ -88,6 +91,7 @@ export function ServicePage() {
             options={COMPARISONS.map((c) => ({ value: c.value, label: c.label }))}
             onChange={(o) => search.setApm({ [APM_URL.comparison]: o.value })}
           />
+          <AlertsMenu service={service} environment={search.environment} transactionType={transactionType} />
         </div>
       </div>
       <TabsBar>
@@ -113,6 +117,7 @@ export function ServicePage() {
         <Route path="metrics" element={<MetricsTab service={service} />} />
         <Route path="infrastructure" element={<InfrastructureTab service={service} />} />
         <Route path="logs" element={<ServiceLogsTab service={service} />} />
+        <Route path="alerts" element={<ServiceAlertsTab service={service} />} />
         <Route path="*" element={<Navigate to={{ pathname: prefixRoute(`${base}/overview`), search: location.search }} replace />} />
       </Routes>
     </div>
