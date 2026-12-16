@@ -86,6 +86,11 @@ export const APM_URL = {
   criticalPath: 'cp',
   /** Transaction detail lower tab: samples (default) | latency | failed (correlations, later phase). */
   detailTab: 'dtab',
+  /** Transaction detail sample card tab: timeline (default) | metadata | logs. */
+  sampleTab: 'stab',
+  /** Latency distribution drag selection, microseconds (Kibana's sampleRangeFrom / sampleRangeTo). */
+  sampleRangeFrom: 'sfrom',
+  sampleRangeTo: 'sto',
   /** Dependencies: the selected dependency (destination) name. */
   dependency: 'dep',
 } as const;
