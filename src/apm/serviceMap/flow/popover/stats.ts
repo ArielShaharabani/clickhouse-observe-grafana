@@ -8,7 +8,9 @@ export const POPOVER_LABEL = {
   latency: 'Latency (avg.)',
   throughput: 'Throughput (avg.)',
   failed: 'Failed rate (avg.)',
-  percentiles: 'Latency p50 / p95 / p99',
+  p50: 'Latency p50',
+  p95: 'Latency p95',
+  p99: 'Latency p99',
   members: 'External resources',
   detailsService: 'Service details',
   detailsDependency: 'Dependency details',
@@ -51,13 +53,15 @@ export function callStats(
     { label: POPOVER_LABEL.failed, value: approx + formatRate(calls > 0 ? failed / calls : null) },
   ];
   if (quantiles) {
-    lines.splice(1, 0, { label: POPOVER_LABEL.percentiles, value: percentilesText(quantiles) });
+    lines.splice(
+      1,
+      0,
+      { label: POPOVER_LABEL.p50, value: formatDuration(quantiles.p50) },
+      { label: POPOVER_LABEL.p95, value: formatDuration(quantiles.p95) },
+      { label: POPOVER_LABEL.p99, value: formatDuration(quantiles.p99) }
+    );
   }
   return lines;
-}
-
-export function percentilesText(q: Quantiles): string {
-  return [q.p50, q.p95, q.p99].map(formatDuration).join(' / ');
 }
 
 /** "Database · postgresql", "Service · go". */
