@@ -6,21 +6,19 @@
  */
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import { css } from '@emotion/css';
-import { dateTime, GrafanaTheme2 } from '@grafana/data';
+import { GrafanaTheme2 } from '@grafana/data';
 import { locationService } from '@grafana/runtime';
-import { Alert, Badge, Button, Combobox, Tooltip, useStyles2, useTheme2 } from '@grafana/ui';
+import { Alert, Badge, Button, Combobox, Tooltip, useStyles2 } from '@grafana/ui';
 import { makeFilter } from '../../sql/filters';
 import { buildAppPageUrl } from '../../state/sharedSearch';
 import { DataView } from '../../types';
 import { useApm } from '../ApmContext';
-import { ApmChart, ApmSeries } from '../components/ApmChart';
+import { LogVolumeChart } from '../components/LogVolumeChart';
 import { LogsPanel } from '../components/LogsPanel';
 import { PatternFlyout, PatternsTable } from '../components/LogPatterns';
 import { APM_URL } from '../constants';
 import {
   LOG_EVENTS_LIMIT,
-  LOG_LEVELS,
-  LogLevel,
   LogPattern,
   logEventsQuery,
   logPatternsQuery,
@@ -42,17 +40,6 @@ const MODES: Array<{ value: LogsMode; label: string }> = [
   { value: 'patterns', label: 'Log patterns' },
 ];
 const EVENTS_HEIGHT = 560;
-/** Grafana's log-level colours (as the Logs panel draws them). */
-const LEVEL_COLORS: Record<LogLevel, string> = {
-  fatal: 'purple',
-  error: 'red',
-  warn: 'yellow',
-  info: 'green',
-  debug: 'blue',
-  trace: 'light-blue',
-  unknown: 'gray',
-};
-
 export function ServiceLogsTab({ service }: { service: string }) {
   const styles = useStyles2(getStyles);
   const { config, search, refreshNonce, setLoading } = useApm();
@@ -130,7 +117,7 @@ export function ServiceLogsTab({ service }: { service: string }) {
           {error}
         </Alert>
       )}
-      <VolumeChart points={volume.data} loading={volume.loading} bucketSeconds={bucket} />
+      <LogVolumeChart points={volume.data} loading={volume.loading} bucketSeconds={bucket} />
       {mode === 'events' ? (
         <EventsView events={events.data} loading={events.loading} service={service} />
       ) : (
@@ -145,40 +132,6 @@ export function ServiceLogsTab({ service }: { service: string }) {
         />
       )}
     </div>
-  );
-}
-
-function VolumeChart({ points, loading, bucketSeconds: bucket }: { points?: Array<{ time: number; level: LogLevel; count: number }>; loading: boolean; bucketSeconds: number }) {
-  const theme = useTheme2();
-  const { search } = useApm();
-  const series = useMemo<ApmSeries[]>(() => {
-    const byLevel = new Map<LogLevel, Array<{ time: number; value: number }>>();
-    for (const p of points ?? []) {
-      byLevel.set(p.level, [...(byLevel.get(p.level) ?? []), { time: p.time, value: p.count }]);
-    }
-    return LOG_LEVELS.filter((l) => byLevel.has(l)).map((l) => ({
-      name: l,
-      color: theme.visualization.getColorByName(LEVEL_COLORS[l]),
-      points: byLevel.get(l)!,
-    }));
-  }, [points, theme]);
-  return (
-    <ApmChart
-      data-testid="apm-logs-volume"
-      title="Log volume"
-      note="Logs per bucket by level: the OTel severity number, or the severity text when the SDK sends none."
-      chartType="bar"
-      series={series}
-      format="count"
-      timeRange={search.timeRange}
-      bucketMs={bucket * 1000}
-      loading={loading}
-      onBrush={(from, to) => {
-        const f = dateTime(from);
-        const t = dateTime(to);
-        search.setTimeRange({ from: f, to: t, raw: { from: f, to: t } });
-      }}
-    />
   );
 }
 

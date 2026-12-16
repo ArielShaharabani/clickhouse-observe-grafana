@@ -19,6 +19,8 @@ export interface ApmSettings {
   /** Logs column roles beyond the data view's mapping (APM-LOGS-01); unset = the exporter's names. */
   logsSpanIdColumn?: string;
   logsSeverityNumberColumn?: string;
+  /** Show the log rate and error log charts on the service overview (APM-LOGS-12); off by default. */
+  logsOverviewCharts?: boolean;
 }
 
 export interface ResolvedApmSettings {

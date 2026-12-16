@@ -3,6 +3,8 @@ import {
   changeOf,
   dedupeLogErrors,
   bodySql,
+  logCorrelationQuery,
+  poorlyCorrelated,
   patternCondition,
   patternLiteral,
   errorLogGroupsQuery,
@@ -19,6 +21,7 @@ import {
   traceLogsQuery,
 } from '../contracts/logs';
 import { logRolesOf } from '../settings';
+import { errorPoints } from '../components/LogVolumeChart';
 
 const view = {
   database: 'otel',
@@ -116,6 +119,36 @@ describe('pattern actions and sampling (APM-LOGS-04)', () => {
     expect(patternLiteral('Listed * products in * ms')).toBe('products in');
     expect(patternLiteral('slow query on catalog.products: GetProduct took *')).toBe('slow query on catalog.products: GetProduct took');
     expect(patternLiteral('*')).toBe('');
+  });
+});
+
+describe('correlation health (APM-LOGS-10)', () => {
+  const traces = { ...view, logsTable: 'otel_traces' } as SourceConfig;
+  it('counts logs with a trace id, a found trace and a found span per service', () => {
+    const q = logCorrelationQuery(view, traces);
+    expect(q.sql).toContain("countIf(\"TraceId\" != '') AS withTrace");
+    expect(q.sql).toContain('("TraceId", "SpanId") IN (');
+    expect(q.sql).toContain('"otel"."otel_traces"');
+    expect(q.sql).toContain('GROUP BY service');
+    expect(q.map([{ service: 'a', n: 10, withTrace: 8, traceFound: 7, spanFound: 4 }])[0]).toEqual({ service: 'a', logs: 10, withTrace: 8, traceFound: 7, spanFound: 4 });
+  });
+  it('flags services where under half the logs reach a span', () => {
+    expect(poorlyCorrelated({ service: 'kafka', logs: 100, withTrace: 0, traceFound: 0, spanFound: 0 })).toBe(true);
+    expect(poorlyCorrelated({ service: 'cart', logs: 100, withTrace: 100, traceFound: 100, spanFound: 99 })).toBe(false);
+    expect(poorlyCorrelated({ service: 'idle', logs: 0, withTrace: 0, traceFound: 0, spanFound: 0 })).toBe(false);
+  });
+  it('sums error and fatal logs per bucket for the overview line', () => {
+    expect(
+      errorPoints([
+        { time: 2, level: 'error', count: 3 },
+        { time: 1, level: 'info', count: 9 },
+        { time: 2, level: 'fatal', count: 1 },
+        { time: 1, level: 'error', count: 2 },
+      ])
+    ).toEqual([
+      { time: 1, value: 2 },
+      { time: 2, value: 4 },
+    ]);
   });
 });
 

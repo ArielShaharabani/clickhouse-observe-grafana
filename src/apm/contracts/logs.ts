@@ -407,3 +407,57 @@ export function dedupeLogErrors(groups: ErrorLogGroup[], spanErrors: Set<string>
 export function spanErrorKey(traceId: string, spanId: string, type: string): string {
   return `${traceId}/${spanId}/${type}`;
 }
+
+export interface CorrelationRow {
+  service: string;
+  logs: number;
+  withTrace: number;
+  traceFound: number;
+  spanFound: number;
+}
+
+/** Spans are looked up this far beyond the range: spans batch later than the logs written in them. */
+const CORRELATION_PAD_MINUTES = 5;
+/** Services listed in the admin panel. */
+export const CORRELATION_SERVICES_LIMIT = 50;
+/** Rows under this share of correlated logs are flagged (APM-LOGS-10). */
+export const CORRELATION_WARN_SHARE = 0.5;
+
+/**
+ * APM-LOGS-10 admin correlation health: per service, how many logs carry a trace id, whose trace
+ * exists in the traces view, and whose exact span exists. Run on demand over the page range.
+ */
+export function logCorrelationQuery(logs: SourceConfig, traces: SourceConfig, roles?: LogRoles): ContractQuery<CorrelationRow[]> {
+  const lc = logs.columns;
+  const tc = traces.columns;
+  const spanId = quoteIdentifier(roleOf(roles).spanId);
+  const traceId = col(lc.traceId);
+  // The traces table keeps the exporter's own `SpanId` column.
+  const spans = `SELECT ${col(tc.traceId)}, ${quoteIdentifier(LOG_SPAN_ID)} FROM ${table(traces)}
+      WHERE ${col(tc.timestamp)} >= $__fromTime - INTERVAL ${CORRELATION_PAD_MINUTES} MINUTE AND ${col(tc.timestamp)} <= $__toTime + INTERVAL ${CORRELATION_PAD_MINUTES} MINUTE`;
+  return {
+    id: 'DC-LOGS-CORRELATION',
+    source: 'raw',
+    sql: `SELECT ${text(lc.serviceName)} AS service, count() AS n, countIf(${traceId} != '') AS withTrace,
+    countIf(${traceId} != '' AND ${traceId} IN (SELECT ${col(tc.traceId)} FROM (${spans}))) AS traceFound,
+    countIf(${traceId} != '' AND (${traceId}, ${spanId}) IN (${spans})) AS spanFound
+FROM ${table(logs)}
+WHERE ${col(lc.timestamp)} >= $__fromTime AND ${col(lc.timestamp)} <= $__toTime
+GROUP BY service
+ORDER BY n DESC
+LIMIT ${CORRELATION_SERVICES_LIMIT}`,
+    map: (rows) =>
+      rows.map((r) => ({
+        service: String(r.service ?? ''),
+        logs: Number(r.n ?? 0),
+        withTrace: Number(r.withTrace ?? 0),
+        traceFound: Number(r.traceFound ?? 0),
+        spanFound: Number(r.spanFound ?? 0),
+      })),
+  };
+}
+
+/** True when under half the service's logs reach a span (shown amber: "Logs not correlated to traces"). */
+export function poorlyCorrelated(row: CorrelationRow): boolean {
+  return row.logs > 0 && row.spanFound / row.logs < CORRELATION_WARN_SHARE;
+}

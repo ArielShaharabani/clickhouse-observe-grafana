@@ -17,6 +17,7 @@ import { Link, useLocation } from 'react-router-dom';
 import { prefixRoute } from '../../utils/utils.routing';
 import { useApm } from '../ApmContext';
 import { ApmChart, ApmSeries, ApmValueFormat } from '../components/ApmChart';
+import { OverviewLogCharts } from '../components/OverviewLogCharts';
 import { Spark } from '../components/Spark';
 import { APM_ROUTE, APM_URL } from '../constants';
 import {
@@ -29,6 +30,7 @@ import {
 } from '../contracts/serviceOverview';
 import { useContract } from '../contracts/useContract';
 import { formatDuration, formatRate, formatThroughput } from '../format';
+import { useApmSettings } from '../settings';
 import { ApmChartKind, ApmScope, discoverSpansUrl, visualizeChartUrl } from '../handoff';
 import { bucketSeconds, CHART_BUCKETS, rangeSecondsOf, SPARKLINE_BUCKETS } from '../sql/buckets';
 import { SpanSource } from '../sql/source';
@@ -61,6 +63,7 @@ export function ServiceOverview({ service, transactionType, comparisonSeconds }:
   const styles = useStyles2(getStyles);
   const theme = useTheme2();
   const { config, view, database, conditions, search, refreshNonce, setLoading } = useApm();
+  const settings = useApmSettings();
   const { timeRange } = search;
   const rangeSeconds = rangeSecondsOf(timeRange);
   const chartBucket = bucketSeconds(rangeSeconds, CHART_BUCKETS);
@@ -180,6 +183,7 @@ export function ServiceOverview({ service, transactionType, comparisonSeconds }:
           FAILED_HELP
         )}
       </div>
+      {settings.logsOverviewCharts && <OverviewLogCharts service={service} />}
       <TransactionsPanel
         groups={groups.data}
         loading={groups.loading}

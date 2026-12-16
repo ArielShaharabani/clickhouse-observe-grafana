@@ -3,11 +3,12 @@
  * every user must see the same APM, and personal views live in one browser.
  */
 import React from 'react';
-import { Combobox, Field, FieldSet, Input } from '@grafana/ui';
+import { Combobox, Field, FieldSet, Input, Switch } from '@grafana/ui';
 import { DataView } from '../../types';
 import { LOGS_TABLE, TRACES_TABLE } from '../constants';
 import { DEFAULT_LOG_ROLES } from '../contracts/logs';
-import { ApmSettings, resolveApmSettings } from '../settings';
+import { ApmSettings, logRolesOf, resolveApmSettings } from '../settings';
+import { LogCorrelationHealth } from './LogCorrelationHealth';
 
 interface Props {
   views: DataView[];
@@ -71,6 +72,18 @@ export function ApmSettingsSection({ views, value, onChange }: Props) {
           onChange={(e) => onChange({ ...value, logsSeverityNumberColumn: e.currentTarget.value || undefined })}
         />
       </Field>
+      <Field label="Log charts on the service overview" description="Adds the log rate and error log charts to the service overview when the service has logs.">
+        <Switch
+          aria-label="APM log charts on overview"
+          value={value.logsOverviewCharts ?? false}
+          onChange={(e) => onChange({ ...value, logsOverviewCharts: e.currentTarget.checked || undefined })}
+        />
+      </Field>
+      {resolved.logsView && resolved.tracesView && (
+        <Field label="Correlation health" description="Share of each service's logs (last hour) that carry a trace id and reach their trace and span.">
+          <LogCorrelationHealth logsView={resolved.logsView} tracesView={resolved.tracesView} roles={logRolesOf(value)} />
+        </Field>
+      )}
     </FieldSet>
   );
 }
