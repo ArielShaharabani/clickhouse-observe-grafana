@@ -43,3 +43,8 @@ environment is active, on `otel_traces` (client spans self-joined with their chi
 - Initial fit: Grafana's Node graph keeps scale 1 and does not fit itself to its panel (the old fixed 640 px panel cropped a 940 x 1564 drawing). `ServiceMapGraph` measures the drawing (`getBBox` of the graph group once the async layout settles) and sizes the panel to it (+96 px, 640..2400), so nothing is cropped and the legend clears the nodes. Whole map and focus map checked.
 - Popover: `title` / `subTitle` fields get display names (Name / Type); counts are text fields (a number field shows two decimals and a "short" unit). The "Open in Explore" group heading above the links is Grafana's own and cannot be removed from the data frame (deferred, cosmetic).
 - Details of a backend node now lands on a dependency page with data (see APM-DEPS.md).
+
+## v2 map-popover
+
+Built: `flow/popover/{NodePopover,EdgePopover,stats,Popover.styles}`: title + kind/subtype/language, Latency / Throughput / Failed rate (avg.), group member list ("External resources"), buttons Service details / Dependency details, Focus map, Open in Discover; Esc and close button; dialog aria-labels from the Kibana spec ("Details for X. Press Escape to close."); dependency note (stats = calls received). `urls.ts`: `nodeUrls` now returns `MapLinks` (no more `frames.ts` import), `edgeDiscoverUrl` (caller client spans), group nodes get an empty details link (popover hides Details/Focus).
+Deferred: positioning/anchoring (canvas owns it); per-direction stats for two-way edges (needs map-data fields; popover shows combined with a note); browser check not run (canvas not merged yet).
