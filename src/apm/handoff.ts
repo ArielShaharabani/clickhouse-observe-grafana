@@ -85,3 +85,12 @@ function withTransactionKinds(search: string, transactionsOnly: boolean): string
   const kinds = `SpanKind:(${RAW_KIND.server} or ${RAW_KIND.consumer})`;
   return search.trim() ? `(${search.trim()}) and ${kinds}` : kinds;
 }
+
+/** Discover on the traces view, showing the spans of one trace (or one span of it) in `timeRange`. */
+export function traceDiscoverUrl(view: DataView, timeRange: TimeRange, traceId: string, spanId?: string): string {
+  const filters = [makeFilter('TraceId', traceId, '=')];
+  if (spanId) {
+    filters.push(makeFilter('SpanId', spanId, '='));
+  }
+  return buildAppPageUrl('logs', { search: '', filters, timeRange, viewId: view.id, columns: [] });
+}
