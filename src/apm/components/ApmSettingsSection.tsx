@@ -3,9 +3,10 @@
  * every user must see the same APM, and personal views live in one browser.
  */
 import React from 'react';
-import { Combobox, Field, FieldSet } from '@grafana/ui';
+import { Combobox, Field, FieldSet, Input } from '@grafana/ui';
 import { DataView } from '../../types';
 import { LOGS_TABLE, TRACES_TABLE } from '../constants';
+import { DEFAULT_LOG_ROLES } from '../contracts/logs';
 import { ApmSettings, resolveApmSettings } from '../settings';
 
 interface Props {
@@ -50,6 +51,24 @@ export function ApmSettingsSection({ views, value, onChange }: Props) {
           options={options}
           value={value.logsViewId ?? AUTO}
           onChange={(o) => onChange({ ...value, logsViewId: o?.value || undefined })}
+        />
+      </Field>
+      <Field label="Logs span id column" description="Column holding the span id of a log, for the span's logs in the waterfall.">
+        <Input
+          aria-label="APM logs span id column"
+          width={40}
+          placeholder={DEFAULT_LOG_ROLES.spanId}
+          value={value.logsSpanIdColumn ?? ''}
+          onChange={(e) => onChange({ ...value, logsSpanIdColumn: e.currentTarget.value || undefined })}
+        />
+      </Field>
+      <Field label="Logs severity number column" description="OTel severity number (1-24); the log level and error logs come from it.">
+        <Input
+          aria-label="APM logs severity number column"
+          width={40}
+          placeholder={DEFAULT_LOG_ROLES.severityNumber}
+          value={value.logsSeverityNumberColumn ?? ''}
+          onChange={(e) => onChange({ ...value, logsSeverityNumberColumn: e.currentTarget.value || undefined })}
         />
       </Field>
     </FieldSet>

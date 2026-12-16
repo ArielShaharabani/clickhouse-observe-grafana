@@ -88,4 +88,6 @@ export const APM_URL = {
   detailTab: 'dtab',
   /** Dependencies: the selected dependency (destination) name. */
   dependency: 'dep',
+  /** Logs tab: events (default, absent) | patterns (APM-LOGS-02). */
+  logMode: 'mode',
 } as const;
