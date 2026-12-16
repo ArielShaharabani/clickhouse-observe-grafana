@@ -13,6 +13,9 @@ import { toMillis } from './rows';
 
 export const LOG_SEVERITY_NUMBER = 'SeverityNumber';
 export const LOG_SPAN_ID = 'SpanId';
+/** OTel exporter columns behind the empty-body fallback (APM-LOGS-14). */
+export const LOG_EVENT_NAME = 'EventName';
+export const LOG_SCOPE_NAME = 'ScopeName';
 const WHERE_JOIN = '\n  AND ';
 /** Log attribute that marks an exception record (OTel semantic conventions). */
 export const LOG_EXCEPTION_TYPE = "LogAttributes['exception.type']";
@@ -34,6 +37,9 @@ export const LOG_EVENTS_LIMIT = 500;
 export const LOG_PATTERNS_LIMIT = 100;
 /** Timeline buckets per pattern (Discover's rule). */
 export const PATTERN_BUCKETS = 14;
+/** Above this many logs in the range, patterns are computed on a 30% sample (APM-LOGS-04). */
+export const PATTERN_SAMPLE_ROWS = 1_000_000;
+export const PATTERN_SAMPLE_SHARE = 0.3;
 /** Trace logs are read from trace start - pad to trace end + pad (traceToLogsLink TIME_PAD_MS). */
 export const TRACE_LOGS_PAD_MS = 5 * 60_000;
 
@@ -54,6 +60,8 @@ export interface LogEvent {
   level: LogLevel;
   severityText: string;
   body: string;
+  /** The OTel event name of the record ('' when none); shown as a label before the body. */
+  eventName: string;
   service: string;
   traceId: string;
   spanId: string;
@@ -90,7 +98,7 @@ export function logEventsQuery(scope: LogsScope): ContractQuery<LogEvent[]> {
     id: 'DC-LOGS-EVENTS',
     source: 'raw',
     sql: `SELECT ${col(c.timestamp)} AS t, ${levelSql(scope.view, scope.roles)} AS level, ${text(c.severity)} AS severityText,
-    ${col(c.body)} AS body, ${text(c.serviceName)} AS service, ${text(c.traceId)} AS traceId, ${quoteIdentifier(roleOf(scope.roles).spanId)} AS spanId
+    ${bodySql(c.body)} AS body, ${LOG_EVENT_NAME} AS eventName, ${text(c.serviceName)} AS service, ${text(c.traceId)} AS traceId, ${quoteIdentifier(roleOf(scope.roles).spanId)} AS spanId
 FROM ${table(scope.view)}
 WHERE ${where(scope).join('\n  AND ')}
 ORDER BY t DESC
@@ -101,6 +109,7 @@ LIMIT ${LOG_EVENTS_LIMIT}`,
         level: asLevel(r.level),
         severityText: String(r.severityText ?? ''),
         body: String(r.body ?? ''),
+        eventName: String(r.eventName ?? ''),
         service: String(r.service ?? ''),
         traceId: String(r.traceId ?? ''),
         spanId: String(r.spanId ?? ''),
@@ -127,20 +136,35 @@ ORDER BY bucket`,
  * APM-LOGS-04: patterns = the body with variable tokens replaced by `*`, counted per timeline bucket.
  * The top LOG_PATTERNS_LIMIT patterns by count are kept (in TypeScript, from the bucketed rows).
  */
-export function logPatternsQuery(scope: LogsScope, range: { from: number; to: number }): ContractQuery<LogPattern[]> {
+export function logPatternsQuery(scope: LogsScope, range: { from: number; to: number }, sampled = false): ContractQuery<LogPattern[]> {
   const stepMs = Math.max(1000, Math.ceil((range.to - range.from) / PATTERN_BUCKETS));
   const ts = col(scope.view.columns.timestamp);
   return {
     id: 'DC-LOGS-PATTERNS',
     source: 'raw',
-    sql: `SELECT ${patternSql(col(scope.view.columns.body))} AS pattern,
+    sql: `SELECT ${patternSql(bodySql(scope.view.columns.body))} AS pattern,
     least(${PATTERN_BUCKETS - 1}, intDiv(toUnixTimestamp64Milli(toDateTime64(${ts}, 3)) - ${Math.round(range.from)}, ${stepMs})) AS b,
     count() AS n
 FROM ${table(scope.view)}
-WHERE ${where(scope).join('\n  AND ')}
+WHERE ${[...where(scope), ...(sampled ? [sampleSql(ts)] : [])].join('\n  AND ')}
 GROUP BY pattern, b`,
     map: (rows) => toPatterns(rows, range.from, stepMs),
   };
+}
+
+/** A stable ~30% sample of the rows (same rows on every refresh of the same range). */
+export function sampleSql(timestampExpr: string): string {
+  return `cityHash64(${timestampExpr}) % 10 < ${Math.round(PATTERN_SAMPLE_SHARE * 10)}`;
+}
+
+/** Condition keeping (or dropping, `exclude`) the logs of one pattern: the same normalisation as the patterns query. */
+export function patternCondition(view: SourceConfig, pattern: string, exclude = false): string {
+  return `${patternSql(bodySql(view.columns.body))} ${exclude ? '!=' : '='} ${quoteString(pattern)}`;
+}
+
+/** The longest literal run of a pattern: what Discover (no pattern filter) is asked to contain. */
+export function patternLiteral(pattern: string): string {
+  return pattern.split('*').reduce((best, part) => (part.trim().length > best.length ? part.trim() : best), '');
 }
 
 /** APM-LOGS-07 / 09: one trace's log count, error count, services and logs per span. */
@@ -181,7 +205,7 @@ export function traceLogsQuery(view: SourceConfig, traceId: string, spanId?: str
     id: 'DC-LOGS-TRACE',
     source: 'raw',
     sql: `SELECT ${col(c.timestamp)} AS t, ${levelSql(view, roles)} AS level, ${text(c.severity)} AS severityText,
-    ${col(c.body)} AS body, ${text(c.serviceName)} AS service, ${text(c.traceId)} AS traceId, ${quoteIdentifier(roleOf(roles).spanId)} AS spanId
+    ${bodySql(c.body)} AS body, ${LOG_EVENT_NAME} AS eventName, ${text(c.serviceName)} AS service, ${text(c.traceId)} AS traceId, ${quoteIdentifier(roleOf(roles).spanId)} AS spanId
 FROM ${table(view)}
 WHERE ${conditions.join('\n  AND ')}
 ORDER BY t
@@ -281,6 +305,12 @@ export function sharedWithLogs(field: string, view: SourceConfig, roles?: LogRol
 /** APM-LOGS-11: an error log = error level (the admin threshold) or an `exception.type` attribute. */
 export function errorSql(view: SourceConfig, roles?: LogRoles): string {
   return `(${quoteIdentifier(roleOf(roles).severityNumber)} >= ${LOG_ERROR_SEVERITY} OR ${LOG_EXCEPTION_TYPE} != '' OR ${levelSql(view, roles)} IN ('error', 'fatal'))`;
+}
+
+/** The body; an empty one falls back to the event name, then the instrumentation scope (APM-LOGS-14). */
+export function bodySql(bodyColumn: string): string {
+  const body = col(bodyColumn);
+  return `if(${body} != '', ${body}, if(${LOG_EVENT_NAME} != '', ${LOG_EVENT_NAME}, ${LOG_SCOPE_NAME}))`;
 }
 
 function roleOf(roles?: LogRoles): LogRoles {

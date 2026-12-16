@@ -56,7 +56,7 @@ export function toPanelData(events: LogEvent[], timeRange: TimeRange | undefined
       {
         name: 'labels',
         type: FieldType.other,
-        values: events.map((e) => ({ ...(withService ? { service: e.service } : {}), severity: e.severityText })),
+        values: events.map((e) => ({ ...(withService ? { service: e.service } : {}), ...(e.eventName ? { event: e.eventName } : {}), severity: e.severityText })),
       },
       { name: 'traceId', type: FieldType.string, values: events.map((e) => e.traceId) },
       { name: 'spanId', type: FieldType.string, values: events.map((e) => e.spanId) },

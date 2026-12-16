@@ -4,18 +4,18 @@
  * events (Grafana's Logs panel) or log patterns. "Open in Discover" carries the same scope to the
  * logs data view for everything else (columns, field stats, saved searches).
  */
-import React, { useEffect, useMemo } from 'react';
+import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import { css } from '@emotion/css';
 import { dateTime, GrafanaTheme2 } from '@grafana/data';
 import { locationService } from '@grafana/runtime';
-import { Alert, Button, Combobox, InteractiveTable, Tooltip, useStyles2, useTheme2 } from '@grafana/ui';
+import { Alert, Badge, Button, Combobox, Tooltip, useStyles2, useTheme2 } from '@grafana/ui';
 import { makeFilter } from '../../sql/filters';
 import { buildAppPageUrl } from '../../state/sharedSearch';
 import { DataView } from '../../types';
 import { useApm } from '../ApmContext';
 import { ApmChart, ApmSeries } from '../components/ApmChart';
 import { LogsPanel } from '../components/LogsPanel';
-import { Spark } from '../components/Spark';
+import { PatternFlyout, PatternsTable } from '../components/LogPatterns';
 import { APM_URL } from '../constants';
 import {
   LOG_EVENTS_LIMIT,
@@ -26,6 +26,9 @@ import {
   logPatternsQuery,
   LogsScope,
   logVolumeQuery,
+  patternCondition,
+  patternLiteral,
+  PATTERN_SAMPLE_ROWS,
   sharedWithLogs,
 } from '../contracts/logs';
 import { useContract } from '../contracts/useContract';
@@ -39,7 +42,6 @@ const MODES: Array<{ value: LogsMode; label: string }> = [
   { value: 'patterns', label: 'Log patterns' },
 ];
 const EVENTS_HEIGHT = 560;
-const PATTERNS_PAGE_SIZE = 25;
 /** Grafana's log-level colours (as the Logs panel draws them). */
 const LEVEL_COLORS: Record<LogLevel, string> = {
   fatal: 'purple',
@@ -58,13 +60,31 @@ export function ServiceLogsTab({ service }: { service: string }) {
   const mode: LogsMode = search.get(APM_URL.logMode) === 'patterns' ? 'patterns' : 'events';
   const { timeRange } = search;
   const bucket = bucketSeconds(rangeSecondsOf(timeRange), CHART_BUCKETS);
-  const scope: LogsScope | null = logs.view ? { view: logs.view, conditions: logs.conditions, service, roles: logs.roles } : null;
+  // Pattern filters (row actions) narrow volume, events and patterns alike; they are not in the URL.
+  const [patternFilters, setPatternFilters] = useState<Array<{ pattern: string; exclude: boolean }>>([]);
+  const [detail, setDetail] = useState<LogPattern | undefined>();
+  const onFilter = useCallback(
+    (pattern: string, exclude: boolean) => setPatternFilters((cur) => [...cur.filter((f) => f.pattern !== pattern), { pattern, exclude }]),
+    []
+  );
+  const conditions = useMemo(
+    () => [...logs.conditions, ...(logs.view ? patternFilters.map((f) => patternCondition(logs.view!, f.pattern, f.exclude)) : [])],
+    [logs.conditions, logs.view, patternFilters]
+  );
+  const scope: LogsScope | null = logs.view ? { view: logs.view, conditions, service, roles: logs.roles } : null;
   const uid = logs.view?.datasourceUid ?? config.datasourceUid;
 
   const volume = useContract(scope ? logVolumeQuery(scope, bucket) : null, uid, timeRange, refreshNonce);
   const events = useContract(scope && mode === 'events' ? logEventsQuery(scope) : null, uid, timeRange, refreshNonce);
   const range = { from: timeRange.from.valueOf(), to: timeRange.to.valueOf() };
-  const patterns = useContract(scope && mode === 'patterns' ? logPatternsQuery(scope, range) : null, uid, timeRange, refreshNonce);
+  // A big range is sampled (30%); the volume counts say how big it is, so patterns wait for them.
+  const sampled = (volume.data ?? []).reduce((n, p) => n + p.count, 0) > PATTERN_SAMPLE_ROWS;
+  const patterns = useContract(
+    scope && mode === 'patterns' && volume.data ? logPatternsQuery(scope, range, sampled) : null,
+    uid,
+    timeRange,
+    refreshNonce
+  );
 
   const loading = volume.loading || events.loading || patterns.loading;
   useEffect(() => setLoading('logs', loading), [loading, setLoading]);
@@ -94,6 +114,15 @@ export function ServiceLogsTab({ service }: { service: string }) {
         <Button size="sm" variant="secondary" icon="compass" onClick={onDiscover}>
           Open in Discover
         </Button>
+        {patternFilters.map((f) => (
+          <Badge
+            key={f.pattern}
+            color={f.exclude ? 'orange' : 'blue'}
+            text={`${f.exclude ? 'NOT pattern' : 'Pattern'}: ${f.pattern.slice(0, 40)}`}
+            icon="times"
+            onClick={() => setPatternFilters((cur) => cur.filter((x) => x !== f))}
+          />
+        ))}
         <ScopeNotes searchError={logs.searchError} droppedPills={logs.droppedPills} />
       </div>
       {error && (
@@ -105,7 +134,15 @@ export function ServiceLogsTab({ service }: { service: string }) {
       {mode === 'events' ? (
         <EventsView events={events.data} loading={events.loading} service={service} />
       ) : (
-        <PatternsTable patterns={patterns.data} loading={patterns.loading} />
+        <PatternsTable patterns={patterns.data} loading={patterns.loading || volume.loading} sampled={sampled} onFilter={onFilter} onDetails={setDetail} />
+      )}
+      {detail && scope && (
+        <PatternFlyout
+          pattern={detail}
+          scope={scope}
+          onClose={() => setDetail(undefined)}
+          onDiscover={(p) => locationService.push(discoverLogsUrl(logsView, service, search, patternLiteral(p.pattern)))}
+        />
       )}
     </div>
   );
@@ -161,60 +198,6 @@ function EventsView({ events, loading, service }: { events?: Parameters<typeof L
   );
 }
 
-function PatternsTable({ patterns, loading }: { patterns?: LogPattern[]; loading: boolean }) {
-  const styles = useStyles2(getStyles);
-  const theme = useTheme2();
-  const columns = useMemo(
-    () => [
-      {
-        id: 'pattern',
-        header: 'Pattern',
-        cell: ({ row }: { row: { original: LogPattern } }) => (
-          <code className={styles.pattern}>{row.original.pattern || '(empty body)'}</code>
-        ),
-      },
-      { id: 'count', header: 'Events', sortType: 'number' as const, sortDescFirst: true },
-      {
-        id: 'change',
-        header: 'Change type',
-        cell: ({ row }: { row: { original: LogPattern } }) => (row.original.change === 'spike' ? 'Spike' : 'Other'),
-      },
-      {
-        id: 'changeAt',
-        header: 'Change at',
-        cell: ({ row }: { row: { original: LogPattern } }) =>
-          row.original.changeAt === undefined ? '-' : dateTime(row.original.changeAt).format('YYYY-MM-DD HH:mm:ss'),
-      },
-      {
-        id: 'timeline',
-        header: 'Timeline',
-        cell: ({ row }: { row: { original: LogPattern } }) => (
-          <Spark
-            times={row.original.timeline.map((_, i) => i)}
-            values={row.original.timeline}
-            color={theme.visualization.getColorByName(row.original.change === 'spike' ? 'red' : 'blue')}
-          />
-        ),
-      },
-    ],
-    [styles, theme]
-  );
-  if (patterns && patterns.length === 0) {
-    return <div className={styles.empty}>No log patterns in this time range.</div>;
-  }
-  return (
-    <div className={loading ? styles.stale : undefined} data-testid="apm-logs-patterns">
-      <InteractiveTable
-        columns={columns}
-        data={patterns ?? []}
-        getRowId={(p: LogPattern) => p.pattern}
-        pageSize={PATTERNS_PAGE_SIZE}
-        initialSortBy={[{ id: 'count', desc: true }]}
-      />
-    </div>
-  );
-}
-
 function ScopeNotes({ searchError, droppedPills }: { searchError: string | null; droppedPills: number }) {
   const styles = useStyles2(getStyles);
   const notes = [
@@ -232,10 +215,11 @@ function ScopeNotes({ searchError, droppedPills }: { searchError: string | null;
 }
 
 /** Discover on the logs view with the service pill plus the search and the pills that fit logs. */
-export function discoverLogsUrl(view: DataView, service: string, search: ReturnType<typeof useApm>['search']): string {
+export function discoverLogsUrl(view: DataView, service: string, search: ReturnType<typeof useApm>['search'], bodyContains?: string): string {
   const filters = [
     ...search.filters.filter((f) => sharedWithLogs(f.field, view)),
     makeFilter(view.columns.serviceName, service, '='),
+    ...(bodyContains ? [makeFilter(view.columns.body, bodyContains, 'contains')] : []),
   ];
   return buildAppPageUrl('logs', { search: search.search, filters, timeRange: search.timeRange, viewId: view.id, columns: [] });
 }
@@ -260,11 +244,6 @@ const getStyles = (theme: GrafanaTheme2) => ({
     color: ${theme.colors.text.secondary};
     font-size: ${theme.typography.bodySmall.fontSize};
     margin-bottom: ${theme.spacing(0.5)};
-  `,
-  pattern: css`
-    white-space: pre-wrap;
-    word-break: break-word;
-    font-size: ${theme.typography.bodySmall.fontSize};
   `,
   stale: css`
     opacity: 0.6;

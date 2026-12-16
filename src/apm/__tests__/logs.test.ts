@@ -2,6 +2,9 @@ import { SourceConfig } from '../../types';
 import {
   changeOf,
   dedupeLogErrors,
+  bodySql,
+  patternCondition,
+  patternLiteral,
   errorLogGroupsQuery,
   levelSql,
   logEventsQuery,
@@ -95,6 +98,33 @@ describe('patterns (APM-LOGS-04)', () => {
     expect(changeOf(steady, 1000, 100)).toEqual({ change: 'other', changeAt: undefined });
     expect(changeOf(rampUp, 1000, 100)).toEqual({ change: 'other', changeAt: 1600 });
     expect(changeOf(newPattern, 1000, 100)).toEqual({ change: 'other', changeAt: 1900 });
+  });
+});
+
+describe('pattern actions and sampling (APM-LOGS-04)', () => {
+  it('filters for / out a pattern with the same normalisation as the patterns query', () => {
+    expect(patternCondition(view, "a *'b")).toContain("= 'a *\\'b'");
+    expect(patternCondition(view, 'x', true)).toMatch(/ != 'x'$/);
+    expect(patternCondition(view, 'x')).toContain(patternSql(bodySql('Body')));
+  });
+  it('samples ~30% only when asked', () => {
+    const range = { from: 0, to: 14_000 };
+    expect(logPatternsQuery(scope, range).sql).not.toContain('cityHash64');
+    expect(logPatternsQuery(scope, range, true).sql).toContain('cityHash64("Timestamp") % 10 < 3');
+  });
+  it('names the longest literal run for Discover', () => {
+    expect(patternLiteral('Listed * products in * ms')).toBe('products in');
+    expect(patternLiteral('slow query on catalog.products: GetProduct took *')).toBe('slow query on catalog.products: GetProduct took');
+    expect(patternLiteral('*')).toBe('');
+  });
+});
+
+describe('empty bodies (APM-LOGS-14)', () => {
+  it('falls back to the event name, then the scope, in events and trace logs', () => {
+    expect(bodySql('Body')).toBe(`if("Body" != '', "Body", if(EventName != '', EventName, ScopeName))`);
+    expect(logEventsQuery(scope).sql).toContain(bodySql('Body'));
+    expect(traceLogsQuery(view, 'abc').sql).toContain(bodySql('Body'));
+    expect(logEventsQuery(scope).map([{ t: 1, eventName: 'browser.resource_timing' }])[0].eventName).toBe('browser.resource_timing');
   });
 });
 
