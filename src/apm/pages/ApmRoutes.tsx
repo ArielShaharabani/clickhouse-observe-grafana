@@ -7,8 +7,11 @@ import { Navigate, Route, Routes, useLocation } from 'react-router-dom';
 import { prefixRoute } from '../../utils/utils.routing';
 import { ApmShell } from '../components/ApmShell';
 import { APM_ROUTE } from '../constants';
+import { DependenciesPage } from './DependenciesPage';
 import { PendingPage } from './PendingPage';
+import { ServiceMapPage } from './ServiceMapPage';
 import { ServicePage } from './ServicePage';
+import { TracePage } from './TracePage';
 import { ServicesPage } from './ServicesPage';
 
 export function ApmRoutes() {
@@ -19,8 +22,9 @@ export function ApmRoutes() {
         <Route path="services" element={<ServicesPage />} />
         <Route path="services/:service/*" element={<ServicePage />} />
         <Route path="traces" element={<PendingPage feature="Traces" />} />
-        <Route path="dependencies" element={<PendingPage feature="Dependencies" />} />
-        <Route path="service-map" element={<PendingPage feature="Service map" />} />
+        <Route path="traces/:traceId" element={<TracePage />} />
+        <Route path="dependencies/*" element={<DependenciesPage />} />
+        <Route path="service-map" element={<ServiceMapPage />} />
         <Route
           path="*"
           element={<Navigate to={{ pathname: prefixRoute(`${APM_ROUTE}/services`), search: location.search }} replace />}

@@ -78,4 +78,19 @@ export const APM_URL = {
   latencyAgg: 'lat',
   traceId: 'trace',
   spanId: 'span',
+  /** Transaction detail: 0-based index into the trace sample list (APM-WATERFALL-01). */
+  sampleIndex: 'sample',
+  /** Waterfall flyout tab: metadata (default) | logs. */
+  flyoutTab: 'ftab',
+  /** Waterfall critical path switch: '1' = on. */
+  criticalPath: 'cp',
+  /** Transaction detail lower tab: samples (default) | latency | failed (correlations, later phase). */
+  detailTab: 'dtab',
+  /** Transaction detail sample card tab: timeline (default) | metadata | logs. */
+  sampleTab: 'stab',
+  /** Latency distribution drag selection, microseconds (Kibana's sampleRangeFrom / sampleRangeTo). */
+  sampleRangeFrom: 'sfrom',
+  sampleRangeTo: 'sto',
+  /** Dependencies: the selected dependency (destination) name. */
+  dependency: 'dep',
 } as const;

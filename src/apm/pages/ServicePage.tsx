@@ -15,7 +15,12 @@ import { transactionTypesQuery } from '../contracts/serviceOverview';
 import { useContract } from '../contracts/useContract';
 import { rangeSecondsOf } from '../sql/buckets';
 import { PendingPage } from './PendingPage';
+import { ErrorGroupPage } from './ErrorGroupPage';
+import { ErrorsTab } from './ErrorsTab';
+import { ServiceDependenciesTab } from './ServiceDependenciesTab';
 import { ServiceOverview } from './ServiceOverview';
+import { TransactionPage } from './TransactionPage';
+import { TransactionsTab } from './TransactionsTab';
 
 const SERVICE_TABS = [
   { id: 'overview', label: 'Overview' },
@@ -95,9 +100,11 @@ export function ServicePage() {
           path="overview"
           element={<ServiceOverview service={service} transactionType={transactionType} comparisonSeconds={comparison.seconds} />}
         />
-        <Route path="transactions/*" element={<PendingPage feature="Transactions" />} />
-        <Route path="dependencies" element={<PendingPage feature="Service dependencies" />} />
-        <Route path="errors/*" element={<PendingPage feature="Errors" />} />
+        <Route path="transactions" element={<TransactionsTab service={service} transactionType={transactionType} />} />
+        <Route path="transactions/view" element={<TransactionPage service={service} transactionType={transactionType} />} />
+        <Route path="dependencies" element={<ServiceDependenciesTab service={service} />} />
+        <Route path="errors" element={<ErrorsTab service={service} />} />
+        <Route path="errors/:groupId" element={<ErrorGroupPage service={service} />} />
         <Route path="metrics" element={<PendingPage feature="Metrics" />} />
         <Route path="logs" element={<PendingPage feature="Logs" />} />
         <Route path="*" element={<Navigate to={{ pathname: prefixRoute(`${base}/overview`), search: location.search }} replace />} />
