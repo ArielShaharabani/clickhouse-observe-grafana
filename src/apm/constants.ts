@@ -57,6 +57,8 @@ export const RES_ATTR = {
   version: ['service.version'],
   instance: ['service.instance.id', 'host.name', 'container.id'],
   language: ['telemetry.sdk.language'],
+  /** Fallback for the runtime icon when the SDK sets no language. */
+  runtime: ['process.runtime.name'],
 } as const;
 
 /** Spanmetrics flush interval (connector default); a flush at T covers (T - 60 s, T]. */
@@ -103,6 +105,12 @@ export const APM_URL = {
   mapHops: 'hops',
   /** Logs tab: events (default, absent) | patterns (APM-LOGS-02). */
   logMode: 'mode',
+  /** Traces list: sort column (Kibana's sortField) and direction (asc | desc); absent = impact desc. */
+  sortField: 'sortField',
+  sortDirection: 'sortDirection',
+  /** Traces list: 0-based page (absent = first) and rows per page (absent = 25). */
+  page: 'page',
+  pageSize: 'pageSize',
 } as const;
 
 /** Service graph connector attribute keys (edge series; docs/spec/apm/lab/SCHEMA.md). */

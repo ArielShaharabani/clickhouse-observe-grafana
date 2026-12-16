@@ -19,6 +19,8 @@ export interface ApmContextValue {
    * Raw-span column names; resource-only conditions also fit the spanmetrics tables (sql/source.ts).
    */
   conditions: string[];
+  /** Parse error of the search bar's query, null when it parses (pages then run on the last good conditions). */
+  queryError: string | null;
   /** Bumped by the Refresh button and the auto-refresh interval. */
   refreshNonce: number;
   /** Pages report their running queries here; the shell draws one progress bar for all of them. */

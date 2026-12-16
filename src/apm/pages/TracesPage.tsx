@@ -4,13 +4,12 @@
  * Name opens the transaction detail of that group, the service its overview; "Explore traces"
  * and the row action hand off to Discover with the same search context.
  */
-import React, { useEffect, useMemo } from 'react';
+import React, { useCallback, useEffect, useMemo } from 'react';
 import { css } from '@emotion/css';
 import { GrafanaTheme2 } from '@grafana/data';
 import { locationService } from '@grafana/runtime';
-import { Alert, Button, Icon, IconButton, InteractiveTable, Tooltip, useStyles2, useTheme2 } from '@grafana/ui';
+import { Alert, Button, Icon, IconButton, Combobox, InteractiveTable, Pagination, Tooltip, useStyles2, useTheme2 } from '@grafana/ui';
 import { Link, useLocation } from 'react-router-dom';
-import { makeFilter } from '../../sql/filters';
 import { prefixRoute } from '../../utils/utils.routing';
 import { useApm } from '../ApmContext';
 import { CellActions } from '../components/CellActions';
@@ -18,16 +17,28 @@ import { APM_ROUTE, APM_URL } from '../constants';
 import { TraceGroup, tracesListQuery } from '../contracts/traces';
 import { useContract } from '../contracts/useContract';
 import { formatDuration, formatThroughput } from '../format';
-import { discoverSpansUrl } from '../handoff';
+import { exploreTracesUrl } from '../tracesHandoff';
+import {
+  DEFAULT_TRACE_PAGE_SIZE,
+  DEFAULT_TRACE_SORT,
+  parsePage,
+  parsePageSize,
+  parseTraceSort,
+  runtimeOf,
+  sortTraceGroups,
+  TRACE_PAGE_SIZES,
+  TRACE_SORT_FIELD_OF_COLUMN,
+  TraceSort,
+} from '../tracesTable';
+import { RuntimeIcon } from '../components/RuntimeIcon';
 import { rangeSecondsOf } from '../sql/buckets';
 
-const PAGE_SIZE = 25;
 const IMPACT_HELP = 'The most used and slowest root transactions. Calculated from their total time, scaled 0-100 across the list.';
 const SOURCE_NOTE = 'From raw spans: root spans (no parent) of every service. Spanmetrics have no parent, so this page always reads spans.';
 
 export function TracesPage() {
   const styles = useStyles2(getStyles);
-  const { config, view, database, conditions, search, refreshNonce, setLoading } = useApm();
+  const { config, view, database, conditions, queryError, search, refreshNonce, setLoading } = useApm();
   const { timeRange } = search;
   const rangeSeconds = rangeSecondsOf(timeRange);
   const list = useContract(
@@ -38,20 +49,51 @@ export function TracesPage() {
   );
   useEffect(() => setLoading('traces', list.loading), [list.loading, setLoading]);
   useEffect(() => () => setLoading('traces', false), [setLoading]);
+
+  const sort = parseTraceSort(search.get(APM_URL.sortField), search.get(APM_URL.sortDirection));
+  const pageSize = parsePageSize(search.get(APM_URL.pageSize));
+  const sorted = useMemo(() => sortTraceGroups(list.data ?? [], sort), [list.data, sort.field, sort.direction]); // eslint-disable-line react-hooks/exhaustive-deps
+  const page = parsePage(search.get(APM_URL.page), sorted.length, pageSize);
+  const rows = useMemo(() => sorted.slice(page * pageSize, (page + 1) * pageSize), [sorted, page, pageSize]);
+
+  const { setApm } = search;
+  const onSort = useCallback(
+    ({ sortBy }: { sortBy: Array<{ id: string; desc?: boolean }> }) => {
+      const next: TraceSort = sortBy[0]
+        ? { field: TRACE_SORT_FIELD_OF_COLUMN[sortBy[0].id] ?? DEFAULT_TRACE_SORT.field, direction: sortBy[0].desc ? 'desc' : 'asc' }
+        : DEFAULT_TRACE_SORT;
+      if (next.field === sort.field && next.direction === sort.direction) {
+        return;
+      }
+      const isDefault = next.field === DEFAULT_TRACE_SORT.field && next.direction === DEFAULT_TRACE_SORT.direction;
+      setApm({
+        [APM_URL.sortField]: isDefault ? undefined : next.field,
+        [APM_URL.sortDirection]: isDefault ? undefined : next.direction,
+        [APM_URL.page]: undefined,
+      });
+    },
+    [setApm, sort.field, sort.direction]
+  );
   const columns = useTraceColumns();
+  const initialSort = useMemo(
+    () => [{ id: Object.keys(TRACE_SORT_FIELD_OF_COLUMN).find((k) => TRACE_SORT_FIELD_OF_COLUMN[k] === sort.field)!, desc: sort.direction === 'desc' }],
+    [] // eslint-disable-line react-hooks/exhaustive-deps
+  );
 
   const scope = { view, search: search.search, filters: search.filters, timeRange };
-  if (list.error) {
+  if (list.error && !queryError) {
     return (
       <Alert severity="error" title="Traces could not be loaded">
         {list.error}
       </Alert>
     );
   }
+  // An invalid query shows the empty state, like Kibana; the shell keeps the last good conditions.
+  const empty = Boolean(queryError) || (list.data !== undefined && list.data.length === 0);
   return (
     <div className={list.loading ? styles.stale : undefined} data-testid="apm-traces">
       <div className={styles.caption}>
-        <span>{list.data ? `${list.data.length} trace groups` : ''}</span>
+        <span>{list.data && !queryError ? `${list.data.length} trace groups` : ''}</span>
         <Tooltip content={SOURCE_NOTE}>
           <Icon name="info-circle" size="sm" className={styles.info} aria-label={SOURCE_NOTE} />
         </Tooltip>
@@ -60,24 +102,42 @@ export function TracesPage() {
           size="sm"
           variant="secondary"
           icon="compass"
-          onClick={() => locationService.push(discoverSpansUrl(scope))}
+          onClick={() => locationService.push(exploreTracesUrl(scope))}
         >
           Explore traces
         </Button>
       </div>
-      {list.data && list.data.length === 0 ? (
+      {empty ? (
         <div className={styles.empty} data-testid="apm-traces-empty">
           <p className={styles.emptyTitle}>No traces found for this query</p>
           <p>Try another time range or reset the search filter.</p>
         </div>
       ) : (
-        <InteractiveTable
-          columns={columns}
-          data={list.data ?? []}
-          getRowId={(g: TraceGroup) => `${g.service}\u0000${g.name}`}
-          pageSize={PAGE_SIZE}
-          initialSortBy={[{ id: 'impact', desc: true }]}
-        />
+        <>
+          <InteractiveTable
+            columns={columns}
+            data={rows}
+            getRowId={(g: TraceGroup) => `${g.service}\u0000${g.name}`}
+            fetchData={onSort}
+            initialSortBy={initialSort}
+          />
+          <div className={styles.pager} data-testid="apm-traces-pager">
+            <span className={styles.pagerLabel}>Rows per page</span>
+            <Combobox
+              aria-label="Rows per page"
+              width={8}
+              value={pageSize}
+              options={TRACE_PAGE_SIZES.map((n) => ({ label: String(n), value: n }))}
+              onChange={(o) => setApm({ [APM_URL.pageSize]: o.value === DEFAULT_TRACE_PAGE_SIZE ? undefined : String(o.value), [APM_URL.page]: undefined })}
+            />
+            <Pagination
+              currentPage={page + 1}
+              numberOfPages={Math.max(1, Math.ceil(sorted.length / pageSize))}
+              onNavigate={(p) => setApm({ [APM_URL.page]: p > 1 ? String(p - 1) : undefined })}
+              hideWhenSinglePage
+            />
+          </div>
+        </>
       )}
     </div>
   );
@@ -93,8 +153,8 @@ function useTraceColumns() {
     return [
       {
         id: 'name',
+        sortType: 'basic' as const, // sorting itself is done on the URL state (tracesTable.ts)
         header: 'Name',
-        sortType: 'string' as const,
         cell: ({ row }: { row: { original: TraceGroup } }) => {
           const g = row.original;
           const params = new URLSearchParams(location.search);
@@ -109,32 +169,32 @@ function useTraceColumns() {
       },
       {
         id: 'service',
+        sortType: 'basic' as const, // sorting itself is done on the URL state (tracesTable.ts)
         header: 'Originating service',
-        sortType: 'string' as const,
         cell: ({ row }: { row: { original: TraceGroup } }) => {
           const g = row.original;
           return (
             <CellActions field="ServiceName" fieldLabel="Service" value={g.service} addFilter={(p) => search.addFilters([p])}>
+              <RuntimeIcon runtime={runtimeOf(g)} />
               <Link className={styles.link} to={{ pathname: prefixRoute(`${servicePath(g.service)}/overview`), search: location.search }}>
                 {g.service}
               </Link>
-              {g.language && <span className={styles.lang}>{g.language}</span>}
             </CellActions>
           );
         },
       },
       {
         id: 'avgMs',
-        header: 'Latency (avg.)',
-        sortType: numberSort((g) => g.avgMs),
+        sortType: 'basic' as const, // sorting itself is done on the URL state (tracesTable.ts)
         sortDescFirst: true,
+        header: 'Latency (avg.)',
         cell: ({ row }: { row: { original: TraceGroup } }) => <span className={styles.num}>{formatDuration(row.original.avgMs)}</span>,
       },
       {
         id: 'tpm',
-        header: 'Traces per minute',
-        sortType: numberSort((g) => g.tpm),
+        sortType: 'basic' as const, // sorting itself is done on the URL state (tracesTable.ts)
         sortDescFirst: true,
+        header: 'Traces per minute',
         cell: ({ row }: { row: { original: TraceGroup } }) => (
           <span className={styles.num} aria-label={`${row.original.tpm.toFixed(1)} traces per minute`}>
             {formatThroughput(row.original.tpm)}
@@ -143,13 +203,13 @@ function useTraceColumns() {
       },
       {
         id: 'impact',
+        sortType: 'basic' as const, // sorting itself is done on the URL state (tracesTable.ts)
+        sortDescFirst: true,
         header: (
           <Tooltip content={IMPACT_HELP}>
             <span>Impact</span>
           </Tooltip>
         ),
-        sortType: numberSort((g) => g.impact),
-        sortDescFirst: true,
         cell: ({ row }: { row: { original: TraceGroup } }) => (
           <div className={styles.impactTrack} aria-label={`Impact ${Math.round(row.original.impact)} of 100`}>
             <div
@@ -162,30 +222,21 @@ function useTraceColumns() {
       {
         id: 'actions',
         header: '',
+        disableSortBy: true,
         cell: ({ row }: { row: { original: TraceGroup } }) => {
           const g = row.original;
-          const filters = [...search.filters, makeFilter('ServiceName', g.service, '='), makeFilter('SpanName', g.name, '=')];
           return (
             <IconButton
               name="compass"
               size="sm"
               tooltip="Explore traces in Discover"
-              onClick={() => locationService.push(discoverSpansUrl({ view, search: search.search, filters, timeRange: search.timeRange }))}
+              onClick={() => locationService.push(exploreTracesUrl({ view, search: search.search, filters: search.filters, timeRange: search.timeRange }, g))}
             />
           );
         },
       },
     ];
   }, [styles, theme, view, search, location.search]);
-}
-
-/** Sort nulls last whatever the direction (react-table flips the result for descending). */
-function numberSort(pick: (g: TraceGroup) => number | null) {
-  return (a: { original: TraceGroup }, b: { original: TraceGroup }) => {
-    const x = pick(a.original) ?? -Infinity;
-    const y = pick(b.original) ?? -Infinity;
-    return x === y ? 0 : x > y ? 1 : -1;
-  };
 }
 
 const getStyles = (theme: GrafanaTheme2) => ({
@@ -223,11 +274,14 @@ const getStyles = (theme: GrafanaTheme2) => ({
       text-decoration: underline;
     }
   `,
-  lang: css`
-    margin-left: ${theme.spacing(1)};
-    padding: 0 ${theme.spacing(0.5)};
-    border-radius: ${theme.shape.radius.default};
-    background: ${theme.colors.background.secondary};
+  pager: css`
+    display: flex;
+    align-items: center;
+    justify-content: flex-end;
+    gap: ${theme.spacing(1)};
+    margin-top: ${theme.spacing(1)};
+  `,
+  pagerLabel: css`
     color: ${theme.colors.text.secondary};
     font-size: ${theme.typography.bodySmall.fontSize};
   `,
