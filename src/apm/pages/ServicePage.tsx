@@ -14,7 +14,8 @@ import { APM_ROUTE, APM_URL } from '../constants';
 import { transactionTypesQuery } from '../contracts/serviceOverview';
 import { useContract } from '../contracts/useContract';
 import { rangeSecondsOf } from '../sql/buckets';
-import { PendingPage } from './PendingPage';
+import { InfrastructureTab } from './InfrastructureTab';
+import { MetricsTab } from './MetricsTab';
 import { ErrorGroupPage } from './ErrorGroupPage';
 import { ErrorsTab } from './ErrorsTab';
 import { ServiceDependenciesTab } from './ServiceDependenciesTab';
@@ -30,6 +31,7 @@ const SERVICE_TABS = [
   { id: 'dependencies', label: 'Dependencies' },
   { id: 'errors', label: 'Errors' },
   { id: 'metrics', label: 'Metrics' },
+  { id: 'infrastructure', label: 'Infrastructure' },
   { id: 'logs', label: 'Logs' },
 ] as const;
 
@@ -108,7 +110,8 @@ export function ServicePage() {
         <Route path="dependencies" element={<ServiceDependenciesTab service={service} />} />
         <Route path="errors" element={<ErrorsTab service={service} />} />
         <Route path="errors/:groupId" element={<ErrorGroupPage service={service} />} />
-        <Route path="metrics" element={<PendingPage feature="Metrics" />} />
+        <Route path="metrics" element={<MetricsTab service={service} />} />
+        <Route path="infrastructure" element={<InfrastructureTab service={service} />} />
         <Route path="logs" element={<ServiceLogsTab service={service} />} />
         <Route path="*" element={<Navigate to={{ pathname: prefixRoute(`${base}/overview`), search: location.search }} replace />} />
       </Routes>
