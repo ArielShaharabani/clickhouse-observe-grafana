@@ -3,7 +3,7 @@
  * Hosts: the transaction detail's sample Logs tab and the span flyout (with `spanId`).
  * Looked up in [trace start - 5 min, trace end + 5 min] (traceToLogsLink's padding).
  */
-import React from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { css } from '@emotion/css';
 import { dateTime, GrafanaTheme2 } from '@grafana/data';
 import { locationService } from '@grafana/runtime';
@@ -25,19 +25,28 @@ export interface TraceLogsProps {
   /** Only this span's logs ("Logs for this span"). */
   spanId?: string;
   height?: number;
+  /** Size to the logs, up to the room left below the list in the window (the trace page's Logs tab). */
+  fit?: boolean;
 }
 
 const DEFAULT_HEIGHT = 420;
+/** Estimated height of one (wrapped) log line, and the least / bottom margin of a fitted list. */
+const LOG_ROW_PX = 44;
+const FIT_MIN_HEIGHT = 200;
+const FIT_BOTTOM_MARGIN = 24;
 
-export function TraceLogs({ traceId, start, end, spanId, height = DEFAULT_HEIGHT }: TraceLogsProps) {
+export function TraceLogs({ traceId, start, end, spanId, height = DEFAULT_HEIGHT, fit }: TraceLogsProps) {
   const styles = useStyles2(getStyles);
+  const listRef = useRef<HTMLDivElement>(null);
   const { refreshNonce } = useApm();
   const { view, roles } = useLogsScope();
   const range = traceLogsRange(start, end);
   const logs = useContract(view ? traceLogsQuery(view, traceId, spanId, roles) : null, view?.datasourceUid ?? '', range, refreshNonce);
+  const room = useRoomBelow(listRef, Boolean(fit), logs.data?.length);
   if (!view) {
     return null;
   }
+  const listHeight = fit ? fittedHeight(logs.data?.length ?? 0, room) : height;
   if (logs.error) {
     return (
       <Alert severity="error" title="Trace logs could not be loaded">
@@ -56,10 +65,35 @@ export function TraceLogs({ traceId, start, end, spanId, height = DEFAULT_HEIGHT
       {logs.data && logs.data.length === 0 ? (
         <div className={styles.empty}>{spanId ? 'No logs for this span.' : 'No logs for this trace. Some services may not export logs.'}</div>
       ) : (
-        <LogsPanel events={logs.data ?? []} timeRange={range} order="asc" height={height} showService />
+        <div ref={listRef}>
+          <LogsPanel events={logs.data ?? []} timeRange={range} order="asc" height={listHeight} showService />
+        </div>
       )}
     </div>
   );
+}
+
+/** The list height: its content, but at most the room left in the window (then it scrolls). */
+export function fittedHeight(count: number, room: number): number {
+  return Math.max(FIT_MIN_HEIGHT, Math.min(count * LOG_ROW_PX, room));
+}
+
+/** Pixels between the top of the element and the bottom of the window (updates on resize). */
+function useRoomBelow(ref: React.RefObject<HTMLDivElement | null>, enabled: boolean, count?: number): number {
+  const [room, setRoom] = useState(DEFAULT_HEIGHT);
+  useEffect(() => {
+    if (!enabled) {
+      return undefined;
+    }
+    const update = () => {
+      const top = ref.current?.getBoundingClientRect().top;
+      setRoom(top === undefined ? DEFAULT_HEIGHT : Math.floor(window.innerHeight - top - FIT_BOTTOM_MARGIN));
+    };
+    update();
+    window.addEventListener('resize', update);
+    return () => window.removeEventListener('resize', update);
+  }, [ref, enabled, count]);
+  return room;
 }
 
 /** The padded lookup window of a trace's logs. */

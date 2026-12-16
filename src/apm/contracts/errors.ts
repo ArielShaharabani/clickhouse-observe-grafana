@@ -90,15 +90,23 @@ export interface FailedRatePoint {
   rate: number | null;
 }
 
-/** DC-ERR-02: error groups of the service, most occurrences first. */
+/**
+ * DC-ERR-02: error groups of the service, most occurrences first. A group merges exceptions with
+ * different messages (same type and frames), so its row shows the most frequent message, the latest
+ * of equally frequent ones: deterministic between loads (it used to be arbitrary).
+ */
 export function errorGroupsQuery(input: ErrorsInput): ContractQuery<ErrorGroup[]> {
   return {
     id: 'DC-ERR-02',
     source: 'raw',
     sql: `${errsCte(input)}
-SELECT grouping_key AS groupId, count() AS occurrences, toUnixTimestamp64Milli(max(ts)) AS lastSeen,
-    argMax(message, ts) AS message, argMax(type, ts) AS type, argMax(handled, ts) AS handled, argMax(TraceId, ts) AS traceId
-FROM errs
+SELECT grouping_key AS groupId, sum(n) AS occurrences, toUnixTimestamp64Milli(max(last)) AS lastSeen,
+    argMax(message, (n, last)) AS message, argMax(type, (n, last)) AS type, argMax(handled, (n, last)) AS handled, argMax(traceId, (n, last)) AS traceId
+FROM (
+  SELECT grouping_key, message, type, handled, count() AS n, max(ts) AS last, argMax(TraceId, ts) AS traceId
+  FROM errs
+  GROUP BY grouping_key, message, type, handled
+)
 GROUP BY grouping_key
 ORDER BY occurrences DESC, grouping_key ASC
 LIMIT ${ERROR_GROUP_LIMIT + 1}
@@ -220,37 +228,86 @@ LIMIT 1`,
   };
 }
 
-/** A (trace, span) a log was written in; the span side of the log-error dedupe. */
-export interface SpanRef {
-  traceId: string;
-  spanId: string;
-}
-
-/** Most spans looked up for the dedupe (the error log groups are capped at 100). */
-const SPAN_REF_LIMIT = 200;
+/** Most traces looked up for the dedupe (the error log groups are capped at 100). */
+const TRACE_REF_LIMIT = 200;
 
 /**
- * APM-LOGS-11 dedupe, span side: the `traceId/spanId/type` keys (`spanErrorKey`) of the exception
- * events on the given spans. An error log group whose sample span has the same exception type is
- * also a span error (`dedupeLogErrors` in contracts/logs.ts). Null when there is nothing to look up.
+ * APM-LOGS-11 dedupe, span side: the `traceId/type` keys (`spanErrorKey`) of the exception events
+ * anywhere in the given traces. An error log group whose sample trace has an exception event of the
+ * same type is also a span error (`dedupeLogErrors` in contracts/logs.ts). The span id is not part
+ * of the key: the log is often written on the parent of the span that recorded the exception.
+ * Null when there is nothing to look up.
  */
-export function spanErrorKeysQuery(input: { database: string; tracesTable: string; spans: SpanRef[] }): ContractQuery<Set<string>> | null {
-  const spans = input.spans.filter((s) => s.traceId !== '' && s.spanId !== '').slice(0, SPAN_REF_LIMIT);
-  if (spans.length === 0) {
+export function spanErrorKeysQuery(input: { database: string; tracesTable: string; traceIds: string[] }): ContractQuery<Set<string>> | null {
+  const ids = [...new Set(input.traceIds.filter((t) => t !== ''))].slice(0, TRACE_REF_LIMIT);
+  if (ids.length === 0) {
     return null;
   }
-  const pairs = spans.map((s) => `(${quoteString(s.traceId)}, ${quoteString(s.spanId)})`).join(', ');
+  const list = ids.map(quoteString).join(', ');
   return {
     id: 'DC-ERR-07',
     source: 'raw',
-    sql: `SELECT TraceId AS traceId, SpanId AS spanId, EvAttr['${EXC.type}'] AS type
+    sql: `SELECT TraceId AS traceId, EvAttr['${EXC.type}'] AS type
 FROM ${quoteIdentifier(input.database)}.${quoteIdentifier(input.tracesTable)}
 ARRAY JOIN Events.Name AS EvName, Events.Attributes AS EvAttr
-WHERE (TraceId, SpanId) IN (${pairs}) AND EvName = ${quoteString(EXCEPTION_EVENT)}
+WHERE TraceId IN (${list}) AND EvName = ${quoteString(EXCEPTION_EVENT)}
   AND Timestamp >= $__fromTime - INTERVAL ${SPAN_LOOKBACK_MINUTES} MINUTE AND Timestamp <= $__toTime
-GROUP BY traceId, spanId, type`,
-    map: (rows) => new Set(rows.map((r) => spanErrorKey(String(r.traceId ?? ''), String(r.spanId ?? ''), String(r.type ?? '')))),
+GROUP BY traceId, type`,
+    map: (rows) => new Set(rows.map((r) => spanErrorKey(String(r.traceId ?? ''), String(r.type ?? '')))),
   };
+}
+
+/** Groups-table sort columns (URL `sortField`); the default is occurrences, most first. */
+export type ErrorSortField = 'groupId' | 'type' | 'message' | 'lastSeen' | 'occurrences';
+export interface ErrorSort {
+  field: ErrorSortField;
+  direction: 'asc' | 'desc';
+}
+export const DEFAULT_ERROR_SORT: ErrorSort = { field: 'occurrences', direction: 'desc' };
+
+const SORT_VALUE: Record<ErrorSortField, (g: ErrorGroup) => string | number> = {
+  groupId: (g) => g.groupId,
+  type: (g) => g.type.toLowerCase(),
+  message: (g) => g.message.toLowerCase(),
+  lastSeen: (g) => g.lastSeen,
+  occurrences: (g) => g.occurrences,
+};
+
+/** URL values are untrusted: anything unknown is the default sort. */
+export function parseErrorSort(field: string | undefined, direction: string | undefined): ErrorSort {
+  if (!field || !Object.prototype.hasOwnProperty.call(SORT_VALUE, field)) {
+    return DEFAULT_ERROR_SORT;
+  }
+  return { field: field as ErrorSortField, direction: direction === 'asc' ? 'asc' : 'desc' };
+}
+
+/** Stable sort: ties keep the contract's order (occurrences, then group id). */
+export function sortErrorGroups(groups: ErrorGroup[], sort: ErrorSort): ErrorGroup[] {
+  const pick = SORT_VALUE[sort.field];
+  const sign = sort.direction === 'asc' ? 1 : -1;
+  return [...groups].sort((a, b) => {
+    const x = pick(a);
+    const y = pick(b);
+    return x === y ? 0 : x > y ? sign : -sign;
+  });
+}
+
+/** Trace / span ids are hex; anything else in the URL is not a trace scope. */
+const HEX_ID = /^[0-9a-f]{1,64}$/i;
+
+/**
+ * Span conditions for the Errors tab opened from the waterfall's "View error" (`trace` and `span`
+ * URL keys; Kibana: kuery trace.id and span.id): only the exceptions on that trace (and span).
+ */
+export function traceScopeConditions(traceId: string | undefined, spanId: string | undefined): string[] {
+  if (!traceId || !HEX_ID.test(traceId)) {
+    return [];
+  }
+  const out = [`TraceId = ${quoteString(traceId)}`];
+  if (spanId && HEX_ID.test(spanId)) {
+    out.push(`SpanId = ${quoteString(spanId)}`);
+  }
+  return out;
 }
 
 /** Kibana's display id: the first characters of the group id. */

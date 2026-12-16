@@ -8,13 +8,14 @@ import { css } from '@emotion/css';
 import { dateTime, GrafanaTheme2 } from '@grafana/data';
 import { Badge, Drawer, IconButton, InteractiveTable, Stack, useStyles2, useTheme2 } from '@grafana/ui';
 import { useApm } from '../ApmContext';
-import { logEventsQuery, LogPattern, LogsScope, patternCondition } from '../contracts/logs';
+import { logEventsQuery, LogPattern, LogsScope, PatternChange, patternCondition } from '../contracts/logs';
 import { useContract } from '../contracts/useContract';
 import { LogsPanel } from './LogsPanel';
 import { Spark } from './Spark';
 
 const PATTERNS_PAGE_SIZE = 25;
 const DETAILS_HEIGHT = 480;
+const CHANGE_LABEL: Record<PatternChange, string> = { spike: 'Spike', step: 'Step change', none: 'No change' };
 const TIME_FORMAT = 'YYYY-MM-DD HH:mm:ss';
 export const SAMPLE_LABEL = 'Based on a 30% sample of the logs in this range.';
 
@@ -40,7 +41,7 @@ export function PatternsTable({ patterns, loading, sampled, onFilter, onDetails 
       {
         id: 'change',
         header: 'Change type',
-        cell: ({ row }: { row: { original: LogPattern } }) => (row.original.change === 'spike' ? 'Spike' : 'Other'),
+        cell: ({ row }: { row: { original: LogPattern } }) => CHANGE_LABEL[row.original.change],
       },
       {
         id: 'changeAt',
@@ -55,7 +56,7 @@ export function PatternsTable({ patterns, loading, sampled, onFilter, onDetails 
           <Spark
             times={row.original.timeline.map((_, i) => i)}
             values={row.original.timeline}
-            color={theme.visualization.getColorByName(row.original.change === 'spike' ? 'red' : 'blue')}
+            color={theme.visualization.getColorByName(row.original.change === 'none' ? 'blue' : 'red')}
           />
         ),
       },
@@ -111,8 +112,8 @@ export function PatternFlyout({ pattern, scope, onClose, onDiscover }: FlyoutPro
     <Drawer title="Pattern details" subtitle={pattern.pattern || '(empty body)'} onClose={onClose} size="lg">
       <div className={styles.flyout} data-testid="apm-logs-pattern-flyout">
         <Stack gap={1} alignItems="center">
-          <Badge color={pattern.change === 'spike' ? 'red' : 'blue'} text={`${pattern.count} events`} />
-          <Badge color="purple" text={pattern.change === 'spike' ? 'Spike' : 'Other'} />
+          <Badge color={pattern.change === 'none' ? 'blue' : 'red'} text={`${pattern.count} events`} />
+          <Badge color="purple" text={CHANGE_LABEL[pattern.change]} />
           {pattern.changeAt !== undefined && <span className={styles.note}>{`Change at ${dateTime(pattern.changeAt).format(TIME_FORMAT)}`}</span>}
           <IconButton name="compass" tooltip="Open in Discover" onClick={() => onDiscover(pattern)} />
         </Stack>

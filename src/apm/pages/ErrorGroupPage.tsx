@@ -3,7 +3,7 @@
  * occurrences chart and one error sample at a time (pager, `sample` URL key = index, newest
  * first) with its exception message, stack trace and metadata, linked to its trace and transaction.
  */
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useEffect, useMemo } from 'react';
 import { css } from '@emotion/css';
 import { dateTime, dateTimeFormat, GrafanaTheme2 } from '@grafana/data';
 import { Alert, Badge, Button, IconButton, Tab, TabContent, TabsBar, useStyles2, useTheme2 } from '@grafana/ui';
@@ -28,7 +28,7 @@ import {
 import { useContract } from '../contracts/useContract';
 import { discoverSpansUrl } from '../handoff';
 import { bucketSeconds, rangeSecondsOf } from '../sql/buckets';
-import { errorScope, getStyles as getTabStyles, traceSearch } from './ErrorsTab';
+import { errorScope, getStyles as getTabStyles, traceSearch, withoutErrorsTabKeys } from './ErrorsTab';
 
 const OCCURRENCE_BUCKETS = 30;
 const TABS = [
@@ -36,6 +36,7 @@ const TABS = [
   { id: 'metadata', label: 'Metadata' },
 ] as const;
 type TabId = (typeof TABS)[number]['id'];
+const DEFAULT_TAB: TabId = 'stack';
 const NO_STACK = 'No stack trace was recorded for this error (the SDK did not set exception.stacktrace).';
 
 export function ErrorGroupPage({ service }: { service: string }) {
@@ -92,7 +93,7 @@ export function ErrorGroupPage({ service }: { service: string }) {
       <div className={styles.header}>
         <Link
           className={styles.back}
-          to={{ pathname: prefixRoute(errorsPath), search: location.search.replace(/[?&]sample=\d+/, '') }}
+          to={{ pathname: prefixRoute(errorsPath), search: backSearch(location.search) }}
         >
           Errors
         </Link>
@@ -157,11 +158,31 @@ export function ErrorGroupPage({ service }: { service: string }) {
         {samples.data && list.length === 0 ? (
           <div className={styles.empty}>No error samples found for this group in the time range</div>
         ) : detail.data ? (
-          <Sample detail={detail.data} stale={detail.loading} search={location.search} service={service} />
+          <Sample
+            detail={detail.data}
+            stale={detail.loading}
+            search={location.search}
+            service={service}
+            tab={tabOf(search.get(APM_URL.detailTab))}
+            onTab={(t) => search.setApm({ [APM_URL.detailTab]: t === DEFAULT_TAB ? undefined : t })}
+          />
         ) : null}
       </div>
     </div>
   );
+}
+
+/** The Errors tab URL again: this page's own sample and tab keys dropped (trace scope, sort and page kept). */
+function backSearch(search: string): string {
+  const params = new URLSearchParams(search);
+  params.delete(APM_URL.sampleIndex);
+  params.delete(APM_URL.detailTab);
+  return params.toString();
+}
+
+/** The `dtab` URL value as a tab; anything unknown is the default. */
+function tabOf(raw: string | undefined): TabId {
+  return TABS.find((t) => t.id === raw)?.id ?? DEFAULT_TAB;
 }
 
 function Pager({ index, total, onChange }: { index: number; total: number; onChange: (i: number) => void }) {
@@ -192,20 +213,22 @@ function Sample({
   stale,
   search,
   service,
+  tab,
+  onTab,
 }: {
   detail: ErrorDetail;
   stale: boolean;
   search: string;
   service: string;
+  tab: TabId;
+  onTab: (tab: TabId) => void;
 }) {
   const styles = useStyles2(getStyles);
-  const [tab, setTab] = useState<TabId>('stack');
   const traceUrl = {
     pathname: prefixRoute(`${APM_ROUTE}/traces/${detail.traceId}`),
     search: traceSearch(search, detail.spanId),
   };
-  const params = new URLSearchParams(search);
-  params.delete(APM_URL.sampleIndex);
+  const params = withoutErrorsTabKeys(search);
   params.set(APM_URL.transactionName, detail.transactionName);
   const transactionUrl = {
     pathname: prefixRoute(`${APM_ROUTE}/services/${encodeURIComponent(service)}/transactions/view`),
@@ -214,7 +237,6 @@ function Sample({
   const keyValues: Array<[string, string]> = [
     ['Group ID', detail.groupId],
     ['Type', detail.type || '–'],
-    ['Handled', detail.handled ? 'yes' : 'no'],
     ['Span', `${detail.spanName} (${detail.spanKind})`],
     ['Service version', detail.resourceAttributes['service.version'] ?? '–'],
     ['SDK', detail.resourceAttributes['telemetry.sdk.language'] ?? '–'],
@@ -244,7 +266,7 @@ function Sample({
       <CodeBlock title="Exception message" text={detail.message} />
       <TabsBar>
         {TABS.map((t) => (
-          <Tab key={t.id} label={t.label} active={tab === t.id} onChangeTab={() => setTab(t.id)} />
+          <Tab key={t.id} label={t.label} active={tab === t.id} onChangeTab={() => onTab(t.id)} />
         ))}
       </TabsBar>
       <TabContent>

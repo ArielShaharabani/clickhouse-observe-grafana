@@ -7,6 +7,9 @@ import {
   errorGroupSparklinesQuery,
   errorGroupsQuery,
   spanErrorKeysQuery,
+  parseErrorSort,
+  sortErrorGroups,
+  traceScopeConditions,
   errorSamplesQuery,
   failedRateQuery,
   fillBuckets,
@@ -97,12 +100,37 @@ describe('error contracts (DC-ERR-01..07)', () => {
     ]);
   });
 
-  it('looks up the exception types of the sample spans of log groups', () => {
-    expect(spanErrorKeysQuery({ database: 'otel', tracesTable: 'otel_traces', spans: [{ traceId: '', spanId: 's' }] })).toBeNull();
-    const q = spanErrorKeysQuery({ database: 'otel', tracesTable: 'otel_traces', spans: [{ traceId: 'ab', spanId: 's1' }] })!;
-    expect(q.sql).toContain("(TraceId, SpanId) IN (('ab', 's1'))");
+  it('looks up the exception types of the sample traces of log groups', () => {
+    expect(spanErrorKeysQuery({ database: 'otel', tracesTable: 'otel_traces', traceIds: [''] })).toBeNull();
+    const q = spanErrorKeysQuery({ database: 'otel', tracesTable: 'otel_traces', traceIds: ['ab', 'ab'] })!;
+    expect(q.sql).toContain("TraceId IN ('ab')");
     expect(q.sql).toContain("EvName = 'exception'");
-    expect([...q.map([{ traceId: 't', spanId: 's', type: 'E' }])]).toEqual(['t/s/E']);
+    expect([...q.map([{ traceId: 't', type: 'E' }])]).toEqual(['t/E']);
+  });
+});
+
+describe('groups table state', () => {
+  const g = (groupId: string, occurrences: number, lastSeen: number, type = 'T') => ({ groupId, occurrences, lastSeen, message: 'm', type, handled: true, traceId: '' });
+  it('parses the URL sort and falls back to occurrences desc', () => {
+    expect(parseErrorSort(undefined, undefined)).toEqual({ field: 'occurrences', direction: 'desc' });
+    expect(parseErrorSort('lastSeen', 'asc')).toEqual({ field: 'lastSeen', direction: 'asc' });
+    expect(parseErrorSort('__proto__', 'asc')).toEqual({ field: 'occurrences', direction: 'desc' });
+  });
+  it('sorts stably in both directions', () => {
+    const rows = [g('a', 1, 30), g('b', 5, 10), g('c', 5, 20)];
+    expect(sortErrorGroups(rows, { field: 'occurrences', direction: 'desc' }).map((r) => r.groupId)).toEqual(['b', 'c', 'a']);
+    expect(sortErrorGroups(rows, { field: 'lastSeen', direction: 'asc' }).map((r) => r.groupId)).toEqual(['b', 'c', 'a']);
+  });
+  it('scopes to a trace (and span) only for hex ids', () => {
+    expect(traceScopeConditions('ab12', '9f')).toEqual(["TraceId = 'ab12'", "SpanId = '9f'"]);
+    expect(traceScopeConditions('ab12', undefined)).toEqual(["TraceId = 'ab12'"]);
+    expect(traceScopeConditions("x' OR 1=1", '9f')).toEqual([]);
+    expect(traceScopeConditions(undefined, '9f')).toEqual([]);
+  });
+  it('picks the most frequent message of a group, the latest on ties', () => {
+    const sql = errorGroupsQuery(base).sql;
+    expect(sql).toContain('argMax(message, (n, last))');
+    expect(sql).toContain('GROUP BY grouping_key, message, type, handled');
   });
 });
 
@@ -152,6 +180,6 @@ describe('error helpers', () => {
     const s = { view: {} as never, search: 'a or b', filters: [], timeRange: range, service: 's' };
     expect(errorScope(s).search).toBe('(a or b) and StatusCode:Error');
     expect(errorScope({ ...s, search: '' }).search).toBe('StatusCode:Error');
-    expect(traceSearch('?q=x&sample=3', 'abc')).toBe('q=x&sample=3&span=abc');
+    expect(traceSearch('?q=x&sample=3', 'abc')).toBe('q=x&span=abc');
   });
 });
