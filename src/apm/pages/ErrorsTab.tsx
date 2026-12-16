@@ -476,6 +476,9 @@ export const getStyles = (theme: GrafanaTheme2) => ({
     gap: ${theme.spacing(1)};
     white-space: nowrap;
   `,
+  nowrap: css`
+    white-space: nowrap;
+  `,
   stale: css`
     opacity: 0.6;
     transition: opacity 0.2s;
