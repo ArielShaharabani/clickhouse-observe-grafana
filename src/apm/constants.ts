@@ -93,4 +93,23 @@ export const APM_URL = {
   sampleRangeTo: 'sto',
   /** Dependencies: the selected dependency (destination) name. */
   dependency: 'dep',
+  /** Service map: the service the map is focused on (absent = whole map). */
+  mapFocus: 'focus',
+  /** Service map: how many hops around the focused service to draw. */
+  mapHops: 'hops',
 } as const;
+
+/** Service graph connector attribute keys (edge series; docs/spec/apm/lab/SCHEMA.md). */
+export const SG_ATTR = {
+  client: 'client',
+  server: 'server',
+  connectionType: 'connection_type',
+  failed: 'failed',
+  virtualNode: 'virtual_node',
+  clientDb: 'client_db.system.name',
+  clientMessaging: 'client_messaging.system',
+} as const;
+/** `virtual_node` attribute: which side of the edge no instrumented service answered for. */
+export const SG_VIRTUAL = { client: 'client', server: 'server' } as const;
+/** Service graph `client` of a request nobody called from an instrumented service. */
+export const SG_USER_CLIENT = 'user';
