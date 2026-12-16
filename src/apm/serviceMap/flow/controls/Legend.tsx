@@ -2,15 +2,8 @@
 import React from 'react';
 import { css } from '@emotion/css';
 import { GrafanaTheme2 } from '@grafana/data';
-import { Checkbox, Icon, useStyles2 } from '@grafana/ui';
-
-// Mirrors the visuals owner's thresholds (style.ts HEALTH_COLORS); swap to that export when it lands.
-export const HEALTH_LEGEND = [
-  { label: 'No failures', color: '#73bf69' },
-  { label: 'Failed rate above 0%', color: '#ff9830' },
-  { label: 'Failed rate 1% or more', color: '#f2495c' },
-  { label: 'Failed rate 5% or more', color: '#c4162a' },
-];
+import { Checkbox, Icon, useStyles2, useTheme2 } from '@grafana/ui';
+import { HEALTH_LABELS, HEALTH_LEVELS, healthColor } from '../style';
 
 export interface LegendProps {
   open: boolean;
@@ -21,6 +14,7 @@ export interface LegendProps {
 
 export function Legend({ open, onToggle, showLabels, onShowLabels }: LegendProps) {
   const styles = useStyles2(getStyles);
+  const theme = useTheme2();
   return (
     <div className={styles.box} data-testid="apm-map-legend">
       <button type="button" className={styles.head} onClick={onToggle} aria-expanded={open}>
@@ -46,12 +40,16 @@ export function Legend({ open, onToggle, showLabels, onShowLabels }: LegendProps
             <Icon name="arrows-h" /> Two-way request
           </div>
           <div className={styles.title}>Failed rate</div>
-          {HEALTH_LEGEND.map((h) => (
-            <div key={h.label} className={styles.row}>
-              <span className={styles.dot} style={{ background: h.color }} /> {h.label}
+          {HEALTH_LEVELS.map((level) => (
+            <div key={level} className={styles.row}>
+              <span className={styles.dot} style={{ background: healthColor(theme, level) }} /> {HEALTH_LABELS[level]}
             </div>
           ))}
-          <Checkbox label="Calls and latency on connections" value={showLabels} onChange={(e) => onShowLabels(e.currentTarget.checked)} />
+          <Checkbox
+            label="Calls and latency on connections"
+            value={showLabels}
+            onChange={(e) => onShowLabels(e.currentTarget.checked)}
+          />
         </div>
       )}
     </div>
@@ -110,7 +108,9 @@ const getStyles = (theme: GrafanaTheme2) => {
     stack: css`
       ${shape};
       border-radius: 3px;
-      box-shadow: 3px 3px 0 -1px ${theme.colors.background.primary}, 3px 3px 0 ${theme.colors.text.secondary};
+      box-shadow:
+        3px 3px 0 -1px ${theme.colors.background.primary},
+        3px 3px 0 ${theme.colors.text.secondary};
     `,
     dot: css`
       display: inline-block;

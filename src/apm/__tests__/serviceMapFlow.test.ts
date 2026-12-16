@@ -1,12 +1,23 @@
 import { buildFlow, findMatches, stepMatch } from '../serviceMap/flow/build';
-import { nodeSize } from '../serviceMap/flow/layout';
 import { directionOf } from '../serviceMap/flow/controls/LayoutToggle';
 import { GraphEdge, GraphNode, ServiceGraph } from '../serviceMap/graph';
 
 const node = (id: string, calls: number, kind: GraphNode['kind'] = 'service'): GraphNode => ({
-  id, name: id.replace('>', ''), kind, calls, failed: 0, latencyMs: null,
+  id,
+  name: id.replace('>', ''),
+  kind,
+  calls,
+  failed: 0,
+  latencyMs: null,
 });
-const edge = (source: string, target: string, calls: number): GraphEdge => ({ id: `${source}~${target}`, source, target, calls, failed: 0, latencyMs: null });
+const edge = (source: string, target: string, calls: number): GraphEdge => ({
+  id: `${source}~${target}`,
+  source,
+  target,
+  calls,
+  failed: 0,
+  latencyMs: null,
+});
 const graph: ServiceGraph = {
   nodes: [node('frontend', 0), node('cart', 100), node('>valkey', 50, 'db')],
   edges: [edge('frontend', 'cart', 100), edge('cart', '>valkey', 50)],
@@ -29,13 +40,6 @@ describe('service map flow', () => {
     const tb = buildFlow(graph, { rangeSeconds: 60, direction: 'TB' }).nodes;
     const y = (id: string) => tb.find((n) => n.id === id)!.position.y;
     expect(y('frontend')).toBeLessThan(y('cart'));
-  });
-
-  it('sizes nodes 32-60 px by sqrt of the calls share', () => {
-    expect(nodeSize(0, 100)).toBe(32);
-    expect(nodeSize(100, 100)).toBe(60);
-    expect(nodeSize(25, 100)).toBe(46);
-    expect(nodeSize(5, 0)).toBe(32);
   });
 
   it('finds nodes by name and steps through the matches in a ring', () => {

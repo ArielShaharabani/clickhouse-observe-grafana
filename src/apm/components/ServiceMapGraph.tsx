@@ -8,10 +8,18 @@ import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { css } from '@emotion/css';
 import { GrafanaTheme2 } from '@grafana/data';
 import { Alert, Icon, Tooltip, useStyles2, useTheme2 } from '@grafana/ui';
-import { Background, ControlButton, Controls, MiniMap, ReactFlow, ReactFlowProvider, useReactFlow } from '@xyflow/react';
+import {
+  Background,
+  ControlButton,
+  Controls,
+  MiniMap,
+  ReactFlow,
+  ReactFlowProvider,
+  useReactFlow,
+} from '@xyflow/react';
 import '@xyflow/react/dist/style.css';
 import { useApm } from '../ApmContext';
-import { serviceMapEdgesQuery } from '../contracts/serviceMap';
+import { messagingConsumersQuery, serviceLanguagesQuery, serviceMapEdgesQuery } from '../contracts/serviceMap';
 import { useContract } from '../contracts/useContract';
 import { rangeSecondsOf } from '../sql/buckets';
 import { buildFlow, findMatches, stepMatch } from '../serviceMap/flow/build';
@@ -22,12 +30,11 @@ import { DependencyNode } from '../serviceMap/flow/nodes/DependencyNode';
 import { GroupNode } from '../serviceMap/flow/nodes/GroupNode';
 import { ServiceNode } from '../serviceMap/flow/nodes/ServiceNode';
 import { MapEdge } from '../serviceMap/flow/edges/MapEdge';
-import { edgeDiscoverUrl } from '../serviceMap/flow/links';
 import { EdgePopover } from '../serviceMap/flow/popover/EdgePopover';
 import { NodePopover } from '../serviceMap/flow/popover/NodePopover';
 import { MAP_EDGE_TYPE, MAP_NODE_TYPE, MapDirection } from '../serviceMap/flow/model';
 import { buildServiceGraph, ServiceGraph } from '../serviceMap/graph';
-import { nodeUrls, UrlContext } from '../serviceMap/urls';
+import { edgeDiscoverUrl, nodeUrls, UrlContext } from '../serviceMap/urls';
 
 export const DEFAULT_HOPS = 1;
 const LOADING_KEY = 'service-map';
@@ -63,8 +70,24 @@ export function ServiceMapGraph({ focus, hops = DEFAULT_HOPS, direction = 'LR', 
   const { timeRange } = search;
   const query = serviceMapEdgesQuery({ database, tracesTable: config.logsTable, conditions });
   const edges = useContract(query, config.datasourceUid, timeRange, refreshNonce);
-  const full = useMemo(() => buildServiceGraph(edges.data ?? []), [edges.data]);
-  const graph = useMemo(() => buildServiceGraph(edges.data ?? [], { focus, hops }), [edges.data, focus, hops]);
+  // Language icons and topic -> consumer edges: small side queries, the map draws without them meanwhile.
+  const tables = { database, tracesTable: config.logsTable };
+  const languages = useContract(serviceLanguagesQuery(tables), config.datasourceUid, timeRange, refreshNonce);
+  const consumers = useContract(
+    messagingConsumersQuery({ ...tables, conditions }),
+    config.datasourceUid,
+    timeRange,
+    refreshNonce
+  );
+  const extras = useMemo(
+    () => ({ languages: languages.data, consumers: consumers.data }),
+    [languages.data, consumers.data]
+  );
+  const full = useMemo(() => buildServiceGraph(edges.data ?? [], extras), [edges.data, extras]);
+  const graph = useMemo(
+    () => buildServiceGraph(edges.data ?? [], { ...extras, focus, hops }),
+    [edges.data, extras, focus, hops]
+  );
   const [forcedFor, setForcedFor] = useState<string | undefined>();
   const forced = forcedFor === (focus ?? '');
 
@@ -109,7 +132,13 @@ export function ServiceMapGraph({ focus, hops = DEFAULT_HOPS, direction = 'LR', 
       ) : (
         graph.nodes.length > 0 && (
           <ReactFlowProvider>
-            <Canvas graph={graph} focus={focus} direction={direction} rangeSeconds={rangeSeconds} urlContext={urlContext} />
+            <Canvas
+              graph={graph}
+              focus={focus}
+              direction={direction}
+              rangeSeconds={rangeSeconds}
+              urlContext={urlContext}
+            />
           </ReactFlowProvider>
         )
       )}
@@ -147,10 +176,18 @@ function Canvas({ graph, focus, direction, rangeSeconds, urlContext }: CanvasPro
   const popover = openPopover?.layout === base.nodes ? openPopover : undefined;
   const matchedIds = useMemo(() => new Set(matches.map((m) => m.id)), [matches]);
   const nodes = useMemo(
-    () => base.nodes.map((n) => ({ ...n, selected: popover?.kind === 'node' && popover.id === n.id, data: { ...n.data, matched: matchedIds.has(n.id) } })),
+    () =>
+      base.nodes.map((n) => ({
+        ...n,
+        selected: popover?.kind === 'node' && popover.id === n.id,
+        data: { ...n.data, matched: matchedIds.has(n.id) },
+      })),
     [base.nodes, matchedIds, popover]
   );
-  const edges = useMemo(() => base.edges.map((e) => ({ ...e, selected: popover?.kind === 'edge' && popover.id === e.id })), [base.edges, popover]);
+  const edges = useMemo(
+    () => base.edges.map((e) => ({ ...e, selected: popover?.kind === 'edge' && popover.id === e.id })),
+    [base.edges, popover]
+  );
 
   // Fit the whole map when the drawing changes (data, focus, layout direction).
   useEffect(() => {
@@ -167,7 +204,10 @@ function Canvas({ graph, focus, direction, rangeSeconds, urlContext }: CanvasPro
         const c = flow.getInternalNode(node.id);
         const w = c?.measured.width ?? 0;
         const h = c?.measured.height ?? 0;
-        flow.setCenter(node.position.x + w / 2, node.position.y + h / 2, { zoom: Math.max(flow.getZoom(), FOCUS_ZOOM), duration: FIT_MS });
+        flow.setCenter(node.position.x + w / 2, node.position.y + h / 2, {
+          zoom: Math.max(flow.getZoom(), FOCUS_ZOOM),
+          duration: FIT_MS,
+        });
       }
     },
     [base.nodes, matches, flow]
@@ -259,15 +299,15 @@ function Canvas({ graph, focus, direction, rangeSeconds, urlContext }: CanvasPro
         />
       </div>
       <div className={styles.topRight}>
-        <Legend open={legendOpen} onToggle={() => setLegendOpen((o) => !o)} showLabels={showLabels} onShowLabels={setShowLabels} />
+        <Legend
+          open={legendOpen}
+          onToggle={() => setLegendOpen((o) => !o)}
+          showLabels={showLabels}
+          onShowLabels={setShowLabels}
+        />
       </div>
       {shown && popover && (
-        <div
-          className={styles.popover}
-          style={{ left: popover.x, top: popover.y, width: POPOVER_WIDTH }}
-          role="dialog"
-          aria-label={`Details for ${shown.label}. Press Escape to close.`}
-        >
+        <div className={styles.popover} style={{ left: popover.x, top: popover.y, width: POPOVER_WIDTH }}>
           {shown.node ? (
             <NodePopover
               node={shown.node}
@@ -282,7 +322,7 @@ function Canvas({ graph, focus, direction, rangeSeconds, urlContext }: CanvasPro
               source={shown.source!}
               target={shown.target!}
               scale={base.scale}
-              discover={edgeDiscoverUrl(shown.source!, urlContext)}
+              discover={edgeDiscoverUrl(shown.edge!, graph, urlContext)}
               onClose={() => setPopover(undefined)}
             />
           )}
@@ -300,7 +340,11 @@ function resolve(p: Popover, graph: ServiceGraph) {
   const edge = graph.edges.find((e) => e.id === p.id);
   const source = graph.nodes.find((n) => n.id === edge?.source);
   const target = graph.nodes.find((n) => n.id === edge?.target);
-  return edge && source && target && { label: `connection from ${source.name} to ${target.name}`, edge, source, target, node: undefined };
+  return (
+    edge &&
+    source &&
+    target && { label: `connection from ${source.name} to ${target.name}`, edge, source, target, node: undefined }
+  );
 }
 
 function sourceNote(source: string): string {
