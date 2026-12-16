@@ -26,6 +26,11 @@ environment is active, on `otel_traces` (client spans self-joined with their chi
 | Source choice, sg/raw row mapping, graph building, focus, frames | `src/apm/__tests__/serviceMap.test.ts` | jest |
 | Whole map, focus + hops, unknown focus | `tests/features/apm-map.spec.ts` | not run (coordinator) |
 
+## Notes from the browser check
+- Screenshots: `C:/Users/Ariel/co-wt/apm-map-shots/{map,focus,menu,raw,after-details}.png`. The node context menu shows Details / Explore spans in Discover / Focus map on this node; Details lands on the service overview keeping range and search.
+- Raw mode is not exact for uninstrumented hops: an exit span whose child span is missing shows a dependency node (e.g. `email:6060` next to `email`).
+- Entry points with no incoming edge show "- / 0 tpm" in the node.
+
 ## Deferred
 - Kafka producer -> consumer edges (consumers carry span links, not parents; rebase DC-MAP-01 join on `Links`).
 - Grouping of 4+ same-type dependency targets (DC-MAP-02); URL-named load-generator nodes stay separate on sg.
