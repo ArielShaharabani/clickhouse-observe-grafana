@@ -27,3 +27,6 @@ Marker SQL verified with a synthetic version change (`mapUpdate(ResourceAttribut
 - Instance metrics page: links to `/metrics?node=<id>`, the Metrics tab is another agent's.
 - Kubernetes / cloud fields stay empty (no k8sattributes / resourcedetection in the collector); CPU/memory for non-JVM runtimes need extra metric candidates.
 - Stored (manual) annotations: need a new table.
+
+## Browser check
+Screenshots in `C:/Users/Ariel/co-wt/apm-instances-shots/` (checkout24h.png: 17 instances, bubble chart, expanded details; ad3.png: CPU/memory columns). Markers could not be seen live (one `service.version` in the lab); the annotation layer is Visualize's own and the SQL was verified with a synthetic version change. Note: a service with spans that are not SERVER/CONSUMER roots (ad, checkout) uses the raw source for the instance numbers, so very long spans (flagd streams) show in latency.

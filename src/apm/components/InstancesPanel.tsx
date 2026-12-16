@@ -6,7 +6,7 @@
  */
 import React, { useEffect, useMemo, useState } from 'react';
 import { css } from '@emotion/css';
-import { FieldMatcherID, FieldType, GrafanaTheme2, LoadingState, createDataFrame } from '@grafana/data';
+import { FieldMatcherID, FrameMatcherID, FieldType, GrafanaTheme2, LoadingState, createDataFrame } from '@grafana/data';
 import { locationService, PanelRenderer } from '@grafana/runtime';
 import { Alert, IconButton, InteractiveTable, useStyles2, useTheme2 } from '@grafana/ui';
 import { Link, useLocation } from 'react-router-dom';
@@ -42,11 +42,20 @@ interface Props {
 
 const XY_PLUGIN = 'xychart';
 const BUBBLE_HEIGHT = 240;
+const BUBBLE_SIZE = 14;
 const FIELD_TPM = 'Throughput (tpm)';
 const FIELD_LATENCY = 'Latency (ms)';
 const FIELD_NODE = 'Instance';
 
-export function InstancesPanel({ service, transactionType, hasNonSmRoots, latencyAgg, latencyLabel, scope, onLoading }: Props) {
+export function InstancesPanel({
+  service,
+  transactionType,
+  hasNonSmRoots,
+  latencyAgg,
+  latencyLabel,
+  scope,
+  onLoading,
+}: Props) {
   const styles = useStyles2(getStyles);
   const theme = useTheme2();
   const { config, database, conditions, search, refreshNonce } = useApm();
@@ -55,8 +64,18 @@ export function InstancesPanel({ service, transactionType, hasNonSmRoots, latenc
   const base = { database, tracesTable: config.logsTable, service, transactionType, conditions, hasNonSmRoots };
   const sparkBucket = bucketSeconds(rangeSeconds, SPARKLINE_BUCKETS);
 
-  const main = useContract(instancesQuery({ ...base, bucketSeconds: sparkBucket, rangeSeconds }), config.datasourceUid, timeRange, refreshNonce);
-  const runtime = useContract(instanceRuntimeQuery({ database, service }), config.datasourceUid, timeRange, refreshNonce);
+  const main = useContract(
+    instancesQuery({ ...base, bucketSeconds: sparkBucket, rangeSeconds }),
+    config.datasourceUid,
+    timeRange,
+    refreshNonce
+  );
+  const runtime = useContract(
+    instanceRuntimeQuery({ database, service }),
+    config.datasourceUid,
+    timeRange,
+    refreshNonce
+  );
   const nodes = useMemo(() => (main.data ?? []).map((i) => i.node), [main.data]);
   const spark = useContract(
     nodes.length > 0 ? instanceSparklinesQuery({ ...base, bucketSeconds: sparkBucket, nodes }) : null,
@@ -74,7 +93,12 @@ export function InstancesPanel({ service, transactionType, hasNonSmRoots, latenc
   useEffect(() => onLoading?.(loading), [loading, onLoading]);
 
   const rows: InstanceRow[] = useMemo(
-    () => (main.data ?? []).map((i) => ({ ...i, cpu: runtime.data?.get(i.node)?.cpu ?? null, memory: runtime.data?.get(i.node)?.memory ?? null })),
+    () =>
+      (main.data ?? []).map((i) => ({
+        ...i,
+        cpu: runtime.data?.get(i.node)?.cpu ?? null,
+        memory: runtime.data?.get(i.node)?.memory ?? null,
+      })),
     [main.data, runtime.data]
   );
   const latencyOf = (i: InstanceRow) => (latencyAgg === 'p95' ? i.p95Ms : latencyAgg === 'p99' ? i.p99Ms : i.avgMs);
@@ -82,11 +106,16 @@ export function InstancesPanel({ service, transactionType, hasNonSmRoots, latenc
   const columns = useMemo(() => {
     const metric = (text: string, times: number[], values: Array<number | null>, color: string) => (
       <div className={styles.metric}>
-        <Spark times={times} values={values} color={color} />
+        <div className={styles.sparkSlot}>
+          <Spark times={times} values={values} color={color} />
+        </div>
         <span className={styles.metricText}>{text}</span>
       </div>
     );
-    const txSeries = (node: string, pick: (p: { avgMs: number | null; tpm: number; failureRate: number | null }) => number | null) => {
+    const txSeries = (
+      node: string,
+      pick: (p: { avgMs: number | null; tpm: number; failureRate: number | null }) => number | null
+    ) => {
       const pts = spark.data?.get(node) ?? [];
       return { times: pts.map((p) => p.time), values: pts.map(pick) };
     };
@@ -101,7 +130,11 @@ export function InstancesPanel({ service, transactionType, hasNonSmRoots, latenc
         id: 'node',
         header: 'Node name',
         sortType: 'string' as const,
-        cell: ({ row }: Cell) => <span className={styles.node}>{row.original.node}</span>,
+        cell: ({ row }: Cell) => (
+          <span className={styles.node} title={row.original.node}>
+            {row.original.node}
+          </span>
+        ),
       },
       {
         id: 'latency',
@@ -157,7 +190,12 @@ export function InstancesPanel({ service, transactionType, hasNonSmRoots, latenc
         id: 'actions',
         header: '',
         cell: ({ row }: Cell) => (
-          <InstanceActions instance={row.original} service={service} scope={scope} onFilter={(pill) => search.addFilters([pill])} />
+          <InstanceActions
+            instance={row.original}
+            service={service}
+            scope={scope}
+            onFilter={(pill) => search.addFilters([pill])}
+          />
         ),
       },
     ];
@@ -203,7 +241,15 @@ export function InstancesPanel({ service, transactionType, hasNonSmRoots, latenc
 const INSTANCE_PAGE_SIZE = 10;
 
 /** Grafana's XY chart: one bubble per instance, throughput on X, latency on Y. */
-function InstanceBubbles({ rows, latencyOf, loading }: { rows: InstanceRow[]; latencyOf: (i: InstanceRow) => number | null; loading: boolean }) {
+function InstanceBubbles({
+  rows,
+  latencyOf,
+  loading,
+}: {
+  rows: InstanceRow[];
+  latencyOf: (i: InstanceRow) => number | null;
+  loading: boolean;
+}) {
   const styles = useStyles2(getStyles);
   const { search } = useApm();
   const [el, setEl] = useState<HTMLDivElement | null>(null);
@@ -232,9 +278,17 @@ function InstanceBubbles({ rows, latencyOf, loading }: { rows: InstanceRow[]; la
             width={width}
             height={BUBBLE_HEIGHT}
             data={{ state: LoadingState.Done, series: [frame], timeRange: search.timeRange }}
+            fieldConfig={{ defaults: { custom: { pointSize: { fixed: BUBBLE_SIZE } } }, overrides: [] }}
             options={{
               mapping: 'manual',
-              series: [{ x: byName(FIELD_TPM), y: byName(FIELD_LATENCY), name: { fixed: 'Instances' } }],
+              series: [
+                {
+                  frame: { matcher: { id: FrameMatcherID.byIndex, options: 0 } },
+                  x: byName(FIELD_TPM),
+                  y: byName(FIELD_LATENCY),
+                  name: { fixed: 'Instances' },
+                },
+              ],
               legend: { showLegend: false },
             }}
           />
@@ -262,7 +316,7 @@ function InstanceActions({
   const metrics = new URLSearchParams(location.search);
   metrics.set(APM_URL.instance, instance.node);
   return (
-    <div className={css({ display: 'flex', gap: 4 })}>
+    <div className={css({ display: 'flex', gap: 4, flexShrink: 0, whiteSpace: 'nowrap' })}>
       <IconButton
         name="filter"
         size="sm"
@@ -270,7 +324,13 @@ function InstanceActions({
         disabled={!filterable}
         onClick={() => onFilter(pill)}
       />
-      <Link to={{ pathname: prefixRoute(`${APM_ROUTE}/services/${encodeURIComponent(service)}/metrics`), search: metrics.toString() }} aria-label="Instance metrics">
+      <Link
+        to={{
+          pathname: prefixRoute(`${APM_ROUTE}/services/${encodeURIComponent(service)}/metrics`),
+          search: metrics.toString(),
+        }}
+        aria-label="Instance metrics"
+      >
         <IconButton name="graph-bar" size="sm" tooltip="Instance metrics" tabIndex={-1} />
       </Link>
       <IconButton
@@ -288,14 +348,36 @@ function InstanceActions({
 function InstanceDetailsRow({ service, node }: { service: string; node: string }) {
   const styles = useStyles2(getStyles);
   const { config, database, search, refreshNonce } = useApm();
-  const query = useMemo(() => instanceDetailsQuery({ database, tracesTable: config.logsTable, service, node }), [database, config.logsTable, service, node]);
+  const query = useMemo(
+    () => instanceDetailsQuery({ database, tracesTable: config.logsTable, service, node }),
+    [database, config.logsTable, service, node]
+  );
   const { data, loading } = useContract(query, config.datasourceUid, search.timeRange, refreshNonce);
   if (!data) {
-    return <div className={styles.details}>{loading ? 'Loading instance details...' : 'No details in this time range'}</div>;
+    return (
+      <div className={styles.details}>{loading ? 'Loading instance details...' : 'No details in this time range'}</div>
+    );
   }
   const groups: Array<[string, Array<[string, string]>]> = [
-    ['Service', [['service.node.name', data.node], ['service.version', data.version], ['service.runtime.name', data.runtimeName], ['service.runtime.version', data.runtimeVersion], ['agent', data.agent]]],
-    ['Container', [['container.id', data.containerId], ['host.name', data.hostName], ['kubernetes.pod.name', data.pod], ['kubernetes.namespace', data.namespace]]],
+    [
+      'Service',
+      [
+        ['service.node.name', data.node],
+        ['service.version', data.version],
+        ['service.runtime.name', data.runtimeName],
+        ['service.runtime.version', data.runtimeVersion],
+        ['agent', data.agent],
+      ],
+    ],
+    [
+      'Container',
+      [
+        ['container.id', data.containerId],
+        ['host.name', data.hostName],
+        ['kubernetes.pod.name', data.pod],
+        ['kubernetes.namespace', data.namespace],
+      ],
+    ],
     ['Cloud', [['cloud.provider', data.cloudProvider]]],
   ];
   return (
@@ -356,6 +438,11 @@ const getStyles = (theme: GrafanaTheme2) => ({
     font-weight: ${theme.typography.fontWeightMedium};
   `,
   node: css`
+    display: block;
+    max-width: 110px;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
     font-family: ${theme.typography.fontFamilyMonospace};
     font-size: ${theme.typography.bodySmall.fontSize};
   `,
@@ -364,8 +451,12 @@ const getStyles = (theme: GrafanaTheme2) => ({
     align-items: center;
     gap: ${theme.spacing(1)};
   `,
+  sparkSlot: css`
+    width: 96px;
+    flex-shrink: 0;
+  `,
   metricText: css`
-    min-width: 72px;
+    min-width: 56px;
     text-align: right;
     font-variant-numeric: tabular-nums;
   `,
