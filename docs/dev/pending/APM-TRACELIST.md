@@ -13,7 +13,14 @@ SQL impact: one extra column (`process.runtime.name`) in the existing read-only 
 ## Decision
 - Vanilla Grafana: kept `InteractiveTable` (manual sort through `fetchData`, sorting done in `tracesTable.ts` so the URL is the single state), Grafana `Pagination` and `Combobox` for the pager. A runtime "icon" is a small coloured badge (Grafana ships no language logos).
 - Source: RAW only. Rebase `global-inventory.md` DC-INV-03: spanmetrics carry no parent id, and root spans that are not SERVER/CONSUMER (frontend-web, load-generator, accounting `order-consumed`) are invisible to them. The query is `ParentSpanId = ''` on `otel_traces`, so those services are listed.
+- Explore hand-off lead columns are Discover's core Time and Service (isCore, restored from the view mapping), then span name, kind, duration, status.
 - Shared files touched (additive): `constants.ts` (`RES_ATTR.runtime`, `APM_URL.sortField/sortDirection/page/pageSize`), `ApmContext.ts` (`queryError`), `components/ApmShell.tsx` (provides `queryError`, hides the parse alert on `/apm/traces`).
+
+## Left nav / breadcrumb on APM pages
+- Observed: on `/apm/traces`, `/apm/service-map` and `/apm/dependencies` the left nav highlighted "ClickHouse Observe" (not APM) and the breadcrumb was `More apps > ClickHouse Observe` without "APM"; `/apm/services` and service pages were fine.
+- Root cause: Grafana marks a plugin page active when the current URL starts with the include's `path` (`buildPluginSectionNav`: `currentUrl.startsWith(page.url)`). The APM include pointed at `/apm/services`, so only URLs under it matched. `src/plugin.json` already has `/apm` (commit da0fb8d), but the dev build kept serving the OLD `dist/plugin.json` (`/apm/services`): webpack's filesystem cache (`node_modules/.cache/webpack`) is shared by every worktree through the node_modules junction and replays the copied `plugin.json` asset. A normal build from a clean cache (CI, release) ships `/apm`.
+- Verified: with `dist/plugin.json` regenerated from `src/plugin.json` and the container restarted, all of `logs`, `visualize`, `apm/services`, `apm/traces`, `apm/service-map`, `apm/dependencies`, `apm/services/checkout/overview` highlight APM and show `More apps > ClickHouse Observe > APM`. No source change was needed for all APM top-level pages; shared files touched for this: none.
+- Dev note: after changing `plugin.json`, copy it into `dist/` (replace `%TODAY%`, `%VERSION%`) or clear the webpack cache, then restart Grafana.
 
 ## Data source per panel
 - Traces table: raw (`otel_traces`, root spans). Search, filters and environment compile into the same WHERE.
