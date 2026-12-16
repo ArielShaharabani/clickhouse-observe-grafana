@@ -1,7 +1,7 @@
 import { expect } from '@grafana/plugin-e2e';
 import { test } from '../fixtures';
 
-// APM service map (feature 10): Grafana's Node graph on the service graph edges, focus + hops in the
+// APM service map (feature 10): React Flow canvas on the service graph edges, focus + hops in the
 // URL. Needs the APM lab datasource and the shared APM data views (see apm-container.sh).
 
 const APP = '/a/poortuna-clickhouse-observe-app';
@@ -13,7 +13,9 @@ test('draws the whole map and its source note', async ({ page }) => {
   await page.goto(MAP);
   await expect(page.getByTestId('apm-map')).toBeVisible();
   await expect(page.getByText(/services and dependencies,/)).toBeVisible();
-  await expect(page.locator('[data-testid="apm-map"] svg').first()).toBeVisible();
+  await expect(page.getByTestId('apm-map-canvas')).toBeVisible();
+  await expect(page.locator('.react-flow__node').first()).toBeVisible();
+  await expect(page.getByTestId('apm-map-legend')).toBeVisible();
 });
 
 test('focus narrows the map to a service and its neighbours', async ({ page }) => {
@@ -27,4 +29,22 @@ test('focus narrows the map to a service and its neighbours', async ({ page }) =
 test('an unknown focus shows the empty state', async ({ page }) => {
   await page.goto(`${MAP}&focus=no-such-service`);
   await expect(page.getByTestId('apm-map-empty')).toContainText('No service named');
+});
+
+test('layout toggle sets the URL and find highlights a match', async ({ page }) => {
+  await page.goto(MAP);
+  await expect(page.locator('.react-flow__node').first()).toBeVisible();
+  await page.getByText('Vertical', { exact: true }).click();
+  await expect(page).toHaveURL(/layout=vertical/);
+  await page.keyboard.press('Control+k');
+  await page.getByLabel('Find in map').fill('checkout');
+  await expect(page.getByTestId('apm-map-find-status')).toContainText('Active match');
+});
+
+test('clicking a node opens its popover and Escape closes it', async ({ page }) => {
+  await page.goto(MAP);
+  await page.locator('.react-flow__node').first().click();
+  await expect(page.getByRole('dialog', { name: /Details for/ })).toBeVisible();
+  await page.keyboard.press('Escape');
+  await expect(page.getByRole('dialog', { name: /Details for/ })).toBeHidden();
 });

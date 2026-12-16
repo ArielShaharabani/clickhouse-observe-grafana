@@ -103,6 +103,8 @@ export const APM_URL = {
   mapFocus: 'focus',
   /** Service map: how many hops around the focused service to draw. */
   mapHops: 'hops',
+  /** Service map: layout direction, 'vertical' (absent = horizontal). */
+  mapLayout: 'layout',
   /** Logs tab: events (default, absent) | patterns (APM-LOGS-02). */
   logMode: 'mode',
   /** Traces list: sort column (Kibana's sortField) and direction (asc | desc); absent = impact desc. */
