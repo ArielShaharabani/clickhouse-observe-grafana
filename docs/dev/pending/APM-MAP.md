@@ -43,3 +43,13 @@ environment is active, on `otel_traces` (client spans self-joined with their chi
 - Initial fit: Grafana's Node graph keeps scale 1 and does not fit itself to its panel (the old fixed 640 px panel cropped a 940 x 1564 drawing). `ServiceMapGraph` measures the drawing (`getBBox` of the graph group once the async layout settles) and sizes the panel to it (+96 px, 640..2400), so nothing is cropped and the legend clears the nodes. Whole map and focus map checked.
 - Popover: `title` / `subTitle` fields get display names (Name / Type); counts are text fields (a number field shows two decimals and a "short" unit). The "Open in Explore" group heading above the links is Grafana's own and cannot be removed from the data frame (deferred, cosmetic).
 - Details of a backend node now lands on a dependency page with data (see APM-DEPS.md).
+
+## v2 map-data
+Built (pure functions, jest in `__tests__/serviceMap.test.ts`):
+- `EdgeStat.subtype` (raw: `DESTINATION_SUBTYPE` incl. grpc/http; sg: `client_db.system.name` / `client_messaging.system`, else name hints such as redis/valkey/postgres/kafka, else `http`). Node gets `subtype`. `valkey-cart` is now `db`/`valkey` (not external). sg targets that are URLs (`http://host:8080/path`) become the host. A target the service graph calls `unknown` stays a node named `unknown` (the data does name it so).
+- `serviceLanguagesQuery` (DC-MAP-03) -> `Record<service, language>`, probe of first/last 5 min of the range. Lab: ~0.1-0.9 s incl. docker exec at 1 h and 24 h. Passed as `buildServiceGraph(stats, { languages })`.
+- `messagingConsumersQuery` (DC-MAP-04): Consumer spans per service/system/topic. Lab: 0.5 s 1 h, 1.5 s 24 h. `buildServiceGraph(stats, { consumers })` adds topic -> consumer edges (sg node `kafka` matches by system, raw `kafka/orders` by system/topic) and counts them as calls received by the consumer.
+- Two-way edges (`serviceMap/group.ts mergeBidirectional`): A->B + B->A = one edge with `bidirectional`, `forward`, `reverse` (`EdgeDirection`), totals summed.
+- Kibana grouping (`groupExternals`): >= 4 `external` dependencies with the identical caller set -> `group` node `N resources` (`members`, id `>group:<callers>`); edges per caller rewritten. Applied after focus; `{ group: false }` turns it off.
+- Raw edges query cost is unchanged apart from one extra `any(subtype)` column (lab 1 h ~5 s, 24 h ~37 s: the existing join, not new).
+Deferred: grpc subtype on the sg path (the connector has no rpc attribute); consumers do not yet split per topic on the sg path.

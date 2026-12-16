@@ -1,4 +1,6 @@
-import { rawEdgeStats, serviceMapEdgesQuery, sgEdgeStats } from '../contracts/serviceMap';
+import {
+  consumerStats, hostOfUrl, languageMap, messagingConsumersQuery, rawEdgeStats, serviceLanguagesQuery, serviceMapEdgesQuery, sgEdgeStats,
+} from '../contracts/serviceMap';
 import { buildServiceGraph, focusGraph } from '../serviceMap/graph';
 import { toNodeGraphFrames } from '../serviceMap/frames';
 
@@ -83,5 +85,89 @@ describe('graph building (DC-MAP-02)', () => {
     expect(nodes.fields.find((f) => f.name === 'title')?.config.displayName).toBe('Name');
     expect(nodes.fields.find((f) => f.name === 'subTitle')?.config.displayName).toBe('Type');
     expect(nodes.fields.find((f) => f.name === 'detail__Calls received')?.values[0]).toMatch(/^[\d,]+$/);
+  });
+});
+
+describe('map v2 data: subtype, language, two-way, groups, consumers', () => {
+  const stat = (source: string, target: string, over: Record<string, unknown> = {}) => ({
+    source, target, dependency: false, depType: 'external' as const, calls: 10, failed: 0, latencyMs: 10, ...over,
+  });
+  const dep = (source: string, target: string, over: Record<string, unknown> = {}) => stat(source, target, { dependency: true, ...over });
+
+  it('types sg dependencies: attributes, then name hints (valkey is a db), URL targets are http hosts', () => {
+    const row = (server: string, dbSystem = '', messaging = '') => ({
+      kind: 'calls', client: 'cart', server, virtualNode: 'server', dbSystem, messaging, calls: 3, failed: 0, sumSeconds: 0,
+    });
+    const stats = sgEdgeStats([
+      row('valkey-cart'), row('astronomy-db', 'postgresql'), row('kafka', '', 'kafka'),
+      row('http://frontend-proxy:8080/api/cart'), row('quote'),
+    ]);
+    const by = (t: string) => stats.find((s) => s.target === t)!;
+    expect(by('valkey-cart')).toMatchObject({ depType: 'db', subtype: 'valkey' });
+    expect(by('astronomy-db')).toMatchObject({ depType: 'db', subtype: 'postgresql' });
+    expect(by('kafka')).toMatchObject({ depType: 'messaging', subtype: 'kafka' });
+    expect(by('frontend-proxy:8080')).toMatchObject({ depType: 'external', subtype: 'http' });
+    expect(by('quote')).toMatchObject({ depType: 'external', subtype: 'http' });
+    expect(hostOfUrl('plain')).toBe('plain');
+  });
+
+  it('carries the subtype to the node and the language to services', () => {
+    const g = buildServiceGraph([stat('web', 'api'), dep('api', 'redis', { depType: 'db', subtype: 'redis' })], { languages: { web: 'nodejs', redis: 'x' } });
+    expect(g.nodes.find((n) => n.id === '>redis')).toMatchObject({ kind: 'db', subtype: 'redis' });
+    expect(g.nodes.find((n) => n.id === 'web')?.language).toBe('nodejs');
+    expect(g.nodes.find((n) => n.id === '>redis')?.language).toBeUndefined();
+  });
+
+  it('reads raw subtype and builds the language and consumer queries', () => {
+    expect(rawEdgeStats([{ source: 'a', target: 'db', dependency: 1, depType: 'db', subtype: 'postgresql', calls: 1, failed: 0, sumMs: 1 }])[0].subtype).toBe('postgresql');
+    expect(serviceMapEdgesQuery({ ...input, conditions: ['x'] }).sql).toContain('AS subtype');
+    expect(serviceLanguagesQuery(input).sql).toContain("ResourceAttributes['telemetry.sdk.language']");
+    expect(languageMap([{ service: 'a', language: 'go' }, { service: 'b', language: '' }])).toEqual({ a: 'go' });
+    const q = messagingConsumersQuery({ ...input, conditions: ["ServiceName = 'a'"] });
+    expect(q.sql).toContain("SpanKind = 'Consumer'");
+    expect(q.sql).toContain("ServiceName = 'a'");
+    expect(consumerStats([{ service: 'a', system: 'kafka', topic: 't', calls: 4, failed: 1, sumMs: 8 }, { service: 'b', system: '', calls: 1 }])).toEqual([
+      { service: 'a', system: 'kafka', topic: 't', calls: 4, failed: 1, latencyMs: 2 },
+    ]);
+  });
+
+  it('merges A->B and B->A into one two-way edge keeping each direction', () => {
+    const g = buildServiceGraph([stat('a', 'b', { calls: 10, latencyMs: 10 }), stat('b', 'a', { calls: 30, failed: 3, latencyMs: 20 })]);
+    expect(g.edges).toHaveLength(1);
+    expect(g.edges[0]).toMatchObject({
+      id: 'a~b', bidirectional: true, calls: 40, failed: 3,
+      forward: { calls: 10, failed: 0, latencyMs: 10 }, reverse: { calls: 30, failed: 3, latencyMs: 20 },
+    });
+    expect(g.edges[0].latencyMs).toBeCloseTo(17.5);
+  });
+
+  it('groups 4+ external dependencies with the same callers, not fewer or different callers', () => {
+    const hosts = ['h1', 'h2', 'h3', 'h4'];
+    const stats = [
+      ...hosts.flatMap((h) => [dep('a', h), dep('b', h, { calls: 5 })]),
+      dep('a', 'solo'), dep('a', 'dbx', { depType: 'db' }),
+    ];
+    const g = buildServiceGraph(stats);
+    const group = g.nodes.find((n) => n.kind === 'group')!;
+    expect(group).toMatchObject({ name: '4 resources', members: hosts, calls: 60 });
+    expect(g.nodes.find((n) => n.id === '>solo')).toBeDefined();
+    expect(g.nodes.find((n) => n.id === '>h1')).toBeUndefined();
+    expect(g.edges.filter((e) => e.target === group.id).map((e) => [e.source, e.calls]).sort()).toEqual([['a', 40], ['b', 20]]);
+    expect(buildServiceGraph(stats, { group: false }).nodes.some((n) => n.kind === 'group')).toBe(false);
+    expect(buildServiceGraph(stats.slice(0, 6)).nodes.some((n) => n.kind === 'group')).toBe(false);
+  });
+
+  it('adds producer -> topic -> consumer edges for sg (system) and raw (system/topic) names', () => {
+    const consumers = [
+      { system: 'kafka', topic: 'orders', service: 'acct', calls: 100, failed: 0, latencyMs: 2 },
+      { system: 'kafka', topic: 'orders', service: 'fraud', calls: 10, failed: 1, latencyMs: 4 },
+      { system: 'kafka', topic: 'other', service: 'acct', calls: 5, failed: 0, latencyMs: 2 },
+    ];
+    const sg = buildServiceGraph([dep('checkout', 'kafka', { depType: 'messaging', subtype: 'kafka' })], { consumers });
+    expect(sg.edges.map((e) => e.id).sort()).toEqual(['>kafka~acct', '>kafka~fraud', 'checkout~>kafka']);
+    expect(sg.edges.find((e) => e.target === 'acct')?.calls).toBe(105);
+    expect(sg.nodes.find((n) => n.id === 'acct')).toMatchObject({ kind: 'service', calls: 105 });
+    const raw = buildServiceGraph([dep('checkout', 'kafka/orders', { depType: 'messaging', subtype: 'kafka' })], { consumers });
+    expect(raw.edges.find((e) => e.target === 'acct')?.calls).toBe(100);
   });
 });

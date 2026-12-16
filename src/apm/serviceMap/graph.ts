@@ -3,7 +3,8 @@
  * the map draws. A name that appears as a caller, or as the target of an edge an instrumented
  * service answered, is a service; any other target is a dependency (database, queue, external host).
  */
-import { DependencyType, EdgeStat } from '../contracts/serviceMap';
+import { ConsumerStat, DependencyType, EdgeStat } from '../contracts/serviceMap';
+import { addConsumers, groupExternals, mergeBidirectional } from './group';
 
 /** `group` = Kibana's grouped resources: several external backends with the same callers in one node. */
 export type NodeKind = 'service' | DependencyType | 'group';
@@ -35,6 +36,16 @@ export interface GraphEdge {
   latencyMs: number | null;
   /** A->B and B->A drawn as one edge with arrows at both ends (Kibana's two-way request). */
   bidirectional?: boolean;
+  /** Bidirectional: the sums of each direction (source -> target, then target -> source). */
+  forward?: EdgeDirection;
+  reverse?: EdgeDirection;
+}
+
+/** One direction of a two-way edge. */
+export interface EdgeDirection {
+  calls: number;
+  failed: number;
+  latencyMs: number | null;
 }
 
 export interface ServiceGraph {
@@ -48,6 +59,12 @@ export interface GraphOptions {
   /** Only this node and what is within `hops` of it (either direction). */
   focus?: string;
   hops?: number;
+  /** Service name -> sdk language (serviceLanguagesQuery). */
+  languages?: Record<string, string>;
+  /** Consumers of messaging dependencies (messagingConsumersQuery): adds topic -> consumer edges. */
+  consumers?: ConsumerStat[];
+  /** Kibana grouping of external dependencies (default on). */
+  group?: boolean;
 }
 
 export function buildServiceGraph(stats: EdgeStat[], options: GraphOptions = {}): ServiceGraph {
@@ -61,13 +78,22 @@ export function buildServiceGraph(stats: EdgeStat[], options: GraphOptions = {})
     const target = nodeId(e.target);
     ensureNode(nodes, source, e.source, 'service');
     const node = ensureNode(nodes, target, e.target, services.has(e.target) ? 'service' : e.depType);
+    if (!services.has(e.target) && e.subtype && (!node.subtype || e.depType !== 'external')) {
+      node.subtype = e.subtype;
+    }
     node.calls += e.calls;
     node.failed += e.failed;
-    if (e.latencyMs !== null) {
-      const r = received.get(target) ?? { sumMs: 0, timed: 0 };
-      received.set(target, { sumMs: r.sumMs + e.latencyMs * e.calls, timed: r.timed + e.calls });
-    }
+    addReceived(received, target, e);
     edges.push({ id: `${source}~${target}`, source, target, calls: e.calls, failed: e.failed, latencyMs: e.latencyMs });
+  }
+  // Consumers receive what they read from a topic: counted like any other received call.
+  for (const e of addConsumers(nodes, edges, options.consumers ?? [], (name) => name)) {
+    const node = nodes.get(e.target);
+    if (node) {
+      node.calls += e.calls;
+      node.failed += e.failed;
+      addReceived(received, e.target, e);
+    }
   }
   for (const [id, r] of received) {
     const n = nodes.get(id);
@@ -75,8 +101,15 @@ export function buildServiceGraph(stats: EdgeStat[], options: GraphOptions = {})
       n.latencyMs = r.sumMs / r.timed;
     }
   }
-  const graph: ServiceGraph = { nodes: [...nodes.values()], edges: mergeEdges(edges) };
-  return options.focus !== undefined ? focusGraph(graph, options.focus, options.hops ?? 1) : graph;
+  for (const n of nodes.values()) {
+    const language = n.kind === 'service' ? options.languages?.[n.name] : undefined;
+    if (language) {
+      n.language = language;
+    }
+  }
+  const graph: ServiceGraph = { nodes: [...nodes.values()], edges: mergeBidirectional(mergeEdges(edges)) };
+  const focused = options.focus !== undefined ? focusGraph(graph, options.focus, options.hops ?? 1) : graph;
+  return options.group === false ? focused : groupExternals(focused);
 }
 
 /** The node and everything within `hops` edges of it, ignoring edge direction. */
@@ -103,6 +136,13 @@ export function focusGraph(graph: ServiceGraph, focusName: string, hops: number)
     nodes: graph.nodes.filter((n) => keep.has(n.id)),
     edges: graph.edges.filter((e) => keep.has(e.source) && keep.has(e.target)),
   };
+}
+
+function addReceived(received: Map<string, { sumMs: number; timed: number }>, id: string, e: { calls: number; latencyMs: number | null }): void {
+  if (e.latencyMs !== null) {
+    const r = received.get(id) ?? { sumMs: 0, timed: 0 };
+    received.set(id, { sumMs: r.sumMs + e.latencyMs * e.calls, timed: r.timed + e.calls });
+  }
 }
 
 function serviceNames(stats: EdgeStat[]): Set<string> {

@@ -22,6 +22,7 @@ import {
   SG_VIRTUAL,
   SM_LOOKBACK_SECONDS,
 } from '../constants';
+import { DESTINATION_SUBTYPE } from '../sql/dependency';
 import { chooseSource } from '../sql/source';
 import { ContractQuery, Row } from './useContract';
 
@@ -34,6 +35,8 @@ export interface EdgeStat {
   /** The target is a dependency (no instrumented service answered), not a service. */
   dependency: boolean;
   depType: DependencyType;
+  /** The database / broker / protocol behind a dependency (postgresql, redis, kafka, grpc, http); '' when unknown. */
+  subtype?: string;
   calls: number;
   failed: number;
   /** Average client-side latency, ms; null without a latency sample. */
@@ -51,6 +54,11 @@ const CHILD_MARGIN_SECONDS = 300;
 /** Browser exit spans are not service calls (rebase: RUM exclusion). */
 const RUM_LANGUAGE = 'webjs';
 const LANGUAGE_KEY = 'telemetry.sdk.language';
+/** `server` names the service graph gives a call that carries a URL instead of a host (load generators). */
+const URL_HOST_PATTERN = /^[a-z][a-z0-9+.-]*:\/\/([^/?#]+)/i;
+/** Services' language is read from the first and last this-many minutes of the range only (cheap probe, not every span). */
+const LANGUAGE_PROBE_MINUTES = 5;
+const SUBTYPE_HTTP = 'http';
 const SEP = '\u0000';
 const KIND_CALLS = 'calls';
 const KIND_LATENCY = 'latency';
@@ -104,7 +112,8 @@ export function sgEdgeStats(rows: Row[]): EdgeStat[] {
   const latency = new Map<string, { calls: number; seconds: number }>();
   for (const r of rows) {
     const source = String(r.client ?? '');
-    const target = String(r.server ?? '');
+    const rawServer = String(r.server ?? '');
+    const target = hostOfUrl(rawServer);
     const virtualNode = String(r.virtualNode ?? '');
     // A virtual client is a request whose caller is not instrumented ("user"): no node to draw.
     if (!source || !target || source === SG_USER_CLIENT || virtualNode === SG_VIRTUAL.client || source === target) {
@@ -118,12 +127,14 @@ export function sgEdgeStats(rows: Row[]): EdgeStat[] {
       continue;
     }
     const prev = edges.get(key);
+    const kind = sgDependencyKind(String(r.dbSystem ?? ''), String(r.messaging ?? ''), target, target !== rawServer);
     edges.set(key, {
       source,
       target,
       // Virtual rows (no matching server span seen) fold into the real edge when both exist.
       dependency: (prev?.dependency ?? true) && virtualNode === SG_VIRTUAL.server,
-      depType: sgDependencyType(String(r.dbSystem ?? ''), String(r.messaging ?? '')),
+      depType: kind.depType,
+      subtype: kind.subtype,
       calls: (prev?.calls ?? 0) + calls,
       failed: (prev?.failed ?? 0) + Number(r.failed ?? 0),
       latencyMs: null,
@@ -137,11 +148,41 @@ export function sgEdgeStats(rows: Row[]): EdgeStat[] {
     });
 }
 
-function sgDependencyType(db: string, messaging: string): DependencyType {
+/** `http://host:8080/path` -> `host:8080`; any other name is returned as it is. */
+export function hostOfUrl(name: string): string {
+  return URL_HOST_PATTERN.exec(name)?.[1] ?? name;
+}
+
+/** Name fragments that identify a backend the service graph reports without db / messaging attributes. */
+const NAME_HINTS: Array<{ depType: DependencyType; subtype: string; pattern: RegExp }> = [
+  { depType: 'db', subtype: 'redis', pattern: /redis/i },
+  { depType: 'db', subtype: 'valkey', pattern: /valkey/i },
+  { depType: 'db', subtype: 'memcached', pattern: /memcache/i },
+  { depType: 'db', subtype: 'postgresql', pattern: /postgres|pgsql/i },
+  { depType: 'db', subtype: 'mysql', pattern: /mysql|mariadb/i },
+  { depType: 'db', subtype: 'mongodb', pattern: /mongo/i },
+  { depType: 'db', subtype: 'cassandra', pattern: /cassandra/i },
+  { depType: 'db', subtype: 'elasticsearch', pattern: /elasticsearch|opensearch/i },
+  { depType: 'messaging', subtype: 'kafka', pattern: /kafka/i },
+  { depType: 'messaging', subtype: 'rabbitmq', pattern: /rabbit/i },
+  { depType: 'messaging', subtype: 'nats', pattern: /^nats/i },
+  { depType: 'messaging', subtype: 'sqs', pattern: /sqs/i },
+];
+
+/**
+ * The dependency type and subtype of a service graph edge: the connector's db / messaging attributes
+ * first, then what the name says (the demo's `valkey-cart` carries no db attribute but is a cache,
+ * which is a database), else an external http host.
+ */
+export function sgDependencyKind(db: string, messaging: string, name: string, fromUrl = false): { depType: DependencyType; subtype: string } {
   if (db) {
-    return 'db';
+    return { depType: 'db', subtype: db };
   }
-  return messaging ? 'messaging' : 'external';
+  if (messaging) {
+    return { depType: 'messaging', subtype: messaging };
+  }
+  const hint = fromUrl ? undefined : NAME_HINTS.find((h) => h.pattern.test(name));
+  return hint ? { depType: hint.depType, subtype: hint.subtype } : { depType: 'external', subtype: SUBTYPE_HTTP };
 }
 
 function rawEdgesSql(input: ServiceMapInput): string {
@@ -154,7 +195,7 @@ function rawEdgesSql(input: ServiceMapInput): string {
     ...input.conditions,
   ];
   return `WITH exits AS (
-  SELECT TraceId, SpanId, ServiceName AS source, StatusCode, Duration, ${RAW_DESTINATION} AS dest, ${RAW_DEPENDENCY_TYPE} AS depType
+  SELECT TraceId, SpanId, ServiceName AS source, StatusCode, Duration, ${RAW_DESTINATION} AS dest, ${RAW_DEPENDENCY_TYPE} AS depType, ${DESTINATION_SUBTYPE} AS subtype
   FROM ${table}
   WHERE ${exitWhere.join('\n    AND ')}
 ), children AS (
@@ -164,7 +205,7 @@ function rawEdgesSql(input: ServiceMapInput): string {
     AND SpanKind IN (${kinds(RAW_KIND.server, RAW_KIND.consumer)}) AND ParentSpanId != ''
   GROUP BY TraceId, ParentSpanId
 )
-SELECT source, if(callee != '', callee, dest) AS target, callee = '' AS dependency, any(depType) AS depType,
+SELECT source, if(callee != '', callee, dest) AS target, callee = '' AS dependency, any(depType) AS depType, any(subtype) AS subtype,
   toInt64(count()) AS calls, toInt64(countIf(StatusCode = ${quoteString(RAW_STATUS_ERROR)})) AS failed,
   sum(Duration) / 1e6 AS sumMs
 FROM exits LEFT JOIN children ON exits.TraceId = children.TraceId AND exits.SpanId = children.ParentSpanId
@@ -181,6 +222,7 @@ export function rawEdgeStats(rows: Row[]): EdgeStat[] {
         target: String(r.target ?? ''),
         dependency: Number(r.dependency ?? 0) === 1 || r.dependency === true,
         depType: toDependencyType(String(r.depType ?? '')),
+        subtype: String(r.subtype ?? ''),
         calls,
         failed: Number(r.failed ?? 0),
         latencyMs: calls > 0 ? Number(r.sumMs ?? 0) / calls : null,
@@ -212,3 +254,80 @@ const RAW_DEPENDENCY_TYPE = `multiIf(
     ${attr('db.system')} != '' OR ${attr('db.system.name')} != '', 'db',
     ${attr('messaging.system')} != '', 'messaging',
     'external')`;
+
+export interface ServiceLanguageInput {
+  database: string;
+  tracesTable: string;
+}
+
+/**
+ * Service name -> `telemetry.sdk.language` (service icons). Probes the first and last minutes of
+ * the range only: reading ResourceAttributes on every span of a range is the cost the dependencies
+ * page already avoided (lab: 5 min probe ~0.1 s, 24 h scan ~7 s).
+ */
+export function serviceLanguagesQuery(input: ServiceLanguageInput): ContractQuery<Record<string, string>> {
+  const table = `${quoteIdentifier(input.database)}.${quoteIdentifier(input.tracesTable)}`;
+  const probe = `INTERVAL ${LANGUAGE_PROBE_MINUTES} MINUTE`;
+  const language = `ResourceAttributes[${quoteString(LANGUAGE_KEY)}]`;
+  const sql = `SELECT ServiceName AS service, any(${language}) AS language
+FROM ${table}
+WHERE ((Timestamp >= greatest($__fromTime, $__toTime - ${probe}) AND Timestamp <= $__toTime)
+    OR (Timestamp >= $__fromTime AND Timestamp < least($__toTime, $__fromTime + ${probe})))
+  AND ${language} != ''
+GROUP BY ServiceName`;
+  return { id: 'DC-MAP-03', source: 'raw', sql, map: languageMap };
+}
+
+export function languageMap(rows: Row[]): Record<string, string> {
+  const out: Record<string, string> = {};
+  for (const r of rows) {
+    const service = String(r.service ?? '');
+    const language = String(r.language ?? '');
+    if (service && language) {
+      out[service] = language;
+    }
+  }
+  return out;
+}
+
+/** What a service consumed from a topic over the range (Kafka consumers have a span link, not a parent). */
+export interface ConsumerStat {
+  system: string;
+  topic: string;
+  service: string;
+  calls: number;
+  failed: number;
+  latencyMs: number | null;
+}
+
+export function messagingConsumersQuery(input: ServiceMapInput): ContractQuery<ConsumerStat[]> {
+  const table = `${quoteIdentifier(input.database)}.${quoteIdentifier(input.tracesTable)}`;
+  const where = [
+    'Timestamp >= $__fromTime AND Timestamp <= $__toTime',
+    `SpanKind = ${quoteString(RAW_KIND.consumer)}`,
+    `${attr('messaging.system')} != ''`,
+    ...input.conditions,
+  ];
+  const sql = `SELECT ServiceName AS service, ${attr('messaging.system')} AS system, ${attr('messaging.destination.name')} AS topic,
+  toInt64(count()) AS calls, toInt64(countIf(StatusCode = ${quoteString(RAW_STATUS_ERROR)})) AS failed, sum(Duration) / 1e6 AS sumMs
+FROM ${table}
+WHERE ${where.join('\n  AND ')}
+GROUP BY service, system, topic`;
+  return { id: 'DC-MAP-04', source: 'raw', sql, map: consumerStats };
+}
+
+export function consumerStats(rows: Row[]): ConsumerStat[] {
+  return rows
+    .map((r) => {
+      const calls = Number(r.calls ?? 0);
+      return {
+        system: String(r.system ?? ''),
+        topic: String(r.topic ?? ''),
+        service: String(r.service ?? ''),
+        calls,
+        failed: Number(r.failed ?? 0),
+        latencyMs: calls > 0 ? Number(r.sumMs ?? 0) / calls : null,
+      };
+    })
+    .filter((c) => c.service !== '' && c.system !== '' && c.calls > 0);
+}
