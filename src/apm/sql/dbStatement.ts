@@ -39,7 +39,8 @@ export const DB_SYSTEM = 'dbsys';
 export const DB_NAMESPACE = 'ns';
 export const DB_STATEMENT = 'stmt';
 
-const SYSTEM_EXPR = `if(${attr(ATTR.system)} != '', ${attr(ATTR.system)}, ${attr(ATTR.systemName)})`;
+/** The database system: new semconv `db.system.name`, else the old `db.system` key first. */
+export const DB_SYSTEM_EXPR = `if(${attr(ATTR.system)} != '', ${attr(ATTR.system)}, ${attr(ATTR.systemName)})`;
 const NAMESPACE_EXPR = `if(${attr(ATTR.namespace)} != '', ${attr(ATTR.namespace)}, ${attr(ATTR.namespaceOld)})`;
 /** The statement, else the span name (`CONNECT astronomy_db` has no statement). */
 const STATEMENT_EXPR = `coalesce(nullIf(${attr(ATTR.queryText)}, ''), nullIf(${attr(ATTR.statement)}, ''), SpanName)`;
@@ -93,7 +94,7 @@ export function dbSpansSql(input: DbSpanInput): string {
     ...input.conditions,
   ];
   const extra = (input.columns ?? []).map((c) => `, ${c}`).join('');
-  const inner = `SELECT ServiceName AS svc, Duration, StatusCode, ${SYSTEM_EXPR} AS ${DB_SYSTEM}, ${NAMESPACE_EXPR} AS ${DB_NAMESPACE},
+  const inner = `SELECT ServiceName AS svc, Duration, StatusCode, ${DB_SYSTEM_EXPR} AS ${DB_SYSTEM}, ${NAMESPACE_EXPR} AS ${DB_NAMESPACE},
     ${STATEMENT_EXPR} AS ${DB_STATEMENT}${extra}
   FROM ${quoteIdentifier(input.database)}.${quoteIdentifier(input.tracesTable)}
   WHERE ${where.join('\n    AND ')}`;

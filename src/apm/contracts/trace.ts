@@ -11,6 +11,7 @@ import { quoteIdentifier, quoteString } from '../../sql/queryBuilder';
 import { RAW_KIND, RAW_STATUS_ERROR } from '../constants';
 import { toMillis } from './rows';
 import { ContractQuery, Row } from './useContract';
+import { DB_SYSTEM_EXPR, normalisedStatement, queryHash } from '../sql/dbStatement';
 
 /** Hard cap of spans drawn (DC-WF-01 `traceItemsMax`). */
 export const TRACE_MAX_ITEMS = 5000;
@@ -30,10 +31,8 @@ const DB_STATEMENT_EXPR = `coalesce(nullIf(SpanAttributes['db.query.text'], ''),
  * (sql/dbStatement.ts `queryHash(normalisedStatement(stmt, sys))`): command systems keep the command
  * word, SQL goes through normalizeQuery, a span without statement falls back to its name.
  */
-const DB_QUERY_HASH_EXPR = `toString(cityHash64(if(
-  if(SpanAttributes['db.system'] != '', SpanAttributes['db.system'], SpanAttributes['db.system.name']) IN ('redis', 'valkey', 'memcached'),
-  concat(upper(splitByChar(' ', trimBoth(stmt))[1]), if(position(trimBoth(stmt), ' ') > 0, ' ?', '')),
-  normalizeQuery(stmt))))`;
+/** Same id as the Databases tab (sql/dbStatement.ts), so the flyout's link opens that query. */
+const DB_QUERY_HASH_EXPR = queryHash(normalisedStatement('stmt', DB_SYSTEM_EXPR));
 
 export type Outcome = 'success' | 'failure';
 
