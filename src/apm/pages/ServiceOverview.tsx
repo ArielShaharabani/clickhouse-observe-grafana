@@ -20,6 +20,7 @@ import { ApmChart, ApmSeries, ApmValueFormat } from '../components/ApmChart';
 import { OverviewLogCharts } from '../components/OverviewLogCharts';
 import { useDeployments } from '../components/useDeployments';
 import { InstancesPanel } from '../components/InstancesPanel';
+import { OverviewPanels } from '../components/overview/OverviewPanels';
 import { Spark, SPARK_COMPACT_WIDTH } from '../components/Spark';
 import { APM_ROUTE, APM_URL } from '../constants';
 import {
@@ -188,6 +189,7 @@ export function ServiceOverview({ service, transactionType, comparisonSeconds }:
         )}
       </div>
       {settings.logsOverviewCharts && <OverviewLogCharts service={service} />}
+      <OverviewPanels service={service} />
       <TransactionsPanel
         groups={groups.data}
         loading={groups.loading}
