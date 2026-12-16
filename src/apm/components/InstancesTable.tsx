@@ -7,6 +7,7 @@ import { css, cx } from '@emotion/css';
 import { GrafanaTheme2, dateTime } from '@grafana/data';
 import { InteractiveTable, Tooltip, useStyles2 } from '@grafana/ui';
 import { InstanceColumn, InstanceOption } from '../contracts/metrics';
+import { NumericCell } from './NumericCell';
 import { formatCell, shortInstance } from '../metrics/format';
 import { ENDED_AFTER_EXPORTS, EXPORT_INTERVAL_SECONDS } from '../metrics/useMetricsScope';
 
@@ -52,10 +53,10 @@ export function InstancesTable({ options, columns, values, selected, onToggle }:
       { id: 'host', header: 'Host', sortType: 'string' as const, cell: ({ row }: Cell) => row.original.host || '–' },
       ...columns.map((c) => ({
         id: c.id,
-        header: c.label,
+        header: <NumericCell>{c.label}</NumericCell>,
         sortType: (a: { original: InstanceOption }, b: { original: InstanceOption }) =>
           (values?.get(a.original.value)?.[c.id] ?? -1) - (values?.get(b.original.value)?.[c.id] ?? -1),
-        cell: ({ row }: Cell) => formatCell(values?.get(row.original.value)?.[c.id], c.format),
+        cell: ({ row }: Cell) => <NumericCell>{formatCell(values?.get(row.original.value)?.[c.id], c.format)}</NumericCell>,
       })),
       {
         id: 'lastSeen',

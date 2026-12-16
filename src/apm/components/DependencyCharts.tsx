@@ -110,6 +110,6 @@ const getStyles = (theme: GrafanaTheme2) => ({
   charts: css`
     display: grid;
     grid-template-columns: repeat(auto-fit, minmax(320px, 1fr));
-    gap: ${theme.spacing(1)};
+    gap: ${theme.spacing(2)};
   `,
 });

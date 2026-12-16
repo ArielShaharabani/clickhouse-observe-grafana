@@ -7,7 +7,7 @@ export type CellFormat = 'bytes' | 'percent' | 'number' | 'cores';
 const FORMATS: Record<CellFormat, ValueFormat> = {
   bytes: { id: 'bytes', decimals: 1 },
   percent: { id: 'percent', decimals: 1 },
-  number: { id: 'custom', pattern: '0,0.##' },
+  number: { id: 'custom', pattern: '0,0.[00]' },
   cores: { id: 'custom', pattern: '0.000' },
 };
 

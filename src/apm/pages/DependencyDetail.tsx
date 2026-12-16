@@ -170,13 +170,13 @@ export const getStyles = (theme: GrafanaTheme2) => ({
   page: css`
     display: flex;
     flex-direction: column;
-    gap: ${theme.spacing(1)};
+    gap: ${theme.spacing(2)};
   `,
   header: css`
     display: flex;
     align-items: center;
     flex-wrap: wrap;
-    gap: ${theme.spacing(1.5)};
+    gap: ${theme.spacing(2)};
   `,
   back: css`
     display: inline-flex;

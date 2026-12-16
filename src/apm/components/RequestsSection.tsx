@@ -17,6 +17,7 @@ import { PanelDef } from '../metrics/panels';
 import { rangeSecondsOf } from '../sql/buckets';
 import { MetricsScope, SeriesSpec } from '../sql/metrics';
 import { MetricPanel } from './MetricPanel';
+import { NumericCell } from './NumericCell';
 
 interface Props {
   protocols: Protocol[];
@@ -92,13 +93,13 @@ function OperationsTable({ rows, loading, error, toSeconds }: { rows: OperationR
   const sec = (v: number | null) => (v === null ? '–' : `${formatCell(v * toSeconds * 1000, 'number')} ms`);
   const columns = [
     { id: 'operation', header: 'Operation', sortType: 'string' as const, cell: ({ row }: Cell) => row.original.operation || '(none)' },
-    { id: 'requests', header: 'Requests', cell: ({ row }: Cell) => formatCell(row.original.requests, 'number') },
-    { id: 'perSecond', header: 'Req / s', cell: ({ row }: Cell) => formatCell(row.original.perSecond, 'number') },
-    { id: 'errorRatio', header: 'Error %', cell: ({ row }: Cell) => formatCell(row.original.errorRatio ?? 0, 'percent') },
-    { id: 'avg', header: 'Avg', cell: ({ row }: Cell) => sec(row.original.avg) },
-    { id: 'p50', header: 'p50', cell: ({ row }: Cell) => sec(row.original.p50) },
-    { id: 'p95', header: 'p95', cell: ({ row }: Cell) => sec(row.original.p95) },
-    { id: 'p99', header: 'p99', cell: ({ row }: Cell) => sec(row.original.p99) },
+    { id: 'requests', header: <NumericCell>Requests</NumericCell>, cell: ({ row }: Cell) => <NumericCell>{formatCell(row.original.requests, 'number')}</NumericCell> },
+    { id: 'perSecond', header: <NumericCell>Req / s</NumericCell>, cell: ({ row }: Cell) => <NumericCell>{formatCell(row.original.perSecond, 'number')}</NumericCell> },
+    { id: 'errorRatio', header: <NumericCell>Error %</NumericCell>, cell: ({ row }: Cell) => <NumericCell>{formatCell(row.original.errorRatio ?? 0, 'percent')}</NumericCell> },
+    { id: 'avg', header: <NumericCell>Avg</NumericCell>, cell: ({ row }: Cell) => <NumericCell>{sec(row.original.avg)}</NumericCell> },
+    { id: 'p50', header: <NumericCell>p50</NumericCell>, cell: ({ row }: Cell) => <NumericCell>{sec(row.original.p50)}</NumericCell> },
+    { id: 'p95', header: <NumericCell>p95</NumericCell>, cell: ({ row }: Cell) => <NumericCell>{sec(row.original.p95)}</NumericCell> },
+    { id: 'p99', header: <NumericCell>p99</NumericCell>, cell: ({ row }: Cell) => <NumericCell>{sec(row.original.p99)}</NumericCell> },
   ];
   return (
     <div className={loading ? styles.stale : undefined} data-testid="apm-metrics-operations">
@@ -112,12 +113,12 @@ const getStyles = (theme: GrafanaTheme2) => ({
   section: css`
     display: flex;
     flex-direction: column;
-    gap: ${theme.spacing(1)};
+    gap: ${theme.spacing(2)};
   `,
   grid: css`
     display: grid;
     grid-template-columns: repeat(auto-fit, minmax(420px, 1fr));
-    gap: ${theme.spacing(1)};
+    gap: ${theme.spacing(2)};
   `,
   stale: css`
     opacity: 0.6;

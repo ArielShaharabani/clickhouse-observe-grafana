@@ -217,8 +217,7 @@ const getStyles = (theme: GrafanaTheme2) => ({
   page: css`
     display: flex;
     flex-direction: column;
-    gap: ${theme.spacing(1)};
-    padding-top: ${theme.spacing(1)};
+    gap: ${theme.spacing(2)};
   `,
   label: css`
     color: ${theme.colors.text.secondary};
