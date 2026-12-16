@@ -3,7 +3,7 @@ import React, { useEffect } from 'react';
 import { IconButton, LinkButton, useStyles2 } from '@grafana/ui';
 import { NodePopoverProps } from '../model';
 import { popoverStyles } from './Popover.styles';
-import { callStats, nodeAriaLabel, nodeNotes, NOTE_SAMPLED, nodeSubtitle, POPOVER_LABEL, StatLine } from './stats';
+import { approximateNote, callStats, nodeAriaLabel, nodeNotes, nodeSubtitle, POPOVER_LABEL, StatLine } from './stats';
 
 export function NodePopover({ node, scale, links, onClose }: NodePopoverProps) {
   const styles = useStyles2(popoverStyles);
@@ -35,7 +35,7 @@ export function NodePopover({ node, scale, links, onClose }: NodePopoverProps) {
       ) : (
         <StatList stats={callStats(node.calls, node.failed, node.latencyMs, scale, node.quantiles)} />
       )}
-      {!isGroup && (scale.sampleEvery ?? 1) > 1 && <p className={styles.note}>{NOTE_SAMPLED}</p>}
+      {!isGroup && approximateNote(scale) && <p className={styles.note}>{approximateNote(scale)}</p>}
       {nodeNotes(node).map((n) => (
         <p key={n} className={styles.note}>
           {n}

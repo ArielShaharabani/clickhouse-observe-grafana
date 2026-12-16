@@ -54,6 +54,14 @@ export interface NodeStat {
 export interface ServiceMapData {
   edges: EdgeStat[];
   nodes: NodeStat[];
+  /** Probe mode only: how much of the exit-span volume the probe could place. */
+  probe?: ProbeCoverage;
+}
+
+/** Probe mode (long ranges): exit-span calls over the range, and those whose span name the probe never saw. */
+export interface ProbeCoverage {
+  total: number;
+  unseen: number;
 }
 
 export interface ServiceMapInput {
@@ -63,9 +71,18 @@ export interface ServiceMapInput {
 }
 
 export interface ServiceMapEdgesInput extends ServiceMapInput {
-  /** Keep one trace in `sampleEvery` (1 = all); counts are scaled back up by it. */
+  /** Keep one trace in `sampleEvery` (1 = all); counts are scaled back up by it. Exact mode only. */
   sampleEvery: number;
+  /** Length of the range; above EXACT_MAX_SECONDS the probe query replaces the exact one. Unset = exact. */
+  rangeSeconds?: number;
+  /** Probe mode tuning (defaults PROBE_WINDOWS / PROBE_MINUTES). */
+  probeWindows?: number;
+  probeMinutes?: number;
 }
+
+/** Probe mode: this many windows of this many minutes, spread evenly from the range start to its end. */
+const PROBE_WINDOWS = 6;
+const PROBE_MINUTES = 3;
 
 /** Sampling choices of the map (HyperDX: 1, 5, 10, 50, 100 % of traces). */
 export const MAP_SAMPLE_PERCENTS = [1, 5, 10, 50, 100];
@@ -78,11 +95,23 @@ const CHILD_MARGIN_SECONDS = 300;
 const KIND_EDGE = 'edge';
 const KIND_NODE = 'node';
 const KIND_DEP = 'dep';
+/** Probe mode: calls whose probed spans named no destination (not an exit), and calls of span names the probe never saw. */
+const KIND_NONE = 'none';
+const KIND_UNSEEN = 'unseen';
 const QUANTILES = '0.5, 0.95, 0.99';
 const NS_PER_MS = 1e6;
 
 export function serviceMapEdgesQuery(input: ServiceMapEdgesInput): ContractQuery<ServiceMapData> {
-  return { id: 'DC-MAP-01', source: 'raw', sql: rawEdgesSql(input), map: mapStats };
+  const sql = isProbeRange(input.rangeSeconds) ? probeEdgesSql(input) : rawEdgesSql(input);
+  return { id: 'DC-MAP-01', source: 'raw', sql, map: mapStats };
+}
+
+/** Ranges up to this long run the exact join query; longer ones learn destinations from short probe windows. */
+export const EXACT_MAX_SECONDS = 3 * 3600;
+
+/** True when the range is long enough for the probe query (approximate; the sampling choice does not apply). */
+export function isProbeRange(rangeSeconds: number | undefined): boolean {
+  return rangeSeconds !== undefined && rangeSeconds > EXACT_MAX_SECONDS;
 }
 
 /** "One trace in N" for a percentage choice (100 -> 1, 10 -> 10, 1 -> 100); the default for anything else. */
@@ -140,16 +169,115 @@ GROUP BY c.ServiceName, c.dest
 SETTINGS max_execution_time = ${MAP_MAX_EXECUTION_SECONDS}, join_algorithm = 'auto'`;
 }
 
+/**
+ * Probe mode for ranges above EXACT_MAX_SECONDS. The exact query joins every sampled span of the range
+ * and reads SpanAttributes on every client span (24 h: 14-41 s, once out of memory). Here:
+ *  1. routes: the exact join logic on a few short windows only, giving each caller (ServiceName,
+ *     SpanName) its targets (instrumented callee, or dependency) and each target's share of the calls;
+ *  2. volume: calls / errors / latency of client spans per (ServiceName, SpanName) over the whole range,
+ *     no join and no attribute read (the table's ordering-key prefix), plus the nodes' own stats;
+ *  3. combine: edge calls = volume x share. Latency is the exit span's (client side), quantiles are a
+ *     call-weighted mean of the span names' quantiles. Span names the probe never saw are counted
+ *     (`unseen`) and left out of the edges.
+ * Later (production): a materialized view of exit spans with the destination precomputed replaces the probe.
+ */
+function probeEdgesSql(input: ServiceMapEdgesInput): string {
+  const table = `${quoteIdentifier(input.database)}.${quoteIdentifier(input.tracesTable)}`;
+  const kinds = (...k: string[]) => k.map(quoteString).join(', ');
+  const inRange = 'Timestamp >= $__fromTime AND Timestamp <= $__toTime';
+  const windows = probeWindows(input.rangeSeconds ?? 0, input.probeWindows, input.probeMinutes);
+  const exitIn = windows.map(([a, b]) => probeWindowWhere(a, b, 0)).join(' OR ');
+  const serverIn = windows.map(([a, b]) => probeWindowWhere(a, b, CHILD_MARGIN_SECONDS)).join(' OR ');
+  const failed = (col: string) => `countIf(${col} = ${quoteString(RAW_STATUS_ERROR)})`;
+  return `WITH probeServers AS (
+  SELECT TraceId, ParentSpanId, ServiceName
+  FROM ${table}
+  WHERE (${serverIn})
+    AND SpanKind IN (${kinds(RAW_KIND.server, RAW_KIND.consumer)})
+), probeExits AS (
+  SELECT TraceId, SpanId, ServiceName, SpanName, ${DESTINATION} AS dest,
+    ${DESTINATION_TYPE} AS depType, ${DESTINATION_SUBTYPE} AS subtype
+  FROM ${table}
+  WHERE (${exitIn})
+    AND SpanKind IN (${kinds(RAW_KIND.client, RAW_KIND.producer)})
+), probeCalls AS (
+  SELECT e.ServiceName AS ServiceName, e.SpanName AS SpanName,
+    multiIf(s.ServiceName != '' AND s.ServiceName != e.ServiceName, ${quoteString(KIND_EDGE)},
+      s.ServiceName = '' AND e.dest != '' AND e.dest != e.ServiceName, ${quoteString(KIND_DEP)}, ${quoteString(KIND_NONE)}) AS kind,
+    if(kind = ${quoteString(KIND_EDGE)}, s.ServiceName, if(kind = ${quoteString(KIND_DEP)}, e.dest, '')) AS target,
+    any(e.depType) AS depType, any(e.subtype) AS subtype, count() AS n
+  FROM probeExits AS e LEFT JOIN probeServers AS s ON e.TraceId = s.TraceId AND e.SpanId = s.ParentSpanId
+  GROUP BY ServiceName, SpanName, kind, target
+), routes AS (
+  SELECT ServiceName, SpanName, kind, target, depType, subtype, n / sum(n) OVER (PARTITION BY ServiceName, SpanName) AS w
+  FROM probeCalls
+), volume AS (
+  SELECT ServiceName, SpanName, count() AS vCalls, ${failed('StatusCode')} AS vFailed, sum(Duration) AS vDur,
+    quantiles(${QUANTILES})(Duration) AS vQ
+  FROM ${table}
+  WHERE ${inRange}
+    AND SpanKind IN (${kinds(RAW_KIND.client, RAW_KIND.producer)})
+    AND ServiceName NOT IN (${rumServicesSql(table)})
+    ${input.conditions.map((c) => `AND ${c}`).join('\n    ')}
+  GROUP BY ServiceName, SpanName
+)
+SELECT multiIf(r.kind = '', ${quoteString(KIND_UNSEEN)}, r.kind) AS kind,
+  if(kind IN (${kinds(KIND_EDGE, KIND_DEP)}), v.ServiceName, '') AS source,
+  if(kind IN (${kinds(KIND_EDGE, KIND_DEP)}), r.target, '') AS target, any(r.depType) AS depType, any(r.subtype) AS subtype,
+  sum(v.vCalls * if(r.kind = '', 1, r.w)) AS calls, sum(v.vFailed * if(r.kind = '', 1, r.w)) AS failed,
+  sum(v.vDur * if(r.kind = '', 1, r.w)) / calls / ${NS_PER_MS} AS avgMs,
+  [${[1, 2, 3].map((i) => `sum(v.vQ[${i}] * v.vCalls * if(r.kind = '', 1, r.w)) / calls`).join(', ')}] AS q
+FROM volume AS v LEFT JOIN routes AS r ON v.ServiceName = r.ServiceName AND v.SpanName = r.SpanName
+GROUP BY kind, source, target
+UNION ALL
+SELECT ${quoteString(KIND_NODE)} AS kind, '' AS source, ServiceName AS target, '' AS depType, '' AS subtype,
+  count() AS calls, ${failed('StatusCode')} AS failed,
+  avg(Duration) / ${NS_PER_MS} AS avgMs, quantiles(${QUANTILES})(Duration) AS q
+FROM ${table}
+WHERE ${inRange}
+  AND SpanKind IN (${kinds(RAW_KIND.server, RAW_KIND.consumer)})
+GROUP BY ServiceName
+SETTINGS max_execution_time = ${MAP_MAX_EXECUTION_SECONDS}, join_algorithm = 'auto'`;
+}
+
+/** [start, end] offsets in seconds from the range start of `count` equal windows, first at the start, last at the end. */
+export function probeWindows(
+  rangeSeconds: number,
+  count = PROBE_WINDOWS,
+  minutes = PROBE_MINUTES
+): Array<[number, number]> {
+  const length = Math.min(Math.round(minutes * 60), Math.max(0, Math.floor(rangeSeconds)));
+  const free = Math.max(0, Math.floor(rangeSeconds) - length);
+  const n = Math.max(1, Math.floor(count));
+  return Array.from({ length: n }, (_, i) => {
+    const start = n === 1 ? 0 : Math.round((free * i) / (n - 1));
+    return [start, start + length];
+  });
+}
+
+function probeWindowWhere(start: number, end: number, marginSeconds: number): string {
+  return `Timestamp >= $__fromTime + INTERVAL ${start} SECOND AND Timestamp <= $__fromTime + INTERVAL ${end + marginSeconds} SECOND`;
+}
+
 /** Rows -> edges (service -> service and dependencies) and the nodes' own stats. */
 export function mapStats(rows: Row[]): ServiceMapData {
   const edges: EdgeStat[] = [];
   const nodes: NodeStat[] = [];
+  const probe: ProbeCoverage = { total: 0, unseen: 0 };
+  let probed = false;
   for (const r of rows) {
     const calls = Number(r.calls ?? 0);
     if (calls <= 0) {
       continue;
     }
     const kind = String(r.kind ?? '');
+    if (kind === KIND_NONE || kind === KIND_UNSEEN) {
+      probed = true;
+      probe.total += calls;
+      probe.unseen += kind === KIND_UNSEEN ? calls : 0;
+      continue;
+    }
+    probe.total += kind === KIND_EDGE || kind === KIND_DEP ? calls : 0;
     const failed = Number(r.failed ?? 0);
     const latencyMs =
       r.avgMs === null || r.avgMs === undefined || !Number.isFinite(Number(r.avgMs)) ? null : Number(r.avgMs);
@@ -180,7 +308,7 @@ export function mapStats(rows: Row[]): ServiceMapData {
       quantiles,
     });
   }
-  return { edges, nodes };
+  return probed ? { edges, nodes, probe } : { edges, nodes };
 }
 
 function quantilesOf(q: unknown): Quantiles | undefined {

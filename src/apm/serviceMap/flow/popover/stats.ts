@@ -30,6 +30,8 @@ export const NODE_KIND_LABEL: Record<NodeKind, string> = {
 export const NOTE_DEPENDENCY =
   'Stats are the calls received from instrumented services; the dependency itself is not instrumented.';
 export const NOTE_SAMPLED = 'Approximate: counted on a sample of the traces (set in Sampling).';
+export const NOTE_PROBE =
+  'Approximate: long range. Destinations were learned from short windows of the range, and latency is the caller’s own span.';
 export const NOTE_TWO_WAY = 'Two-way connection: calls in both directions are combined.';
 
 export interface StatLine {
@@ -37,16 +39,24 @@ export interface StatLine {
   value: string;
 }
 
-/** The stats of a node or an edge; `~` marks values scaled up from a sample, percentiles show when known. */
+/** Why the values of the map are approximate (long range, or a sample of the traces); undefined when exact. */
+export function approximateNote(scale: Pick<MapScale, 'sampleEvery' | 'approximate'>): string | undefined {
+  if (scale.approximate) {
+    return NOTE_PROBE;
+  }
+  return (scale.sampleEvery ?? 1) > 1 ? NOTE_SAMPLED : undefined;
+}
+
+/** The stats of a node or an edge; `~` marks values scaled up from a sample or probed, percentiles show when known. */
 export function callStats(
   calls: number,
   failed: number,
   latencyMs: number | null,
-  scale: Pick<MapScale, 'rangeSeconds' | 'sampleEvery'>,
+  scale: Pick<MapScale, 'rangeSeconds' | 'sampleEvery' | 'approximate'>,
   quantiles?: Quantiles
 ): StatLine[] {
   const minutes = Math.max(scale.rangeSeconds / 60, 1 / 60);
-  const approx = (scale.sampleEvery ?? 1) > 1 ? '~' : '';
+  const approx = approximateNote(scale) ? '~' : '';
   const lines: StatLine[] = [
     { label: POPOVER_LABEL.latency, value: formatDuration(latencyMs) },
     { label: POPOVER_LABEL.throughput, value: approx + formatThroughput(calls / minutes) },

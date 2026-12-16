@@ -3,7 +3,7 @@
  * statement), with calls, throughput, latency, total time (and its share), failed rate and the
  * services that run it. Sort, filters and page are URL state.
  */
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useEffect, useMemo } from 'react';
 import { css } from '@emotion/css';
 import { GrafanaTheme2 } from '@grafana/data';
 import {
@@ -52,12 +52,7 @@ export function DatabasesList() {
   const { config, database, conditions, search, refreshNonce, setLoading } = useApm();
   const { setApm } = search;
   const location = useLocation();
-  const timeRange = useStableRange(search.timeRange, [
-    search.params.get('from'),
-    search.params.get('to'),
-    conditions,
-    refreshNonce,
-  ]);
+  const timeRange = search.timeRange;
   const query = dbQueriesQuery({
     database,
     tracesTable: config.logsTable,
@@ -168,20 +163,6 @@ export function DatabasesList() {
       </div>
     </div>
   );
-}
-
-/**
- * The range of the request. A URL change that is not about the range or the query (a sort click, a
- * page) re-resolves a relative range to a new "now"; that must not re-run the query.
- */
-function useStableRange<T>(range: T, key: unknown[]): T {
-  const id = JSON.stringify(key);
-  const [held, setHeld] = useState({ id, range });
-  if (held.id !== id) {
-    setHeld({ id, range });
-    return range;
-  }
-  return held.range;
 }
 
 function useColumns() {

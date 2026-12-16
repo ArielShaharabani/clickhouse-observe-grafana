@@ -12,13 +12,18 @@ export interface FlowOptions {
   matched?: ReadonlySet<string>;
   showLabel?: boolean;
   sampleEvery?: number;
+  approximate?: boolean;
 }
 
 export function buildFlow(
   graph: ServiceGraph,
   o: FlowOptions
 ): { nodes: MapFlowNode[]; edges: MapFlowEdge[]; scale: MapScale } {
-  const scale = { ...scaleOf(graph, o.rangeSeconds), sampleEvery: o.sampleEvery ?? 1 };
+  const scale = {
+    ...scaleOf(graph, o.rangeSeconds),
+    sampleEvery: o.sampleEvery ?? 1,
+    ...(o.approximate ? { approximate: true } : {}),
+  };
   const nodes: MapFlowNode[] = graph.nodes.map((node) => ({
     id: node.id,
     type: flowNodeType(node),
