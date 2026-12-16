@@ -9,7 +9,7 @@ import { buildAppPageUrl } from '../state/sharedSearch';
 import { ColumnType, SelectedColumn } from '../types';
 import { ApmScope } from './handoff';
 
-type ColumnSpec = { id: string; expr: string; name: string; type: ColumnType };
+type ColumnSpec = { id: string; expr: string; name: string; type: ColumnType; core?: boolean };
 
 const EXPLORE_COLUMNS: ColumnSpec[] = [
   { id: 'SpanName', expr: 'SpanName', name: 'Span name', type: 'string' },
@@ -36,8 +36,8 @@ export function exploreTracesUrl(scope: ApmScope, root?: { service: string; name
 /** Time and service first (the view's own columns), then the span columns. */
 export function exploreColumns(view: { timestamp: string; serviceName: string }): SelectedColumn[] {
   const lead: ColumnSpec[] = [
-    { id: 'timestamp', expr: view.timestamp, name: 'Time', type: 'time' },
-    { id: 'serviceName', expr: view.serviceName, name: 'Service', type: 'exact' },
+    { id: 'timestamp', expr: view.timestamp, name: 'Time', type: 'time', core: true },
+    { id: 'serviceName', expr: view.serviceName, name: 'Service', type: 'exact', core: true },
   ];
   return [...lead, ...EXPLORE_COLUMNS].filter((c) => c.expr).map((c) => ({
     id: c.id,
@@ -45,6 +45,7 @@ export function exploreColumns(view: { timestamp: string; serviceName: string })
     sqlExpr: c.expr,
     displayName: c.name,
     type: c.type,
-    isCore: false,
+    // Time and service are Discover's core columns: Discover restores them from the view's mapping.
+    isCore: Boolean(c.core),
   }));
 }
