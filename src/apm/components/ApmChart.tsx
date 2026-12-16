@@ -12,7 +12,7 @@ import { XyChart } from '../../lens/render/XyChart';
 import { MetricDim } from '../../lens/state';
 import { ValueFormat } from '../../lens/metricOptions';
 
-export type ApmValueFormat = 'duration' | 'tpm' | 'percent';
+export type ApmValueFormat = 'duration' | 'tpm' | 'percent' | 'count';
 
 export interface ApmSeries {
   name: string;
@@ -33,6 +33,8 @@ interface Props {
   actions?: React.ReactNode;
   loading?: boolean;
   height?: number;
+  /** Line (default) or bars (counts, e.g. error occurrences). */
+  chartType?: 'line' | 'bar';
   'data-testid'?: string;
 }
 
@@ -42,6 +44,7 @@ const FORMATS: Record<ApmValueFormat, ValueFormat> = {
   duration: { id: 'duration', durationUnit: 'ms' },
   // No unit on the axis: Visualize's Y gutter is a fixed 52 px ("1,000.0 tpm" is cut); the title says tpm.
   tpm: { id: 'custom', pattern: '0.0a' },
+  count: { id: 'custom', pattern: '0,0' },
   percent: { id: 'percent', decimals: 1 },
 };
 
@@ -63,7 +66,7 @@ export function ApmChart(p: Props) {
         <div className={cx(styles.chart, css({ height: p.height ?? DEFAULT_HEIGHT }))}>
           {result.xs.length > 0 ? (
             <XyChart
-              chartType="line"
+              chartType={p.chartType ?? 'line'}
               result={result}
               metrics={metrics}
               bucketMs={p.bucketMs}
