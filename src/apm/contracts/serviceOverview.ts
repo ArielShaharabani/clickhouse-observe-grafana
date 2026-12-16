@@ -10,10 +10,11 @@
  * (within 0.3% of exact on the lab).
  */
 import { quoteIdentifier, quoteString } from '../../sql/queryBuilder';
-import { METRICS_HISTOGRAM_TABLE, SM_ATTR, SM_DURATION_METRIC, SM_KIND } from '../constants';
+import { SM_ATTR, SM_KIND } from '../constants';
 import { RAW_DURATION_MS, RAW_FAILED, RAW_NON_SM_ROOT, RAW_TRANSACTION, RAW_TRANSACTION_TYPE } from '../sql/raw';
 import { chooseSource, SpanSource } from '../sql/source';
 import { histogramQuantile, SM_AGGREGATES, smBucket, smDeltaSql, smInRange } from '../sql/spanmetrics';
+import { pickTypesByVolume } from './inventory';
 import { numbers, toMillis } from './rows';
 import { ContractQuery, Row } from './useContract';
 
@@ -56,30 +57,23 @@ export interface TransactionGroup {
 const SM_TYPE_KIND: Record<string, string> = { request: SM_KIND.server, messaging: SM_KIND.consumer };
 
 /**
- * DC-OVR-13: the service's transaction types with their transaction counts, most first. Spanmetrics
- * kinds (cheap) plus the types of root spans spanmetrics cannot see (raw, scoped to the service).
+ * DC-OVR-13: the service's transaction types with their transaction counts, most first, so the first
+ * is the default type (the same one the services inventory shows). Raw spans scoped to one service:
+ * spanmetrics cannot tell a SERVER span with no http / rpc attribute (`unknown`) from a request.
  */
 export function transactionTypesQuery(
   input: Pick<OverviewInput, 'database' | 'tracesTable' | 'service'>
 ): ContractQuery<string[]> {
-  const kindType = `if(Attributes[${quoteString(SM_ATTR.spanKind)}] = ${quoteString(SM_KIND.consumer)}, 'messaging', 'request')`;
   return {
     id: 'DC-OVR-13',
-    source: 'sm',
-    sql: `SELECT ttype, sum(n) AS n FROM (
-  SELECT ${kindType} AS ttype, count() AS n
-  FROM ${quoteIdentifier(input.database)}.${quoteIdentifier(METRICS_HISTOGRAM_TABLE)}
-  WHERE MetricName = ${quoteString(SM_DURATION_METRIC)} AND ServiceName = ${quoteString(input.service)}
-    AND TimeUnix >= $__fromTime AND TimeUnix <= $__toTime
-    AND Attributes[${quoteString(SM_ATTR.spanKind)}] IN (${quoteString(SM_KIND.server)}, ${quoteString(SM_KIND.consumer)})
-  GROUP BY ttype
-  UNION ALL
-  SELECT ${RAW_TRANSACTION_TYPE} AS ttype, count() AS n
-  FROM ${table(input)}
-  WHERE ServiceName = ${quoteString(input.service)} AND Timestamp >= $__fromTime AND Timestamp <= $__toTime AND ${RAW_NON_SM_ROOT}
-  GROUP BY ttype
-) GROUP BY ttype ORDER BY n DESC`,
-    map: (rows) => rows.map((r) => String(r.ttype ?? '')).filter(Boolean),
+    source: 'raw',
+    sql: `SELECT ${RAW_TRANSACTION_TYPE} AS ttype, count() AS n
+FROM ${table(input)}
+WHERE ServiceName = ${quoteString(input.service)} AND Timestamp >= $__fromTime AND Timestamp <= $__toTime AND ${RAW_TRANSACTION}
+GROUP BY ttype
+ORDER BY n DESC, ttype`,
+    map: (rows) =>
+      pickTypesByVolume(rows.map((r) => ({ type: String(r.ttype ?? ''), calls: Number(r.n ?? 0) })).filter((t) => t.type !== '')),
   };
 }
 

@@ -6,11 +6,13 @@
  * (browser, load generator, consumers reached by link): spanmetrics cannot tell a root span, and
  * those services would vanish. Conditions that need span fields move everything to raw spans.
  *
- * Kibana shows one transaction type per service: `request` when the service has any, else the type
- * with most transactions; every number in the row is for that type.
+ * One row per service, for its default transaction type: the type with the most transactions in the
+ * range (ties go to the PREFERRED_TYPES order); every number in the row is for that type. Spanmetrics
+ * cannot see span attributes, so it calls every SERVER span `request`; `untypedServerSql` moves the
+ * servers that raw spans type `unknown` (no http / rpc attribute) out of `request`.
  */
 import { quoteIdentifier, quoteString } from '../../sql/queryBuilder';
-import { RES_ATTR, SM_ATTR, SM_KIND } from '../constants';
+import { RAW_KIND, RES_ATTR, SM_ATTR, SM_KIND } from '../constants';
 import { firstResourceAttr, RAW_DURATION_MS, RAW_FAILED, RAW_NON_SM_ROOT, RAW_TRANSACTION, RAW_TRANSACTION_TYPE } from '../sql/raw';
 import { chooseSource } from '../sql/source';
 import { SM_AGGREGATES, smBucket, smDeltaSql, smInRange } from '../sql/spanmetrics';
@@ -47,8 +49,10 @@ export interface SparkPoint {
   failureRate: number | null;
 }
 
-/** Transaction types Kibana prefers as a service's main type (request-like first). */
+/** Tie-break order between types with the same transaction count (request-like first). */
 const PREFERRED_TYPES = ['request', 'page-load', 'mobile'];
+const UNKNOWN_TYPE = 'unknown';
+const REQUEST_TYPE = 'request';
 
 export function serviceInventoryQuery(input: InventoryInput): ContractQuery<ServiceRow[]> {
   const source = chooseSource({ accepts: ['sm', 'raw'], conditions: input.conditions });
@@ -96,7 +100,37 @@ function smInventorySql(input: InventoryInput, bucketSeconds?: number): string {
   GROUP BY service, ttype${bucketSeconds ? ', bucket' : ''}`;
   return `SELECT service, ttype${bucketSeconds ? ', bucket' : ''}, calls, failures, sumMs, language, environments FROM (${sm})
 UNION ALL
-${rawInventorySql(input, RAW_NON_SM_ROOT, bucketSeconds)}`;
+${rawInventorySql(input, RAW_NON_SM_ROOT, bucketSeconds)}
+UNION ALL
+${untypedServerSql(input, bucketSeconds)}`;
+}
+
+/**
+ * Correction rows for spanmetrics: SERVER spans whose raw type is `unknown` are added as `unknown`
+ * and subtracted from `request` (sign +1 / -1), so each type's numbers are its own.
+ */
+function untypedServerSql(input: InventoryInput, bucketSeconds?: number): string {
+  const table = `${quoteIdentifier(input.database)}.${quoteIdentifier(input.tracesTable)}`;
+  const where = [
+    'Timestamp >= $__fromTime AND Timestamp <= $__toTime',
+    `SpanKind = ${quoteString(RAW_KIND.server)}`,
+    `${RAW_TRANSACTION_TYPE} = ${quoteString(UNKNOWN_TYPE)}`,
+    ...input.conditions,
+  ];
+  const bucketCol = bucketSeconds
+    ? `, toStartOfInterval(Timestamp, INTERVAL ${Math.round(bucketSeconds)} SECOND) AS bucket`
+    : '';
+  return `SELECT service, if(sign = 1, ${quoteString(UNKNOWN_TYPE)}, ${quoteString(REQUEST_TYPE)}) AS ttype${bucketSeconds ? ', bucket' : ''},
+    toInt64(sign * n) AS calls, toInt64(sign * f) AS failures, sign * ms AS sumMs, language, environments
+  FROM (SELECT ServiceName AS service, arrayJoin([1, -1]) AS sign${bucketCol},
+    count() AS n,
+    countIf(${RAW_FAILED}) AS f,
+    sum(${RAW_DURATION_MS}) AS ms,
+    any(${firstResourceAttr(RES_ATTR.language)}) AS language,
+    groupUniqArray(${firstResourceAttr(RES_ATTR.environment)}) AS environments
+  FROM ${table}
+  WHERE ${where.join('\n    AND ')}
+  GROUP BY service, sign${bucketSeconds ? ', bucket' : ''})`;
 }
 
 function rawInventorySql(input: InventoryInput, scope: string, bucketSeconds?: number): string {
@@ -152,10 +186,32 @@ export function pickMainTypes(groups: Group[]): Group[] {
   return [...byService.values()].map((types) => mainType([...types.values()]));
 }
 
+/**
+ * The default transaction type of a service: most transactions, ties to the PREFERRED_TYPES order
+ * (then name). Used by the inventory row and, via `transactionTypesQuery`, the service page.
+ */
+export function pickDefaultType(types: Array<{ type: string; calls: number }>): string | undefined {
+  return pickTypesByVolume(types)[0];
+}
+
+/** Every type, default first: most transactions, then PREFERRED_TYPES order, then name. */
+export function pickTypesByVolume(types: Array<{ type: string; calls: number }>): string[] {
+  return [...types]
+    .sort((a, b) => b.calls - a.calls || typeRank(a.type) - typeRank(b.type) || a.type.localeCompare(b.type))
+    .map((t) => t.type);
+}
+
+function typeRank(type: string): number {
+  const i = PREFERRED_TYPES.indexOf(type);
+  return i < 0 ? PREFERRED_TYPES.length : i;
+}
+
 function mainType(types: Group[]): Group {
-  const preferred = types.filter((t) => PREFERRED_TYPES.includes(t.type) && t.calls > 0);
-  const pool = preferred.length > 0 ? preferred : types;
-  return pool.reduce((best, t) => (t.calls > best.calls ? t : best));
+  // Correction rows can leave a type at or below zero: the service has no such type.
+  const present = types.filter((t) => t.calls > 0);
+  const pool = present.length > 0 ? present : types;
+  const type = pickDefaultType(pool.map((t) => ({ type: t.type, calls: t.calls })));
+  return pool.find((t) => t.type === type) ?? pool[0];
 }
 
 function mergeGroups(a: Group, b: Group): Group {
