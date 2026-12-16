@@ -11,14 +11,13 @@ import {
   panelQuery,
   splitInstances,
 } from '../contracts/metrics';
-import { autoPanel, autoPanels, chosenRuntime, dispatch } from '../metrics/dispatch';
+import { autoPanel, autoPanels, chosenRuntime, dispatch, PROTOCOLS } from '../metrics/dispatch';
 import { discoverMetricUrl, metricKql, visualizeMetricUrl } from '../metrics/handoff';
 import { INSTANCE_COLUMNS } from '../metrics/instanceColumns';
 import { JAVA_PANELS, PYTHON_PANELS, resolvePanels, RUNTIME_PANELS, RUNTIMES } from '../metrics/panels';
 import { parseInstances } from '../metrics/useMetricsScope';
 import { requestPanels } from '../components/RequestsSection';
 import { toApmSeries } from '../components/MetricPanel';
-import { PROTOCOLS } from '../metrics/dispatch';
 import { MetricsScope, scopeConditions, seriesSql } from '../sql/metrics';
 import { DataView } from '../../types';
 
