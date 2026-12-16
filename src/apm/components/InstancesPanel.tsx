@@ -26,7 +26,7 @@ import { useContract } from '../contracts/useContract';
 import { formatDuration, formatRate, formatThroughput } from '../format';
 import { ApmScope, discoverSpansUrl } from '../handoff';
 import { bucketSeconds, rangeSecondsOf, SPARKLINE_BUCKETS } from '../sql/buckets';
-import { Spark } from './Spark';
+import { Spark, SPARK_COMPACT_WIDTH } from './Spark';
 
 export type InstanceLatencyAgg = 'avg' | 'p95' | 'p99';
 
@@ -107,7 +107,7 @@ export function InstancesPanel({
     const metric = (text: string, times: number[], values: Array<number | null>, color: string) => (
       <div className={styles.metric}>
         <div className={styles.sparkSlot}>
-          <Spark times={times} values={values} color={color} />
+          <Spark times={times} values={values} color={color} width={SPARK_COMPACT_WIDTH} />
         </div>
         <span className={styles.metricText}>{text}</span>
       </div>
@@ -426,7 +426,7 @@ const getStyles = (theme: GrafanaTheme2) => ({
     gap: ${theme.spacing(2)};
   `,
   panel: css`
-    padding: ${theme.spacing(1, 1.5)};
+    padding: ${theme.spacing(2)};
     border: 1px solid ${theme.colors.border.weak};
     border-radius: ${theme.shape.radius.default};
     background: ${theme.colors.background.primary};
@@ -452,10 +452,11 @@ const getStyles = (theme: GrafanaTheme2) => ({
     gap: ${theme.spacing(1)};
   `,
   sparkSlot: css`
-    width: 96px;
+    width: 72px;
     flex-shrink: 0;
   `,
   metricText: css`
+    white-space: nowrap;
     min-width: 56px;
     text-align: right;
     font-variant-numeric: tabular-nums;

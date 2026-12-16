@@ -30,7 +30,7 @@ import {
   TxnSort,
 } from '../transactionsTable';
 import { HandoffButtons } from './HandoffButtons';
-import { Spark } from './Spark';
+import { Spark, SPARK_COMPACT_WIDTH } from './Spark';
 import { LATENCY_AGGS, LatencyAgg, sourceNote } from './TransactionCharts';
 
 const IMPACT_HELP = 'The most used and slowest endpoints in your service. Calculated by multiplying latency by throughput.';
@@ -95,7 +95,7 @@ export function TransactionsTable(p: Props) {
     };
     const metric = (text: string, s: { times: number[]; values: Array<number | null> }, color: string) => (
       <div className={styles.metric}>
-        <Spark times={s.times} values={s.values} color={color} />
+        <Spark times={s.times} values={s.values} color={color} width={SPARK_COMPACT_WIDTH} />
         <span className={styles.metricText}>{text}</span>
       </div>
     );
@@ -219,7 +219,7 @@ export function TransactionsTable(p: Props) {
 
 const getStyles = (theme: GrafanaTheme2) => ({
   panel: css`
-    padding: ${theme.spacing(1, 1.5)};
+    padding: ${theme.spacing(2)};
     border: 1px solid ${theme.colors.border.weak};
     border-radius: ${theme.shape.radius.default};
     background: ${theme.colors.background.primary};
@@ -256,12 +256,13 @@ const getStyles = (theme: GrafanaTheme2) => ({
     gap: ${theme.spacing(1)};
   `,
   metricText: css`
-    min-width: 72px;
+    white-space: nowrap;
+    min-width: 64px;
     text-align: right;
     font-variant-numeric: tabular-nums;
   `,
   impactTrack: css`
-    width: 96px;
+    width: 72px;
     height: 8px;
     border-radius: ${theme.shape.radius.default};
     background: ${theme.colors.background.secondary};

@@ -14,7 +14,7 @@ import { buildAppPageUrl } from '../../state/sharedSearch';
 import { makeFilter } from '../../sql/filters';
 import { useApm } from '../ApmContext';
 import { ApmChart } from '../components/ApmChart';
-import { Spark } from '../components/Spark';
+import { Spark, SPARK_COMPACT_WIDTH } from '../components/Spark';
 import { APM_ROUTE, APM_URL } from '../constants';
 import {
   errorDistributionQuery,
@@ -324,7 +324,7 @@ function GroupsPanel({ groups, loading, spark, sparkBucketMs, service }: GroupsP
           a.original.lastSeen - b.original.lastSeen,
         sortDescFirst: true,
         cell: ({ row }: Cell) => (
-          <span title={dateTime(row.original.lastSeen).format()}>{dateTime(row.original.lastSeen).fromNow()}</span>
+          <span className={styles.nowrap} title={dateTime(row.original.lastSeen).format()}>{dateTime(row.original.lastSeen).fromNow()}</span>
         ),
       },
       {
@@ -346,8 +346,9 @@ function GroupsPanel({ groups, loading, spark, sparkBucketMs, service }: GroupsP
                 times={pts.map((p) => p.time)}
                 values={pts.map((p) => p.count)}
                 color={theme.visualization.getColorByName('red')}
+                width={SPARK_COMPACT_WIDTH}
               />
-              <span>{row.original.occurrences.toLocaleString('en-US')} occ.</span>
+              <span className={styles.nowrap}>{row.original.occurrences.toLocaleString('en-US')} occ.</span>
             </div>
           );
         },
@@ -565,7 +566,7 @@ export const getStyles = (theme: GrafanaTheme2) => ({
     }
   `,
   panel: css`
-    padding: ${theme.spacing(1, 1.5)};
+    padding: ${theme.spacing(2)};
     border: 1px solid ${theme.colors.border.weak};
     border-radius: ${theme.shape.radius.default};
     background: ${theme.colors.background.primary};
@@ -597,7 +598,7 @@ export const getStyles = (theme: GrafanaTheme2) => ({
   message: css`
     color: ${theme.colors.text.link};
     display: block;
-    max-width: 520px;
+    max-width: 360px;
     overflow: hidden;
     text-overflow: ellipsis;
     white-space: nowrap;
