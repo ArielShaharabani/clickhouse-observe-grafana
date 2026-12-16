@@ -2,7 +2,7 @@
 import React, { forwardRef } from 'react';
 import { css } from '@emotion/css';
 import { GrafanaTheme2 } from '@grafana/data';
-import { IconButton, Input, useStyles2 } from '@grafana/ui';
+import { Icon, IconButton, Input, useStyles2 } from '@grafana/ui';
 
 export interface FindBoxProps {
   text: string;
@@ -21,7 +21,7 @@ export const FindBox = forwardRef<HTMLInputElement, FindBoxProps>(function FindB
       <Input
         ref={ref}
         width={28}
-        prefix={<span aria-hidden>?</span>}
+        prefix={<Icon name="search" />}
         placeholder={`Find in page (${isMac ? 'Cmd+' : 'Ctrl+'}K)`}
         aria-label="Find in map"
         value={text}

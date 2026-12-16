@@ -172,10 +172,17 @@ function Canvas({ graph, focus, direction, rangeSeconds, urlContext }: CanvasPro
     },
     [base.nodes, matches, flow]
   );
+  // Typing or stepping centres the active match.
+  const activeId = matches[active]?.id;
+  useEffect(() => {
+    if (activeId) {
+      goToMatch(active);
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- only a new active match recentres, not every relayout
+  }, [activeId]);
   const onStep = (dir: 1 | -1) => {
     const next = stepMatch(active, dir, matches.length);
     setStep(next);
-    goToMatch(next);
   };
 
   const openAt = (kind: Popover['kind'], id: string, clientX: number, clientY: number) => {

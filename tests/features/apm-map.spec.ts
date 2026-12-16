@@ -34,7 +34,7 @@ test('an unknown focus shows the empty state', async ({ page }) => {
 test('layout toggle sets the URL and find highlights a match', async ({ page }) => {
   await page.goto(MAP);
   await expect(page.locator('.react-flow__node').first()).toBeVisible();
-  await page.getByText('Vertical', { exact: true }).click();
+  await page.getByRole('radio', { name: 'Vertical' }).check({ force: true });
   await expect(page).toHaveURL(/layout=vertical/);
   await page.keyboard.press('Control+k');
   await page.getByLabel('Find in map').fill('checkout');
