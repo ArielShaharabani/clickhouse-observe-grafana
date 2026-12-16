@@ -83,8 +83,18 @@ describe('patterns (APM-LOGS-04)', () => {
     const out = toPatterns(rows, 1000, 100);
     expect(out.map((p) => p.pattern)).toEqual(['boom *', 'flat *']);
     expect(out[0]).toMatchObject({ count: 50, change: 'spike', changeAt: 1900 });
-    expect(out[1]).toMatchObject({ count: PATTERN_BUCKETS, change: 'other', changeAt: 1000 });
+    expect(out[1]).toMatchObject({ count: PATTERN_BUCKETS, change: 'other' });
+    expect(out[1].changeAt).toBeUndefined();
     expect(changeOf(spike, 0, 10).change).toBe('spike');
+  });
+  it('gives each pattern its own change point instead of the range start', () => {
+    const n = PATTERN_BUCKETS;
+    const steady = new Array<number>(n).fill(40);
+    const rampUp = steady.map((_, i) => (i < 6 ? 2 : 20));
+    const newPattern = steady.map((_, i) => (i < 9 ? 0 : 8));
+    expect(changeOf(steady, 1000, 100)).toEqual({ change: 'other', changeAt: undefined });
+    expect(changeOf(rampUp, 1000, 100)).toEqual({ change: 'other', changeAt: 1600 });
+    expect(changeOf(newPattern, 1000, 100)).toEqual({ change: 'other', changeAt: 1900 });
   });
 });
 

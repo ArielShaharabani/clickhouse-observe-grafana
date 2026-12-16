@@ -182,7 +182,8 @@ function PatternsTable({ patterns, loading }: { patterns?: LogPattern[]; loading
       {
         id: 'changeAt',
         header: 'Change at',
-        cell: ({ row }: { row: { original: LogPattern } }) => dateTime(row.original.changeAt).format('YYYY-MM-DD HH:mm:ss'),
+        cell: ({ row }: { row: { original: LogPattern } }) =>
+          row.original.changeAt === undefined ? '-' : dateTime(row.original.changeAt).format('YYYY-MM-DD HH:mm:ss'),
       },
       {
         id: 'timeline',

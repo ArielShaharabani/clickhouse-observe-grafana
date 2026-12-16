@@ -71,8 +71,8 @@ export interface LogPattern {
   /** Counts per timeline bucket, PATTERN_BUCKETS long. */
   timeline: number[];
   change: 'spike' | 'other';
-  /** Start of the spike bucket, or of the first bucket with events. */
-  changeAt: number;
+  /** Start of the spike / step bucket; undefined when the timeline has no change point. */
+  changeAt?: number;
 }
 
 export interface TraceLogCounts {
@@ -226,7 +226,17 @@ export function toPatterns(rows: Row[], from: number, stepMs: number): LogPatter
     .slice(0, LOG_PATTERNS_LIMIT);
 }
 
-/** Spike = a bucket above mean + 3 standard deviations with at least 5 events; else Other at the first event. */
+/** A step needs the mean to move by at least this share of the larger side. */
+const STEP_MIN_SHIFT = 0.5;
+/** ...and move at least this many events (shift times the smaller side).*/
+const STEP_MIN_EVENTS = 5;
+
+/**
+ * Spike = a bucket above mean + 3 standard deviations with at least 5 events (changeAt = that bucket).
+ * Otherwise `other`: changeAt = the start of the bucket where the level steps (new pattern, ramp up,
+ * drop-off); a flat timeline has no change point (undefined). The spec's "first bucket with events"
+ * was the same instant (range start) for every steady pattern.
+ */
 export function changeOf(timeline: number[], from: number, stepMs: number): Pick<LogPattern, 'change' | 'changeAt'> {
   const mean = timeline.reduce((a, n) => a + n, 0) / timeline.length;
   const sd = Math.sqrt(timeline.reduce((a, n) => a + (n - mean) ** 2, 0) / timeline.length);
@@ -234,8 +244,28 @@ export function changeOf(timeline: number[], from: number, stepMs: number): Pick
   if (timeline[peak] >= 5 && timeline[peak] > mean + 3 * sd) {
     return { change: 'spike', changeAt: from + peak * stepMs };
   }
-  const first = Math.max(0, timeline.findIndex((n) => n > 0));
-  return { change: 'other', changeAt: from + first * stepMs };
+  const step = stepIndex(timeline);
+  return { change: 'other', changeAt: step === undefined ? undefined : from + step * stepMs };
+}
+
+/** The bucket where the mean shifts the most (two-sided split), when the shift is material. */
+function stepIndex(timeline: number[]): number | undefined {
+  const n = timeline.length;
+  let best: { k: number; score: number; shift: number; big: number } | undefined;
+  for (let k = 1; k < n; k++) {
+    const left = timeline.slice(0, k);
+    const right = timeline.slice(k);
+    const m1 = left.reduce((a, v) => a + v, 0) / left.length;
+    const m2 = right.reduce((a, v) => a + v, 0) / right.length;
+    const score = Math.abs(m2 - m1) * Math.sqrt((k * (n - k)) / n);
+    if (!best || score > best.score) {
+      best = { k, score, shift: Math.abs(m2 - m1), big: Math.max(m1, m2) };
+    }
+  }
+  if (!best || best.big === 0 || best.shift < STEP_MIN_SHIFT * best.big || best.shift * Math.min(best.k, n - best.k) < STEP_MIN_EVENTS) {
+    return undefined;
+  }
+  return best.k;
 }
 
 /**
