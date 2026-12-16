@@ -194,12 +194,12 @@ const getStyles = (theme: GrafanaTheme2) => ({
   page: css`
     display: flex;
     flex-direction: column;
-    gap: ${theme.spacing(1)};
+    gap: ${theme.spacing(2)};
   `,
   grid: css`
     display: grid;
     grid-template-columns: repeat(auto-fit, minmax(420px, 1fr));
-    gap: ${theme.spacing(1)};
+    gap: ${theme.spacing(2)};
   `,
   options: css`
     color: ${theme.colors.text.secondary};

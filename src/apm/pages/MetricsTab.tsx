@@ -5,7 +5,7 @@
 import React, { useMemo } from 'react';
 import { css } from '@emotion/css';
 import { GrafanaTheme2 } from '@grafana/data';
-import { Alert, Button, CollapsableSection, Icon, MultiCombobox, RadioButtonGroup, Switch, useStyles2 } from '@grafana/ui';
+import { Alert, Button, CollapsableSection, Icon, LoadingPlaceholder, MultiCombobox, RadioButtonGroup, Switch, useStyles2 } from '@grafana/ui';
 import { useApm } from '../ApmContext';
 import { APM_URL } from '../constants';
 import { InstancesTable } from '../components/InstancesTable';
@@ -33,7 +33,7 @@ export function MetricsTab({ service }: { service: string }) {
     );
   }
   if (!catalog || !d) {
-    return null;
+    return <LoadingPlaceholder text="Loading metrics…" />;
   }
   if (catalog.length === 0) {
     return <NoMetrics />;
@@ -174,7 +174,7 @@ const getStyles = (theme: GrafanaTheme2) => ({
   page: css`
     display: flex;
     flex-direction: column;
-    gap: ${theme.spacing(1)};
+    gap: ${theme.spacing(2)};
   `,
   controls: css`
     display: flex;
@@ -204,8 +204,8 @@ const getStyles = (theme: GrafanaTheme2) => ({
   grid: css`
     display: grid;
     grid-template-columns: repeat(auto-fit, minmax(420px, 1fr));
-    gap: ${theme.spacing(1)};
-    margin-top: ${theme.spacing(1)};
+    gap: ${theme.spacing(2)};
+    margin-top: ${theme.spacing(2)};
   `,
   missing: css`
     margin-top: ${theme.spacing(1)};
