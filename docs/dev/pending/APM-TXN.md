@@ -49,5 +49,5 @@ SQL impact: new read-only queries on `otel_traces` (latency distribution, trace 
 - `Investigate` menu, Full-trace flyout (the button opens the trace page instead), `Service map` panel on the detail page (APM-TXN-09, 10, 06).
 - Table sort / page in the URL (`sortField`, `page`), per-row Alerts / SLO actions.
 - Logs tab uses the exporter's default column names; it should read the logs data view's column roles and hide when no logs view is set (APM-LOGS-01).
-- `Current sample` is the pager's sample only; failed-first sample ordering is not done.
+- `Current sample` is the pager's sample only. Samples stay newest first (the spec says order follows the query; no failed-first ordering).
 - Deployment annotations on the charts.
