@@ -43,3 +43,8 @@ environment is active, on `otel_traces` (client spans self-joined with their chi
 - Initial fit: Grafana's Node graph keeps scale 1 and does not fit itself to its panel (the old fixed 640 px panel cropped a 940 x 1564 drawing). `ServiceMapGraph` measures the drawing (`getBBox` of the graph group once the async layout settles) and sizes the panel to it (+96 px, 640..2400), so nothing is cropped and the legend clears the nodes. Whole map and focus map checked.
 - Popover: `title` / `subTitle` fields get display names (Name / Type); counts are text fields (a number field shows two decimals and a "short" unit). The "Open in Explore" group heading above the links is Grafana's own and cannot be removed from the data frame (deferred, cosmetic).
 - Details of a backend node now lands on a dependency page with data (see APM-DEPS.md).
+
+## v2 map-visuals
+Built: `flow/style.ts` (healthOf thresholds >0 / >=1% / >=5%, HEALTH_COLORS token paths + healthColor(theme, level), HEALTH_LABELS/LEVELS for the legend, nodeSize 32-60 by sqrt, edgeWidth 1-6, edgeColor, serviceBadge, dependencyIcon, handleSides, edgeLabelText), `nodes/{ServiceNode,DependencyNode,GroupNode,nodeStyles}`, `edges/MapEdge` (own per-edge arrow marker, both ends when bidirectional, optional label). Jest for the pure helpers.
+Decisions: language shown as a 2-letter badge (no icon assets, air-gapped); db/messaging = diamond, external = rounded square, cache = bolt icon; node health ring on dependencies too.
+Deferred: browser check (canvas not merged at time of build), real language logos.
