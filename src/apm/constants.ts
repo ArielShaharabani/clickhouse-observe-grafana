@@ -121,6 +121,8 @@ export const APM_URL = {
   dashboard: 'dash',
   /** Metrics tab: catalog search text. */
   catalogQuery: 'cq',
+  /** Errors tab: the groups table search text (also set by a click on a Type). */
+  errorQuery: 'eq',
   /** Infrastructure tab sub-tab (containers | hosts | pods). */
   infraTab: 'itab',
   /** Metrics tab: one instance (service.instance.id), linked from the Instances tab; seeds the instance filter. */

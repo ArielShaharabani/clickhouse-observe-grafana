@@ -48,3 +48,7 @@ All six contracts execute without error. Error-log groups query on the whole tab
 - APM-LOGS-04 pattern filter state in the URL; sampled counts are not scaled up.
 - APM-LOGS-06 inbound `spanId` key in Discover: skipped. Plan: add `spanId?: string` to `DecodedLogsUrlState` (src/data/urlState.ts, parse like `traceId`, hex-only sanitising) and seed a pill in LogsExplorer.tsx next to the traceId one, but that needs a span-id column role on the data view (`config.columns.spanId` does not exist; APM keeps it as a setting), so it is a core data view change, not additive. Today APM links carry a ready `filters` pill (SpanId = x) which Discover already accepts. "Open in APM" from Discover rows also deferred.
 - APM-LOGS-13 alerts; 14 EventName chip is a Logs-panel label rather than a styled chip.
+
+## Fix round (integration QA, 2026-12-16)
+- Pattern change type: `spike` (>= 5 events in a short burst of at most 2 buckets reaching half the peak, and above mean + 3 sd or >= 3x the mean of the other buckets), `step` ("Step change", change at the step bucket) or `none` ("No change", change at "-", for flat timelines). "Other" is no longer shown. The old z-score rule could hardly fire over 14 buckets (max z = 3.47). Lab: most 1 h patterns are flat (event streams at a constant rate), so "No change" is the expected label there.
+- Trace page Logs tab: the list fits its content, up to the room left under it in the window (`TraceLogs fit`), instead of a fixed 560 px; the sample card and span flyout keep their heights. `pages/TracePage.tsx` touched (one prop).

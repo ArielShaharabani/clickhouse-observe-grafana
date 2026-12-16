@@ -73,12 +73,15 @@ export interface LevelPoint {
   count: number;
 }
 
+export type PatternChange = 'spike' | 'step' | 'none';
+
 export interface LogPattern {
   pattern: string;
   count: number;
   /** Counts per timeline bucket, PATTERN_BUCKETS long. */
   timeline: number[];
-  change: 'spike' | 'other';
+  /** Spike = one burst bucket, step = the level moves for good, none = flat ("No change"). */
+  change: PatternChange;
   /** Start of the spike / step bucket; undefined when the timeline has no change point. */
   changeAt?: number;
 }
@@ -255,21 +258,31 @@ const STEP_MIN_SHIFT = 0.5;
 /** ...and move at least this many events (shift times the smaller side).*/
 const STEP_MIN_EVENTS = 5;
 
+/** A burst bucket must hold at least this many events... */
+const SPIKE_MIN_EVENTS = 5;
+/** ...and exceed the mean of the other buckets by this factor (a z-score over 14 buckets can hardly pass 3). */
+const SPIKE_FACTOR = 3;
+/** A burst is short: at most this many buckets reach half the peak (a longer plateau is a step). */
+const SPIKE_MAX_HIGH_BUCKETS = 2;
+
 /**
- * Spike = a bucket above mean + 3 standard deviations with at least 5 events (changeAt = that bucket).
- * Otherwise `other`: changeAt = the start of the bucket where the level steps (new pattern, ramp up,
- * drop-off); a flat timeline has no change point (undefined). The spec's "first bucket with events"
- * was the same instant (range start) for every steady pattern.
+ * Spike = a bucket with at least 5 events that is above mean + 3 standard deviations or at least 3x
+ * the mean of the other buckets, in a short burst (changeAt = that bucket). Step = the bucket where the level moves
+ * for good (new pattern, ramp up, drop-off). Anything else is flat: `none` ("No change"), no change
+ * point (Kibana labels flat timelines Stationary / No change).
  */
 export function changeOf(timeline: number[], from: number, stepMs: number): Pick<LogPattern, 'change' | 'changeAt'> {
-  const mean = timeline.reduce((a, n) => a + n, 0) / timeline.length;
+  const total = timeline.reduce((a, n) => a + n, 0);
+  const mean = total / timeline.length;
   const sd = Math.sqrt(timeline.reduce((a, n) => a + (n - mean) ** 2, 0) / timeline.length);
   const peak = timeline.indexOf(Math.max(...timeline));
-  if (timeline[peak] >= 5 && timeline[peak] > mean + 3 * sd) {
+  const others = (total - timeline[peak]) / Math.max(1, timeline.length - 1);
+  const high = timeline.filter((n) => n >= timeline[peak] / 2).length;
+  if (timeline[peak] >= SPIKE_MIN_EVENTS && high <= SPIKE_MAX_HIGH_BUCKETS && (timeline[peak] > mean + 3 * sd || timeline[peak] >= SPIKE_FACTOR * others)) {
     return { change: 'spike', changeAt: from + peak * stepMs };
   }
   const step = stepIndex(timeline);
-  return { change: 'other', changeAt: step === undefined ? undefined : from + step * stepMs };
+  return step === undefined ? { change: 'none', changeAt: undefined } : { change: 'step', changeAt: from + step * stepMs };
 }
 
 /** The bucket where the mean shifts the most (two-sided split), when the shift is material. */
@@ -391,21 +404,22 @@ LIMIT ${LOG_ERROR_GROUPS_LIMIT}`,
 }
 
 /**
- * APM-LOGS-11 dedupe: an error log whose trace + span already has an exception span event of the
- * same type is the same failure; keep only the logs without such a span error. `spanErrors` are
- * `${traceId}/${spanId}/${type}` keys from the traces side.
+ * APM-LOGS-11 dedupe: an error log whose trace already has an exception span event of the same type
+ * is the same failure (by TraceId, not SpanId: the log is often on the parent of the exception span);
+ * keep only the logs without such a span error. `spanErrors` are `${traceId}/${type}` keys from the
+ * traces side.
  */
 export function dedupeLogErrors(groups: ErrorLogGroup[], spanErrors: Set<string>): { kept: ErrorLogGroup[]; both: ErrorLogGroup[] } {
   const kept: ErrorLogGroup[] = [];
   const both: ErrorLogGroup[] = [];
   for (const g of groups) {
-    (spanErrors.has(spanErrorKey(g.sampleTraceId, g.sampleSpanId, g.type)) ? both : kept).push(g);
+    (spanErrors.has(spanErrorKey(g.sampleTraceId, g.type)) ? both : kept).push(g);
   }
   return { kept, both };
 }
 
-export function spanErrorKey(traceId: string, spanId: string, type: string): string {
-  return `${traceId}/${spanId}/${type}`;
+export function spanErrorKey(traceId: string, type: string): string {
+  return `${traceId}/${type}`;
 }
 
 export interface CorrelationRow {

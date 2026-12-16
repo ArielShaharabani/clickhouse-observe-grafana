@@ -39,3 +39,12 @@ SQL impact: new read-only queries on `otel.otel_traces` (exception span events) 
 - Jump from the waterfall "View error" is the waterfall owner's link; this page reads `sample` only.
 - Error logs are not merged into groups by key (see Decision); log-only errors have no group page.
 - Chart bar click/brush: brush sets the range (shared); no click-to-filter.
+
+## Fix round (integration QA, 2026-12-16)
+- "View error" (waterfall -> `/services/<svc>/errors?trace=&span=`): the Errors tab now reads `trace` / `span` and scopes charts, groups and failed rate to that trace (and span) with `TraceId = ..` / `SpanId = ..` conditions (hex ids only). A removable chip "Errors of trace ... span ..." sits above the charts; removing it deletes both keys. Chosen over opening the group page because the Kibana spec (APM-WATERFALL-05) opens "the Errors list filtered to that trace/item, not the group page". Group links keep the keys, so Back restores the scope; the trace / transaction links drop them.
+- Group message: the groups query counts per (group, message) and shows the most frequent message, the latest of equally frequent ones (was an arbitrary pick, different on each load).
+- Errors from logs dedupe: keyed by `TraceId + exception type` (any span of the trace), no longer by exact SpanId (the log is often on the parent of the span that recorded the exception, so the payment errors were listed twice). The check is still on the group's sample trace; messages are not compared (wrapped messages differ between the log and the span in the lab). A different exception of the same type in the same trace would also be merged; accepted.
+- Sort, page, page size and the table search are URL state: `sortField` / `sortDirection` / `page` / `pageSize` (as the traces list) and the new `eq` key (APM_URL.errorQuery).
+- Type cell is a link-style button that sets the table search to the type. Deviation: Kibana applies a KQL filter on `error.exception.type`, but exception types live in span event arrays, which the span-level search pills cannot address.
+- Unhandled column dropped (and the "Handled" row of the group sample): `exception.escaped` is absent on ~100% of the lab's exception events (2193 explicit `False` of 1.29M), so the column was always empty. `ErrorGroup.handled` stays in the contract.
+- Group page tab (stack trace | metadata) is the `dtab` URL key; Back keeps trace scope / sort / page; "View trace" and the transaction link no longer carry `sample`, `dtab`, trace scope, sort, page or search keys (`withoutErrorsTabKeys`).

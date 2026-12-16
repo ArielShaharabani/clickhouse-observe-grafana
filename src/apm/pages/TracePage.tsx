@@ -20,7 +20,6 @@ import { resolveApmSettings, useApmSettings } from '../settings';
 
 /** Trace page tab key; the page's own, not shared with other pages. */
 const TRACE_TAB_KEY = 'ttab';
-const LOGS_HEIGHT = 560;
 
 export function TracePage() {
   const styles = useStyles2(getStyles);
@@ -69,7 +68,7 @@ export function TracePage() {
         />
       )}
       {tab === 'logs' && logsView && (
-        <TraceLogs traceId={traceId} start={search.timeRange.from.valueOf()} end={search.timeRange.to.valueOf()} height={LOGS_HEIGHT} />
+        <TraceLogs traceId={traceId} start={search.timeRange.from.valueOf()} end={search.timeRange.to.valueOf()} fit />
       )}
     </div>
   );

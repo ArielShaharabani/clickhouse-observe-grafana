@@ -89,7 +89,7 @@ describe('patterns (APM-LOGS-04)', () => {
     const out = toPatterns(rows, 1000, 100);
     expect(out.map((p) => p.pattern)).toEqual(['boom *', 'flat *']);
     expect(out[0]).toMatchObject({ count: 50, change: 'spike', changeAt: 1900 });
-    expect(out[1]).toMatchObject({ count: PATTERN_BUCKETS, change: 'other' });
+    expect(out[1]).toMatchObject({ count: PATTERN_BUCKETS, change: 'none' });
     expect(out[1].changeAt).toBeUndefined();
     expect(changeOf(spike, 0, 10).change).toBe('spike');
   });
@@ -98,9 +98,12 @@ describe('patterns (APM-LOGS-04)', () => {
     const steady = new Array<number>(n).fill(40);
     const rampUp = steady.map((_, i) => (i < 6 ? 2 : 20));
     const newPattern = steady.map((_, i) => (i < 9 ? 0 : 8));
-    expect(changeOf(steady, 1000, 100)).toEqual({ change: 'other', changeAt: undefined });
-    expect(changeOf(rampUp, 1000, 100)).toEqual({ change: 'other', changeAt: 1600 });
-    expect(changeOf(newPattern, 1000, 100)).toEqual({ change: 'other', changeAt: 1900 });
+    expect(changeOf(steady, 1000, 100)).toEqual({ change: 'none', changeAt: undefined });
+    expect(changeOf(rampUp, 1000, 100)).toEqual({ change: 'step', changeAt: 1600 });
+    expect(changeOf(newPattern, 1000, 100)).toEqual({ change: 'step', changeAt: 1900 });
+    const burst = steady.map((_, i) => (i === 4 ? 30 : 8));
+    expect(changeOf(burst, 1000, 100)).toEqual({ change: 'spike', changeAt: 1400 });
+    expect(changeOf(steady.map((_, i) => (i % 2 ? 6 : 8)), 0, 100).change).toBe('none');
   });
 });
 
@@ -189,9 +192,9 @@ describe('error logs (APM-LOGS-11)', () => {
     expect(q.sql).toContain('\"SeverityNumber\" >= 17');
     expect(q.sql).toContain('GROUP BY service, type');
   });
-  it('drops groups whose sample trace+span already has the span error', () => {
+  it('drops groups whose sample trace already has the span error', () => {
     const g = (type: string, trace: string) => ({ service: 's', type, message: '', count: 1, lastSeen: 0, sampleTraceId: trace, sampleSpanId: 'p' });
-    const out = dedupeLogErrors([g('E', 't1'), g('E', 't2')], new Set([spanErrorKey('t1', 'p', 'E')]));
+    const out = dedupeLogErrors([g('E', 't1'), g('E', 't2')], new Set([spanErrorKey('t1', 'E')]));
     expect(out.both).toHaveLength(1);
     expect(out.kept.map((x) => x.sampleTraceId)).toEqual(['t2']);
   });
