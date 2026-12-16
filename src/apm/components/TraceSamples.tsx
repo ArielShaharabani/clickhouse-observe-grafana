@@ -144,14 +144,14 @@ function SummaryLine({ sample, detail }: { sample: TraceSample; detail: SampleDe
   const method = firstOf(attrs, HTTP_METHOD_KEYS);
   const url = firstOf(attrs, HTTP_URL_KEYS);
   const agent = attrs[USER_AGENT_KEY];
-  const share = detail && detail.traceDurationMs > 0 ? Math.round((100 * sample.durationMs) / detail.traceDurationMs) : undefined;
+  const share = detail && detail.traceDurationMs > 0 ? (100 * sample.durationMs) / detail.traceDurationMs : undefined;
   return (
     <div className={styles.summary} data-testid="apm-sample-summary">
       <span>{dateTimeFormatTimeAgo(sample.timestamp)}</span>
       <span className={styles.sep}>|</span>
       <span>
         {formatDuration(sample.durationMs)}
-        {share !== undefined ? ` (${share}% of trace)` : ''}
+        {share !== undefined ? ` (${share < 1 ? '< 1' : Math.round(share)}% of trace)` : ''}
       </span>
       {(method || url) && (
         <>
@@ -218,7 +218,7 @@ function TraceLogs({ logs, loading, error }: { logs: TraceLog[] | undefined; loa
     return <div className={styles.empty}>No logs for this trace</div>;
   }
   const columns = [
-    { id: 'time', header: '@timestamp', cell: ({ row }: { row: { original: TraceLog } }) => new Date(row.original.timestamp).toISOString() },
+    { id: 'time', header: '@timestamp', cell: ({ row }: { row: { original: TraceLog } }) => new Date(row.original.timestamp).toISOString().slice(0, 23).replace('T', ' ') },
     { id: 'severity', header: 'Severity', cell: ({ row }: { row: { original: TraceLog } }) => row.original.severity },
     { id: 'service', header: 'Service', cell: ({ row }: { row: { original: TraceLog } }) => row.original.service },
     { id: 'body', header: 'Message', cell: ({ row }: { row: { original: TraceLog } }) => row.original.body },
