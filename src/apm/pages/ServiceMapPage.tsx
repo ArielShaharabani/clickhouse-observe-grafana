@@ -1,10 +1,95 @@
 /**
- * Service map (feature 10; behaviour-dependencies-map.md): Grafana Node graph on service-graph edges.
- * SCAFFOLD (owner: apm-map). Replace the body; keep the export name and props.
+ * Service map (feature 10; behaviour-dependencies-map.md DEPMAP-07..09, behaviour-licensed.md LIC-01..05):
+ * Grafana's Node graph on the service graph edges. Click a node for its menu: details (service
+ * overview / dependency), Discover, focus. `focus` + `hops` in the URL give the service-scoped map.
  */
-import React from 'react';
-import { PendingPage } from './PendingPage';
+import React, { useMemo, useState } from 'react';
+import { css } from '@emotion/css';
+import { GrafanaTheme2 } from '@grafana/data';
+import { Button, Combobox, Input, useStyles2 } from '@grafana/ui';
+import { useApm } from '../ApmContext';
+import { DEFAULT_HOPS, ServiceMapGraph } from '../components/ServiceMapGraph';
+import { APM_URL } from '../constants';
+import { ServiceGraph } from '../serviceMap/graph';
+
+const MAX_HOPS = 10;
 
 export function ServiceMapPage() {
-  return <PendingPage feature="Service map" />;
+  const styles = useStyles2(getStyles);
+  const { search } = useApm();
+  const focus = search.get(APM_URL.mapFocus);
+  const hops = hopsOf(search.get(APM_URL.mapHops));
+  const [graph, setGraph] = useState<ServiceGraph>({ nodes: [], edges: [] });
+  const options = useMemo(
+    () => graph.nodes.map((n) => ({ value: n.name, label: n.name, description: n.kind })).sort((a, b) => a.label.localeCompare(b.label)),
+    [graph]
+  );
+
+  return (
+    <div className={styles.page} data-testid="apm-service-map">
+      <div className={styles.controls}>
+        <label className={styles.label} htmlFor="apm-map-focus">
+          Focus on
+        </label>
+        <Combobox
+          id="apm-map-focus"
+          width={30}
+          isClearable
+          placeholder="Whole map"
+          value={focus ?? null}
+          options={options}
+          onChange={(o) => search.setApm({ [APM_URL.mapFocus]: o?.value })}
+        />
+        {focus && (
+          <>
+            <label className={styles.label} htmlFor="apm-map-hops">
+              Hops
+            </label>
+            <Input
+              id="apm-map-hops"
+              type="number"
+              width={8}
+              min={0}
+              max={MAX_HOPS}
+              value={hops}
+              onChange={(e) => search.setApm({ [APM_URL.mapHops]: String(hopsOf(e.currentTarget.value)) })}
+            />
+            <Button
+              variant="secondary"
+              fill="outline"
+              onClick={() => search.setApm({ [APM_URL.mapFocus]: undefined, [APM_URL.mapHops]: undefined })}
+            >
+              Show whole map
+            </Button>
+          </>
+        )}
+      </div>
+      <ServiceMapGraph focus={focus} hops={hops} onGraph={setGraph} />
+    </div>
+  );
 }
+
+function hopsOf(value: string | undefined | null): number {
+  const n = Number(value);
+  return value !== undefined && value !== null && value !== '' && Number.isInteger(n)
+    ? Math.min(Math.max(n, 0), MAX_HOPS)
+    : DEFAULT_HOPS;
+}
+
+const getStyles = (theme: GrafanaTheme2) => ({
+  page: css`
+    display: flex;
+    flex-direction: column;
+    gap: ${theme.spacing(1)};
+  `,
+  controls: css`
+    display: flex;
+    align-items: center;
+    gap: ${theme.spacing(1)};
+  `,
+  label: css`
+    color: ${theme.colors.text.secondary};
+    font-size: ${theme.typography.bodySmall.fontSize};
+    margin: 0;
+  `,
+});
