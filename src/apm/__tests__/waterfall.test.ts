@@ -1,4 +1,4 @@
-import { spanDetailQuery, spanLogsQuery, traceErrorsQuery, traceItemsQuery, TraceItem } from '../contracts/trace';
+import { spanDetailQuery, traceErrorsQuery, traceItemsQuery, TraceItem } from '../contracts/trace';
 import { criticalPath } from '../components/waterfall/criticalPath';
 import { groupByPrefix, spanFacts, statusSeverity } from '../components/waterfall/spanInfo';
 import { ancestorsOf, buildWaterfall, foldableIds, visibleRows } from '../components/waterfall/tree';
@@ -152,7 +152,6 @@ describe('contracts', () => {
     expect(traceItemsQuery({ ...input, traceId: "x'; DROP TABLE t; --" })).toBeNull();
     expect(traceErrorsQuery({ ...input, traceId: '' })).toBeNull();
     expect(spanDetailQuery({ ...input, spanId: "a'b" })).toBeNull();
-    expect(spanLogsQuery({ database: 'o', logsTable: 'l', traceId: 'ab', spanId: 'zz', fromMs: 0, toMs: 1 })).toBeNull();
   });
   it('items map rows', () => {
     const [first] = traceItemsQuery(input)!.map([
@@ -178,13 +177,6 @@ describe('contracts', () => {
     expect(d.links).toEqual([{ traceId: 't', spanId: 's' }]);
     expect(d.incomingLinks).toBe(3);
     expect(q.map([])).toBeNull();
-  });
-  it('logs are scoped to the trace, optionally the span, and bounded in time', () => {
-    const q = spanLogsQuery({ database: 'otel', logsTable: 'otel_logs', traceId: 'ab', spanId: 'cd', fromMs: 1000.5, toMs: 2000.2 })!;
-    expect(q.sql).toContain("TraceId = 'ab' AND SpanId = 'cd'");
-    expect(q.sql).toContain('fromUnixTimestamp64Milli(1000)');
-    expect(q.sql).toContain('fromUnixTimestamp64Milli(2001)');
-    expect(spanLogsQuery({ database: 'o', logsTable: 'l', traceId: 'ab', spanId: '', fromMs: 0, toMs: 1 })!.sql).not.toContain('SpanId =');
   });
 });
 

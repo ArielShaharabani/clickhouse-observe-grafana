@@ -3,20 +3,20 @@
  * service, dependency and transaction links, duration share, statement or HTTP line, the span's
  * exceptions (APM-WATERFALL-05), a Metadata tab and, when a logs view is set, a Logs tab.
  */
-import React, { useContext, useMemo } from 'react';
+import React, { useMemo } from 'react';
 import { css } from '@emotion/css';
 import { dateTime, GrafanaTheme2, TimeRange } from '@grafana/data';
 import { Alert, Badge, CollapsableSection, Drawer, LinkButton, Tab, TabsBar, useStyles2 } from '@grafana/ui';
 import { Link, useLocation } from 'react-router-dom';
-import { DataViewContext } from '../../../components/App/App';
 import { prefixRoute } from '../../../utils/utils.routing';
 import { useApm } from '../../ApmContext';
 import { APM_ROUTE, APM_URL } from '../../constants';
-import { SpanDetail, spanDetailQuery, spanLogsQuery, TraceError } from '../../contracts/trace';
+import { SpanDetail, spanDetailQuery, TraceError } from '../../contracts/trace';
 import { useContract } from '../../contracts/useContract';
 import { formatDuration } from '../../format';
 import { traceDiscoverUrl } from '../../handoff';
-import { resolveApmSettings, useApmSettings } from '../../settings';
+import { useLogsScope } from '../../state/useLogsScope';
+import { TraceLogs } from '../TraceLogs';
 import { viewErrorLink, withParam } from './links';
 import { groupByPrefix, spanFacts, statusSeverity } from './spanInfo';
 import { WaterfallRow } from './tree';
@@ -26,6 +26,7 @@ type FlyoutTab = (typeof FLYOUT_TABS)[number];
 
 /** Logs are searched this long around the span (the exporter's clocks and batching differ by seconds). */
 const LOG_PADDING_MS = 60_000;
+const LOGS_HEIGHT = 360;
 
 interface Props {
   traceId: string;
@@ -34,16 +35,16 @@ interface Props {
   transaction: WaterfallRow | undefined;
   traceDurationUs: number;
   errors: TraceError[];
+  /** Logs of this span (waterfall's log counts); undefined while unknown. */
+  logCount?: number;
   onClose: () => void;
 }
 
-export function SpanFlyout({ traceId, row, transaction, traceDurationUs, errors, onClose }: Props) {
+export function SpanFlyout({ traceId, row, transaction, traceDurationUs, errors, logCount, onClose }: Props) {
   const styles = useStyles2(getStyles);
   const { config, database, search, view } = useApm();
   const location = useLocation();
-  const { views } = useContext(DataViewContext);
-  const settings = useApmSettings();
-  const { logsView } = useMemo(() => resolveApmSettings(settings, views), [settings, views]);
+  const logsView = useLogsScope().view;
   const tab: FlyoutTab = search.get(APM_URL.flyoutTab) === 'logs' && logsView ? 'logs' : 'metadata';
   const detail = useContract(
     spanDetailQuery({ database, tracesTable: config.logsTable, traceId, spanId: row.id }),
@@ -121,20 +122,11 @@ export function SpanFlyout({ traceId, row, transaction, traceDurationUs, errors,
         {spanErrors.length > 0 && <SpanErrors errors={spanErrors} service={row.service} traceId={traceId} spanId={row.id} search={location.search} />}
         <TabsBar>
           <Tab label="Metadata" active={tab === 'metadata'} onChangeTab={() => search.setApm({ [APM_URL.flyoutTab]: undefined })} />
-          {logsView && <Tab label="Logs" active={tab === 'logs'} onChangeTab={() => search.setApm({ [APM_URL.flyoutTab]: 'logs' })} />}
+          {logsView && <Tab label={logCount === undefined ? 'Logs' : `Logs (${logCount})`} active={tab === 'logs'} onChangeTab={() => search.setApm({ [APM_URL.flyoutTab]: 'logs' })} />}
         </TabsBar>
         {tab === 'metadata' && <Metadata detail={detail.data} loading={detail.loading} error={detail.error} />}
         {tab === 'logs' && logsView && (
-          <SpanLogs
-            database={logsView.database}
-            table={logsView.logsTable}
-            datasourceUid={logsView.datasourceUid}
-            traceId={traceId}
-            spanId={row.id}
-            fromMs={startMs - LOG_PADDING_MS}
-            toMs={startMs + row.durationUs / 1000 + LOG_PADDING_MS}
-            timeRange={search.timeRange}
-          />
+          <TraceLogs traceId={traceId} start={startMs} end={startMs + row.durationUs / 1000} spanId={row.id} height={LOGS_HEIGHT} />
         )}
       </div>
     </Drawer>
@@ -201,50 +193,6 @@ function Metadata({ detail, loading, error }: { detail: SpanDetail | null | unde
         </CollapsableSection>
       ))}
     </div>
-  );
-}
-
-export interface LogsProps {
-  database: string;
-  table: string;
-  datasourceUid: string;
-  traceId: string;
-  spanId: string;
-  fromMs: number;
-  toMs: number;
-  timeRange: TimeRange;
-}
-
-/** Logs of a trace (spanId '') or of one span, from the logs view. */
-export function SpanLogs(p: LogsProps) {
-  const styles = useStyles2(getStyles);
-  const logs = useContract(
-    spanLogsQuery({ database: p.database, logsTable: p.table, traceId: p.traceId, spanId: p.spanId, fromMs: p.fromMs, toMs: p.toMs }),
-    p.datasourceUid,
-    p.timeRange
-  );
-  if (logs.error) {
-    return <Alert severity="error" title="Logs could not be loaded">{logs.error}</Alert>;
-  }
-  if (!logs.data) {
-    return <div className={styles.muted}>Loading…</div>;
-  }
-  if (logs.data.length === 0) {
-    return <div className={styles.muted}>No logs for this span.</div>;
-  }
-  return (
-    <table className={styles.table} data-testid="apm-span-logs">
-      <tbody>
-        {logs.data.map((l, i) => (
-          <tr key={`${l.timestampMs}-${i}`}>
-            <th>{dateTime(l.timestampMs).format('HH:mm:ss.SSS')}</th>
-            <td>
-              {l.severity && <Badge color={l.severity.toLowerCase().startsWith('err') ? 'red' : 'blue'} text={l.severity} />} {l.body}
-            </td>
-          </tr>
-        ))}
-      </tbody>
-    </table>
   );
 }
 

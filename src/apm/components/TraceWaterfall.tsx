@@ -20,6 +20,7 @@ import { APM_URL } from '../constants';
 import { traceErrorsQuery, traceItemsQuery } from '../contracts/trace';
 import { useContract } from '../contracts/useContract';
 import { formatDuration } from '../format';
+import { useTraceLogCounts } from '../state/useTraceLogCounts';
 import { serviceColors } from './waterfall/colors';
 import { criticalPath } from './waterfall/criticalPath';
 import { SpanFlyout } from './waterfall/SpanFlyout';
@@ -65,6 +66,9 @@ export function TraceWaterfall({ traceId, timeRange, focusSpanId, selectedSpanId
   const colors = useMemo(() => serviceColors(theme, waterfall.services), [theme, waterfall.services]);
   const path = useMemo(() => (showPath ? criticalPath(waterfall.rows) : undefined), [showPath, waterfall.rows]);
   const markers = useMemo(() => groupMarks(waterfall.marks), [waterfall.marks]);
+  // Logs of the trace per span (log glyph, "Logs (n)" flyout tab); nothing when no logs view is set.
+  const traceStartMs = (waterfall.rows[0]?.timestampUs ?? 0) / 1000;
+  const logCounts = useTraceLogCounts(waterfall.rows.length > 0 ? traceId : undefined, traceStartMs, traceStartMs + waterfall.axisUs / 1000).data?.bySpan;
 
   // Fold state: the initial one for this trace (and focus) until the user folds something.
   const foldKey = `${traceId}|${waterfall.rows.length}`;
@@ -158,6 +162,7 @@ export function TraceWaterfall({ traceId, timeRange, focusSpanId, selectedSpanId
               segments={path?.get(row.id)}
               showPath={showPath}
               marks={markers.get(row.id)}
+              logCount={logCounts?.get(row.id)}
               traceId={traceId}
               onToggle={() => setCollapsed(toggled(collapsed, row.id))}
               onSelect={() => select(row.id)}
@@ -172,6 +177,7 @@ export function TraceWaterfall({ traceId, timeRange, focusSpanId, selectedSpanId
           transaction={transactionOf(waterfall.rows, selected)}
           traceDurationUs={waterfall.axisUs}
           errors={errors.data ?? []}
+          logCount={logCounts ? (logCounts.get(selected.id) ?? 0) : undefined}
           onClose={() => select(undefined)}
         />
       )}

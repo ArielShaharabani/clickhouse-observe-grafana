@@ -32,12 +32,14 @@ interface Props {
   segments: PathSegment[] | undefined;
   showPath: boolean;
   marks: ErrorMark[] | undefined;
+  /** Logs of this span (the trace's log counts); the glyph shows when above 0. */
+  logCount?: number;
   traceId: string;
   onToggle: () => void;
   onSelect: () => void;
 }
 
-export function WaterfallRowView({ row, axisUs, color, collapsed, selected, focused, segments, showPath, marks, traceId, onToggle, onSelect }: Props) {
+export function WaterfallRowView({ row, axisUs, color, collapsed, selected, focused, segments, showPath, marks, logCount, traceId, onToggle, onSelect }: Props) {
   const styles = useStyles2(getStyles);
   const location = useLocation();
   const pct = (us: number) => (axisUs > 0 ? `${(us / axisUs) * 100}%` : '0%');
@@ -85,6 +87,11 @@ export function WaterfallRowView({ row, axisUs, color, collapsed, selected, focu
           {row.name}
         </span>
         <span className={styles.service}>{row.service}</span>
+        {logCount !== undefined && logCount > 0 && (
+          <span className={styles.logs} title={`${logCount} log${logCount === 1 ? '' : 's'}`} data-testid="apm-waterfall-log-glyph">
+            <Icon name="file-alt" size="sm" />
+          </span>
+        )}
       </div>
       <div className={styles.timeCol}>
         <div
@@ -165,6 +172,7 @@ function getStyles(theme: GrafanaTheme2) {
     dot: css({ width: 8, height: 8, borderRadius: '50%', flexShrink: 0 }),
     name: css({ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', fontWeight: theme.typography.fontWeightMedium }),
     service: css({ color: theme.colors.text.secondary, fontSize: theme.typography.bodySmall.fontSize, whiteSpace: 'nowrap', flexShrink: 0, paddingRight: theme.spacing(1) }),
+    logs: css({ color: theme.colors.text.secondary, flexShrink: 0, paddingRight: theme.spacing(0.5), display: 'inline-flex' }),
     timeCol: css({ position: 'relative', height: '100%', margin: theme.spacing(0, 2) }),
     bar: css({ position: 'absolute', top: (40 - BAR_HEIGHT) / 2, height: BAR_HEIGHT, borderRadius: 2 }),
     path: css({ position: 'absolute', top: (40 - PATH_HEIGHT) / 2, height: PATH_HEIGHT, background: CRITICAL_PATH_COLOR }),

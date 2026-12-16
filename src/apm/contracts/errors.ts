@@ -10,6 +10,7 @@
 import { quoteIdentifier, quoteString } from '../../sql/queryBuilder';
 import { RAW_KIND } from '../constants';
 import { RAW_FAILED, RAW_TRANSACTION } from '../sql/raw';
+import { spanErrorKey } from './logs';
 import { toMillis } from './rows';
 import { ContractQuery, Row } from './useContract';
 
@@ -31,13 +32,8 @@ const SPAN_LOOKBACK_MINUTES = 5;
 export const ERROR_GROUP_LIMIT = 500;
 /** Samples of one group (Kibana's occurrences cap). */
 export const ERROR_SAMPLE_LIMIT = 10_000;
-/** Error logs shown on the tab. */
-export const ERROR_LOG_LIMIT = 100;
 /** Group id characters Kibana shows. */
 export const GROUP_ID_SHORT = 5;
-
-/** Severity from which a log is an error (OTel ERROR = 17); logs.md APM-LOGS-11. */
-const LOG_ERROR_SEVERITY = 17;
 
 export interface ErrorsInput {
   database: string;
@@ -92,17 +88,6 @@ export interface ErrorDetail {
 export interface FailedRatePoint {
   time: number;
   rate: number | null;
-}
-
-export interface ErrorLog {
-  time: number;
-  type: string;
-  message: string;
-  traceId: string;
-  spanId: string;
-  severity: string;
-  /** The same exception is also a span event (counted in the groups above). */
-  alsoSpanEvent: boolean;
 }
 
 /** DC-ERR-02: error groups of the service, most occurrences first. */
@@ -235,43 +220,36 @@ LIMIT 1`,
   };
 }
 
+/** A (trace, span) a log was written in; the span side of the log-error dedupe. */
+export interface SpanRef {
+  traceId: string;
+  spanId: string;
+}
+
+/** Most spans looked up for the dedupe (the error log groups are capped at 100). */
+const SPAN_REF_LIMIT = 200;
+
 /**
- * APM-LOGS-11: error logs of the service: severity ERROR or above, or any log with an exception
- * type. `alsoSpanEvent` flags the ones whose span already has the exception event, which the
- * groups above count (so logs and groups are never added up).
+ * APM-LOGS-11 dedupe, span side: the `traceId/spanId/type` keys (`spanErrorKey`) of the exception
+ * events on the given spans. An error log group whose sample span has the same exception type is
+ * also a span error (`dedupeLogErrors` in contracts/logs.ts). Null when there is nothing to look up.
  */
-export function errorLogsQuery(input: {
-  database: string;
-  logsTable: string;
-  tracesTable: string;
-  service: string;
-}): ContractQuery<ErrorLog[]> {
-  const logs = `${quoteIdentifier(input.database)}.${quoteIdentifier(input.logsTable)}`;
+export function spanErrorKeysQuery(input: { database: string; tracesTable: string; spans: SpanRef[] }): ContractQuery<Set<string>> | null {
+  const spans = input.spans.filter((s) => s.traceId !== '' && s.spanId !== '').slice(0, SPAN_REF_LIMIT);
+  if (spans.length === 0) {
+    return null;
+  }
+  const pairs = spans.map((s) => `(${quoteString(s.traceId)}, ${quoteString(s.spanId)})`).join(', ');
   return {
     id: 'DC-ERR-07',
     source: 'raw',
-    sql: `SELECT toUnixTimestamp64Milli(Timestamp) AS time, LogAttributes['${EXC.type}'] AS type,
-    if(LogAttributes['${EXC.message}'] != '', LogAttributes['${EXC.message}'], Body) AS message,
-    TraceId AS traceId, SpanId AS spanId, SeverityText AS severity,
-    (TraceId != '' AND (TraceId, SpanId) IN (
-      SELECT TraceId, SpanId FROM ${table(input)}
-      WHERE ServiceName = ${quoteString(input.service)} AND Timestamp >= $__fromTime - INTERVAL ${SPAN_LOOKBACK_MINUTES} MINUTE AND Timestamp <= $__toTime
-        AND has(Events.Name, ${quoteString(EXCEPTION_EVENT)})
-    )) AS alsoSpanEvent
-FROM ${logs}
-WHERE ServiceName = ${quoteString(input.service)} AND Timestamp >= $__fromTime AND Timestamp <= $__toTime
-  AND (SeverityNumber >= ${LOG_ERROR_SEVERITY} OR LogAttributes['${EXC.type}'] != '')
-ORDER BY Timestamp DESC LIMIT ${ERROR_LOG_LIMIT}`,
-    map: (rows) =>
-      rows.map((r) => ({
-        time: Number(r.time ?? 0),
-        type: String(r.type ?? ''),
-        message: String(r.message ?? ''),
-        traceId: String(r.traceId ?? ''),
-        spanId: String(r.spanId ?? ''),
-        severity: String(r.severity ?? ''),
-        alsoSpanEvent: Number(r.alsoSpanEvent ?? 0) !== 0,
-      })),
+    sql: `SELECT TraceId AS traceId, SpanId AS spanId, EvAttr['${EXC.type}'] AS type
+FROM ${quoteIdentifier(input.database)}.${quoteIdentifier(input.tracesTable)}
+ARRAY JOIN Events.Name AS EvName, Events.Attributes AS EvAttr
+WHERE (TraceId, SpanId) IN (${pairs}) AND EvName = ${quoteString(EXCEPTION_EVENT)}
+  AND Timestamp >= $__fromTime - INTERVAL ${SPAN_LOOKBACK_MINUTES} MINUTE AND Timestamp <= $__toTime
+GROUP BY traceId, spanId, type`,
+    map: (rows) => new Set(rows.map((r) => spanErrorKey(String(r.traceId ?? ''), String(r.spanId ?? ''), String(r.type ?? '')))),
   };
 }
 

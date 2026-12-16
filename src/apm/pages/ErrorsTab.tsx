@@ -3,13 +3,12 @@
  * transaction rate and the error occurrences charts, the error groups table with sparklines and
  * search, and the errors from logs when a logs view is configured (logs.md APM-LOGS-11).
  */
-import React, { useContext, useEffect, useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import { css } from '@emotion/css';
 import { dateTime, GrafanaTheme2 } from '@grafana/data';
 import { Alert, Badge, IconButton, Input, InteractiveTable, useStyles2, useTheme2 } from '@grafana/ui';
 import { locationService } from '@grafana/runtime';
 import { Link, useLocation } from 'react-router-dom';
-import { DataViewContext } from '../../components/App/App';
 import { prefixRoute } from '../../utils/utils.routing';
 import { buildAppPageUrl } from '../../state/sharedSearch';
 import { makeFilter } from '../../sql/filters';
@@ -21,19 +20,19 @@ import {
   errorDistributionQuery,
   errorGroupSparklinesQuery,
   errorGroupsQuery,
-  errorLogsQuery,
+  spanErrorKeysQuery,
   ERROR_GROUP_LIMIT,
   ErrorGroup,
-  ErrorLog,
   failedRateQuery,
   fillBuckets,
   messageTitle,
   shortGroupId,
 } from '../contracts/errors';
+import { dedupeLogErrors, ErrorLogGroup, errorLogGroupsQuery, LOG_ERROR_SEVERITY } from '../contracts/logs';
 import { useContract } from '../contracts/useContract';
 import { ApmScope, discoverSpansUrl } from '../handoff';
 import { bucketSeconds, CHART_BUCKETS, rangeSecondsOf, SPARKLINE_BUCKETS } from '../sql/buckets';
-import { resolveApmSettings, useApmSettings } from '../settings';
+import { useLogsScope } from '../state/useLogsScope';
 
 const GROUP_PAGE_SIZE = 10;
 /** Sparklines are fetched for at most this many groups. */
@@ -299,92 +298,111 @@ function GroupsPanel({ groups, loading, spark, sparkBucketMs, service }: GroupsP
   );
 }
 
-/** APM-LOGS-11: error logs of the service; shown only when the exporter's logs view exists. */
+/**
+ * APM-LOGS-11: error logs of the service grouped by exception type (contracts/logs.ts), shown only
+ * when a logs view is set. Groups whose sample span already has that exception are "Log + span
+ * event": they are the same failure as a group above, not a second one.
+ */
 function ErrorLogsPanel({ service }: { service: string }) {
   const styles = useStyles2(getStyles);
   const location = useLocation();
   const { config, database, search, refreshNonce } = useApm();
-  const { views } = useContext(DataViewContext);
-  const settings = useApmSettings();
-  const { logsView } = useMemo(() => resolveApmSettings(settings, views), [settings, views]);
-  const logs = useContract(
-    logsView
-      ? errorLogsQuery({ database, logsTable: logsView.logsTable, tracesTable: config.logsTable, service })
+  const logsScope = useLogsScope();
+  const logsView = logsScope.view;
+  const groups = useContract(
+    logsView ? errorLogGroupsQuery({ view: logsView, conditions: logsScope.conditions, service, roles: logsScope.roles }) : null,
+    logsView?.datasourceUid ?? config.datasourceUid,
+    search.timeRange,
+    refreshNonce
+  );
+  const spanKeys = useContract(
+    groups.data
+      ? spanErrorKeysQuery({
+          database,
+          tracesTable: config.logsTable,
+          spans: groups.data.map((g) => ({ traceId: g.sampleTraceId, spanId: g.sampleSpanId })),
+        })
       : null,
     config.datasourceUid,
     search.timeRange,
     refreshNonce
   );
+  const split = useMemo(() => dedupeLogErrors(groups.data ?? [], spanKeys.data ?? new Set()), [groups.data, spanKeys.data]);
   if (!logsView) {
     return null;
   }
   const discoverUrl = buildAppPageUrl('logs', {
-    search: 'SeverityNumber >= 17',
-    filters: [makeFilter('ServiceName', service, '=')],
+    search: `${logsScope.roles.severityNumber} >= ${LOG_ERROR_SEVERITY}`,
+    filters: [makeFilter(logsView.columns.serviceName, service, '=')],
     timeRange: search.timeRange,
     viewId: logsView.id,
     columns: [],
   });
-  const rows = logs.data ?? [];
+  const rows = [...split.kept, ...split.both];
+  const alsoSpan = new Set(split.both);
   return (
     <div className={styles.panel} data-testid="apm-error-logs">
       <div className={styles.panelHeader}>
         <h3 className={styles.panelTitle}>Errors from logs</h3>
         <span className={styles.note}>
-          Logs at severity ERROR or above, or with an exception type. Logs flagged “also a span event” are already
-          counted in the groups.
+          Logs at severity ERROR or above, or with an exception type, grouped by type. Groups flagged “Log + span event” are
+          already counted in the groups above.
         </span>
         <IconButton name="compass" size="sm" tooltip="Open in Discover" onClick={() => go(discoverUrl)} />
       </div>
-      {logs.error ? (
+      {groups.error ? (
         <Alert severity="error" title="The error logs could not be loaded">
-          {logs.error}
+          {groups.error}
         </Alert>
       ) : rows.length === 0 ? (
-        <div className={styles.empty}>{logs.loading ? '' : 'No errors from logs found'}</div>
+        <div className={styles.empty}>{groups.loading ? '' : 'No errors from logs found'}</div>
       ) : (
         <InteractiveTable
           columns={[
             {
               id: 'message',
               header: 'Exception message',
-              cell: ({ row }: { row: { original: ErrorLog } }) => (
-                <span title={row.original.message}>{messageTitle(row.original.message)}</span>
-              ),
+              cell: ({ row }: { row: { original: ErrorLogGroup } }) => {
+                const text = row.original.message || row.original.type;
+                return <span title={text}>{messageTitle(text)}</span>;
+              },
             },
             {
               id: 'type',
               header: 'Type',
-              cell: ({ row }: { row: { original: ErrorLog } }) => <span>{row.original.type || '–'}</span>,
+              cell: ({ row }: { row: { original: ErrorLogGroup } }) => <span title={row.original.type}>{row.original.type || '–'}</span>,
+            },
+            {
+              id: 'count',
+              header: 'Occurrences',
+              cell: ({ row }: { row: { original: ErrorLogGroup } }) => <span>{row.original.count}</span>,
             },
             {
               id: 'source',
               header: 'Source',
-              cell: ({ row }: { row: { original: ErrorLog } }) => (
-                <span>{row.original.alsoSpanEvent ? 'Log + span event' : 'Log'}</span>
-              ),
+              cell: ({ row }: { row: { original: ErrorLogGroup } }) => <span>{alsoSpan.has(row.original) ? 'Log + span event' : 'Log'}</span>,
             },
             {
               id: 'time',
-              header: 'Occurred at',
-              cell: ({ row }: { row: { original: ErrorLog } }) =>
-                row.original.traceId ? (
+              header: 'Last seen',
+              cell: ({ row }: { row: { original: ErrorLogGroup } }) =>
+                row.original.sampleTraceId ? (
                   <Link
                     className={styles.link}
                     to={{
-                      pathname: prefixRoute(`${APM_ROUTE}/traces/${row.original.traceId}`),
-                      search: traceSearch(location.search, row.original.spanId),
+                      pathname: prefixRoute(`${APM_ROUTE}/traces/${row.original.sampleTraceId}`),
+                      search: traceSearch(location.search, row.original.sampleSpanId),
                     }}
                   >
-                    {dateTime(row.original.time).format('YYYY-MM-DD HH:mm:ss')}
+                    {dateTime(row.original.lastSeen).format('YYYY-MM-DD HH:mm:ss')}
                   </Link>
                 ) : (
-                  <span>{dateTime(row.original.time).format('YYYY-MM-DD HH:mm:ss')}</span>
+                  <span>{dateTime(row.original.lastSeen).format('YYYY-MM-DD HH:mm:ss')}</span>
                 ),
             },
           ]}
           data={rows}
-          getRowId={(l: ErrorLog) => `${l.time}-${l.traceId}-${l.spanId}-${l.message.slice(0, 16)}`}
+          getRowId={(g: ErrorLogGroup) => `${g.service}-${g.type}`}
           pageSize={GROUP_PAGE_SIZE}
         />
       )}

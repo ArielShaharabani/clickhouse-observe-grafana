@@ -6,7 +6,7 @@ import {
   errorDistributionQuery,
   errorGroupSparklinesQuery,
   errorGroupsQuery,
-  errorLogsQuery,
+  spanErrorKeysQuery,
   errorSamplesQuery,
   failedRateQuery,
   fillBuckets,
@@ -97,16 +97,12 @@ describe('error contracts (DC-ERR-01..07)', () => {
     ]);
   });
 
-  it('reads error logs by severity or exception type and flags span-event duplicates', () => {
-    const q = errorLogsQuery({
-      database: 'otel',
-      logsTable: 'otel_logs',
-      tracesTable: 'otel_traces',
-      service: 'checkout',
-    });
-    expect(q.sql).toContain('SeverityNumber >= 17');
-    expect(q.sql).toContain("LogAttributes['exception.type'] != ''");
-    expect(q.map([{ time: 1, alsoSpanEvent: 1, message: 'm' }])[0].alsoSpanEvent).toBe(true);
+  it('looks up the exception types of the sample spans of log groups', () => {
+    expect(spanErrorKeysQuery({ database: 'otel', tracesTable: 'otel_traces', spans: [{ traceId: '', spanId: 's' }] })).toBeNull();
+    const q = spanErrorKeysQuery({ database: 'otel', tracesTable: 'otel_traces', spans: [{ traceId: 'ab', spanId: 's1' }] })!;
+    expect(q.sql).toContain("(TraceId, SpanId) IN (('ab', 's1'))");
+    expect(q.sql).toContain("EvName = 'exception'");
+    expect([...q.map([{ traceId: 't', spanId: 's', type: 'E' }])]).toEqual(['t/s/E']);
   });
 });
 

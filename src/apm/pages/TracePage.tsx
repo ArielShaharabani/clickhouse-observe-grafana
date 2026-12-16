@@ -11,7 +11,7 @@ import { Link, useLocation, useNavigate, useParams } from 'react-router-dom';
 import { DataViewContext } from '../../components/App/App';
 import { prefixRoute } from '../../utils/utils.routing';
 import { useApm } from '../ApmContext';
-import { SpanLogs } from '../components/waterfall/SpanFlyout';
+import { TraceLogs } from '../components/TraceLogs';
 import { TraceWaterfall } from '../components/TraceWaterfall';
 import { APM_ROUTE, APM_URL } from '../constants';
 import { isTraceId } from '../contracts/trace';
@@ -20,8 +20,7 @@ import { resolveApmSettings, useApmSettings } from '../settings';
 
 /** Trace page tab key; the page's own, not shared with other pages. */
 const TRACE_TAB_KEY = 'ttab';
-/** Trace logs are searched over the page range, widened by this much on both sides. */
-const LOG_WINDOW_PADDING_MS = 3_600_000;
+const LOGS_HEIGHT = 560;
 
 export function TracePage() {
   const styles = useStyles2(getStyles);
@@ -70,16 +69,7 @@ export function TracePage() {
         />
       )}
       {tab === 'logs' && logsView && (
-        <SpanLogs
-          database={logsView.database}
-          table={logsView.logsTable}
-          datasourceUid={logsView.datasourceUid}
-          traceId={traceId}
-          spanId=""
-          fromMs={search.timeRange.from.valueOf() - LOG_WINDOW_PADDING_MS}
-          toMs={search.timeRange.to.valueOf() + LOG_WINDOW_PADDING_MS}
-          timeRange={search.timeRange}
-        />
+        <TraceLogs traceId={traceId} start={search.timeRange.from.valueOf()} end={search.timeRange.to.valueOf()} height={LOGS_HEIGHT} />
       )}
     </div>
   );

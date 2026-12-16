@@ -5,7 +5,6 @@ import {
   latencyDistributionQuery,
   sampleDetailQuery,
   SAMPLE_LIMIT,
-  traceLogsQuery,
   traceSamplesQuery,
 } from '../contracts/transaction';
 import { logY, msAtPosition, niceMax, positionOfMs, selectionMicros } from '../components/distributionScale';
@@ -95,11 +94,6 @@ describe('DC-TXN-03 sample detail and logs', () => {
     const d = q.map([{ name: 'n', ts: 1, durMs: 2, traceMs: 4, failed: 0, resource: '{"a":"1"}', attributes: 'oops', parentSpanId: '' }]);
     expect(d).toMatchObject({ name: 'n', traceDurationMs: 4, resource: { a: '1' }, attributes: {}, failed: false });
     expect(q.map([])).toBeNull();
-  });
-  it('reads the trace logs of one trace', () => {
-    const l = traceLogsQuery({ database: 'otel', traceId: 'x' });
-    expect(l.sql).toContain('"otel"."otel_logs"');
-    expect(l.sql).toContain("TraceId = 'x'");
   });
 });
 

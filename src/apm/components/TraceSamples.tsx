@@ -8,16 +8,19 @@ import React from 'react';
 import { css } from '@emotion/css';
 import { dateTimeFormatTimeAgo, GrafanaTheme2 } from '@grafana/data';
 import { locationService } from '@grafana/runtime';
-import { Badge, Button, IconButton, InteractiveTable, Tab, TabsBar, useStyles2 } from '@grafana/ui';
+import { Badge, Button, IconButton, Tab, TabsBar, useStyles2 } from '@grafana/ui';
 import { Link } from 'react-router-dom';
 import { prefixRoute } from '../../utils/utils.routing';
 import { makeFilter } from '../../sql/filters';
 import { useApm } from '../ApmContext';
 import { APM_ROUTE, APM_URL } from '../constants';
-import { groupMetadata, SampleDetail, sampleDetailQuery, SAMPLE_LIMIT, TraceLog, traceLogsQuery, TraceSample } from '../contracts/transaction';
+import { groupMetadata, SampleDetail, sampleDetailQuery, SAMPLE_LIMIT, TraceSample } from '../contracts/transaction';
 import { useContract } from '../contracts/useContract';
 import { formatDuration, NOT_AVAILABLE } from '../format';
 import { ApmScope, discoverSpansUrl } from '../handoff';
+import { useLogsScope } from '../state/useLogsScope';
+import { useTraceLogCounts } from '../state/useTraceLogCounts';
+import { TraceLogs } from './TraceLogs';
 import { TraceWaterfall } from './TraceWaterfall';
 
 export const SAMPLE_TABS = [
@@ -47,7 +50,6 @@ export function TraceSamples({ samples, loading, index, scope, filtered }: Props
   const total = samples?.length ?? 0;
   const at = Math.min(Math.max(0, index), Math.max(0, total - 1));
   const sample = samples?.[at];
-  const tab = (SAMPLE_TABS.find((t) => t.id === search.get(APM_URL.sampleTab)) ?? SAMPLE_TABS[0]).id;
 
   const detail = useContract(
     sample ? sampleDetailQuery({ database, tracesTable: config.logsTable, traceId: sample.traceId, spanId: sample.spanId, timestamp: sample.timestamp }) : null,
@@ -55,12 +57,11 @@ export function TraceSamples({ samples, loading, index, scope, filtered }: Props
     search.timeRange,
     refreshNonce
   );
-  const logs = useContract(
-    sample && tab === 'logs' ? traceLogsQuery({ database, traceId: sample.traceId }) : null,
-    config.datasourceUid,
-    search.timeRange,
-    refreshNonce
-  );
+  const logsView = useLogsScope().view;
+  const logWindow = sampleWindow(sample, detail.data ?? undefined);
+  const logCounts = useTraceLogCounts(sample?.traceId, logWindow.start, logWindow.end).data;
+  const tabs = SAMPLE_TABS.filter((t) => t.id !== 'logs' || logsView);
+  const tab = (tabs.find((t) => t.id === search.get(APM_URL.sampleTab)) ?? tabs[0]).id;
   const go = (i: number) => search.setApm({ [APM_URL.sampleIndex]: i === 0 ? undefined : String(i), [APM_URL.spanId]: undefined });
   const info = detail.data ?? undefined;
 
@@ -116,8 +117,8 @@ export function TraceSamples({ samples, loading, index, scope, filtered }: Props
       </div>
       {sample && <SummaryLine sample={sample} detail={info} />}
       <TabsBar>
-        {SAMPLE_TABS.map((t) => (
-          <Tab key={t.id} label={t.label} active={tab === t.id} onChangeTab={() => search.setApm({ [APM_URL.sampleTab]: t.id === 'timeline' ? undefined : t.id })} />
+        {tabs.map((t) => (
+          <Tab key={t.id} label={t.id === 'logs' && logCounts ? `${t.label} (${logCounts.total})` : t.label} active={tab === t.id} onChangeTab={() => search.setApm({ [APM_URL.sampleTab]: t.id === 'timeline' ? undefined : t.id })} />
         ))}
       </TabsBar>
       <div className={loading ? styles.stale : undefined}>
@@ -131,7 +132,7 @@ export function TraceSamples({ samples, loading, index, scope, filtered }: Props
           />
         )}
         {sample && tab === 'metadata' && <Metadata detail={info} loading={detail.loading} error={detail.error} />}
-        {sample && tab === 'logs' && <TraceLogs logs={logs.data} loading={logs.loading} error={logs.error} />}
+        {sample && tab === 'logs' && <TraceLogs traceId={sample.traceId} start={logWindow.start} end={logWindow.end} />}
       </div>
     </div>
   );
@@ -206,29 +207,10 @@ function Metadata({ detail, loading, error }: { detail: SampleDetail | undefined
   );
 }
 
-function TraceLogs({ logs, loading, error }: { logs: TraceLog[] | undefined; loading: boolean; error: string | undefined }) {
-  const styles = useStyles2(getStyles);
-  if (error) {
-    return <div className={styles.empty}>{error}</div>;
-  }
-  if (!logs) {
-    return <div className={styles.empty}>{loading ? 'Loading...' : ''}</div>;
-  }
-  if (logs.length === 0) {
-    return <div className={styles.empty}>No logs for this trace</div>;
-  }
-  const columns = [
-    { id: 'time', header: '@timestamp', cell: ({ row }: { row: { original: TraceLog } }) => new Date(row.original.timestamp).toISOString().slice(0, 23).replace('T', ' ') },
-    { id: 'severity', header: 'Severity', cell: ({ row }: { row: { original: TraceLog } }) => row.original.severity },
-    { id: 'service', header: 'Service', cell: ({ row }: { row: { original: TraceLog } }) => row.original.service },
-    { id: 'body', header: 'Message', cell: ({ row }: { row: { original: TraceLog } }) => row.original.body },
-  ];
-  return (
-    <div data-testid="apm-sample-logs">
-      <div className={styles.logCount}>{logs.length} documents</div>
-      <InteractiveTable columns={columns} data={logs} getRowId={(l: TraceLog) => `${l.timestamp}-${l.body}`} pageSize={10} />
-    </div>
-  );
+/** The sample's trace window: its transaction start to the end of the trace (or transaction). */
+function sampleWindow(sample: TraceSample | undefined, detail: SampleDetail | undefined): { start: number; end: number } {
+  const start = sample?.timestamp ?? 0;
+  return { start, end: start + Math.max(sample?.durationMs ?? 0, detail?.traceDurationMs ?? 0) };
 }
 
 /** Keeps the page's search context; the span is the sample's transaction. */

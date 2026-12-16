@@ -8,7 +8,6 @@
  * `otel_traces`; spanmetrics cannot answer them (rebase "SM and SG cannot serve any correlation DC").
  */
 import { quoteIdentifier, quoteString } from '../../sql/queryBuilder';
-import { LOGS_TABLE } from '../constants';
 import { RAW_FAILED, RAW_TRANSACTION, RAW_TRANSACTION_TYPE } from '../sql/raw';
 import { ContractQuery } from './useContract';
 
@@ -59,17 +58,8 @@ export interface SampleDetail {
   attributes: Record<string, string>;
 }
 
-export interface TraceLog {
-  timestamp: number;
-  severity: string;
-  service: string;
-  body: string;
-}
-
 /** Kibana's TRACE_SAMPLES_SIZE. */
 export const SAMPLE_LIMIT = 500;
-/** Log rows shown under a sample. */
-export const TRACE_LOG_LIMIT = 100;
 /** Number of log-spaced histogram bounds (DC-TXN-01: 100 steps, 101 bins). */
 export const DISTRIBUTION_STEPS = 100;
 /** The trace of a sample is looked up this far around the sample's start. */
@@ -173,26 +163,6 @@ LIMIT 1`,
         attributes: parseStringMap(r.attributes),
       };
     },
-  };
-}
-
-/** Logs of the sample's trace (exporter defaults for the logs table; the logs view's column roles are a later refinement). */
-export function traceLogsQuery(input: { database: string; traceId: string }): ContractQuery<TraceLog[]> {
-  return {
-    id: 'DC-TXN-LOGS',
-    source: 'raw',
-    sql: `SELECT toUnixTimestamp64Milli(Timestamp) AS ts, SeverityText AS severity, ServiceName AS service, Body AS body
-FROM ${quoteIdentifier(input.database)}.${quoteIdentifier(LOGS_TABLE)}
-WHERE TraceId = ${quoteString(input.traceId)}
-ORDER BY Timestamp
-LIMIT ${TRACE_LOG_LIMIT}`,
-    map: (rows) =>
-      rows.map((r) => ({
-        timestamp: Number(r.ts ?? 0),
-        severity: String(r.severity ?? ''),
-        service: String(r.service ?? ''),
-        body: String(r.body ?? ''),
-      })),
   };
 }
 
