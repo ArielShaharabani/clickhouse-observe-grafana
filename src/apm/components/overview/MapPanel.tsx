@@ -28,7 +28,13 @@ export function MapPanel({ service }: { service: string }) {
   const { config, database, conditions, search, refreshNonce } = useApm();
   const { timeRange } = search;
   const edges = useContract(
-    serviceMapEdgesQuery({ database, tracesTable: config.logsTable, conditions, sampleEvery: MAP_SAMPLE_EVERY }),
+    serviceMapEdgesQuery({
+      database,
+      tracesTable: config.logsTable,
+      conditions,
+      sampleEvery: MAP_SAMPLE_EVERY,
+      rangeSeconds: rangeSecondsOf(timeRange),
+    }),
     config.datasourceUid,
     timeRange,
     refreshNonce

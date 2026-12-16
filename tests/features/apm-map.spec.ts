@@ -74,6 +74,12 @@ test('nodes can be dragged and Reset layout puts them back', async ({ page }) =>
   await expect.poll(async () => Math.abs((await node.boundingBox())!.x - before!.x)).toBeLessThan(2);
 });
 
+test('a 24 h range uses the probe query: the map draws and sampling is disabled', async ({ page }) => {
+  await page.goto(`${APP}/apm/service-map?ds=shared_apm_traces&from=now-24h&to=now`);
+  await expect(page.locator('.react-flow__node').first()).toBeVisible({ timeout: 20000 });
+  await expect(page.getByRole('radio', { name: '50%' })).toBeDisabled();
+});
+
 test('sampling control sets the URL and popovers mark approximate values', async ({ page }) => {
   await page.goto(MAP);
   await page.getByRole('radio', { name: '50%' }).check({ force: true });
