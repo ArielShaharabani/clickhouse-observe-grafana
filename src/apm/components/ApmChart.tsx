@@ -68,7 +68,7 @@ const FORMATS: Record<ApmValueFormat, ValueFormat> = {
 
 export function ApmChart(p: Props) {
   const styles = useStyles2(getStyles);
-  const { result, metrics } = useMemo(() => toLensResult(p.series, p.format), [p.series, p.format]);
+  const { result, metrics } = useMemo(() => toLensResult(withData(p.series), p.format), [p.series, p.format]);
   const theme = useTheme2();
   const layers = useMemo(
     () => ({
@@ -117,6 +117,11 @@ export function ApmChart(p: Props) {
 /** Legend rows reserved under the plot; more rows scroll inside the legend (never over the next panel). */
 function legendSpace(seriesCount: number): number {
   return (seriesCount > ONE_ROW_SERIES ? LEGEND_MAX_ROWS : 1) * LEGEND_ROW + LEGEND_PAD;
+}
+
+/** Series with at least one value: an empty comparison (no "Day before" data yet) gets no legend entry. */
+export function withData(series: ApmSeries[]): ApmSeries[] {
+  return series.filter((s) => s.points.some((pt) => pt.value !== null && Number.isFinite(pt.value)));
 }
 
 /** APM series -> the chart result Visualize draws: one metric per series (own colour and format). */

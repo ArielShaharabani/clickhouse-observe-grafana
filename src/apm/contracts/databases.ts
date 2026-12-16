@@ -111,8 +111,9 @@ FROM (
     SELECT ${DB_STATEMENT}, ${DB_NAMESPACE}, svc, SpanName, count() AS c FROM (${spans})
     GROUP BY ${DB_STATEMENT}, ${DB_NAMESPACE}, svc, SpanName
   )
+  -- Filtered where norm is defined: in the aggregating SELECT the analyzer read it as any(norm) (ILLEGAL_AGGREGATION).
+  WHERE ${queryHash('norm')} = ${quoteString(input.hash)}
 )
-WHERE ${queryHash('norm')} = ${quoteString(input.hash)}
 GROUP BY ${DB_STATEMENT}
 ORDER BY calls DESC
 LIMIT ${MAX_QUERY_STATEMENTS}`,

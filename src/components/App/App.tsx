@@ -30,6 +30,7 @@ import { loadPruneHint, pruneHintKey, savePruneHint } from '../../data/pruneHint
 import { useRowIdSupport } from '../../data/rowIdSupport';
 import { cleanDefaultTimeRange, DefaultTimeRangeContext } from '../../utils/defaultTimeRange';
 import { ApmSettings, ApmSettingsContext } from '../../apm/settings';
+import { APM_ROUTE } from '../../apm/constants';
 
 // Visualize is its own chunk: Discover users never pay for it.
 const LensPage = React.lazy(() => import('../../pages/LensTabsHost').then((m) => ({ default: m.LensTabsHost })));
@@ -39,6 +40,8 @@ const ContextView = React.lazy(() => import('../../pages/ContextView').then((m) 
 const SingleDocView = React.lazy(() => import('../../pages/SingleDocView').then((m) => ({ default: m.SingleDocView })));
 
 // APM (docs/spec/apm/): its own chunk, like Visualize.
+/** `/a/<plugin-id>/apm/...` */
+const APM_PATH = new RegExp(`/${APM_ROUTE}(/|$)`);
 const ApmRoutes = React.lazy(() => import('../../apm/pages/ApmRoutes').then((m) => ({ default: m.ApmRoutes })));
 
 // Discover with its session tabs (DISC-NAV-01) wrapping LogsExplorer.
@@ -187,6 +190,10 @@ function App(props: AppRootProps<AppJsonData>) {
 
   // The active view (a DataView) is assignable to SourceConfig — existing consumers unchanged.
   const rawSourceConfig: SourceConfig = activeView ?? DEFAULT_SOURCE_CONFIG;
+  // APM pages discover their own data view (ApmShell): on /apm the active view's metadata lookups are
+  // not theirs, and waiting for them held every APM page back (5-8 s when that datasource is down).
+  const onApm = APM_PATH.test(useLocation().pathname);
+  const discoverySource = useMemo(() => (onApm ? { ...rawSourceConfig, datasourceUid: '' } : rawSourceConfig), [onApm, rawSourceConfig]);
 
   // Stable placeholder — Phase A discovery (system.columns) doesn't filter by time, so this only
   // exists to give useFieldDiscovery a TimeRange argument; a fresh object every render would churn
@@ -197,7 +204,7 @@ function App(props: AppRootProps<AppJsonData>) {
   // is used (so the first query is pruned and not re-run); never the view's saved name, whose
   // truncation is unknown then and could drop rows. '-' keeps pruning off. Every query-building consumer reads SourceConfig through
   // SourceConfigContext below, so this is the one place it needs to be applied.
-  const { detectedPrune, loading: pruneLoading } = useFieldDiscovery(rawSourceConfig, discoveryTimeRange, { columnsOnly: true });
+  const { detectedPrune, loading: pruneLoading } = useFieldDiscovery(discoverySource, discoveryTimeRange, { columnsOnly: true });
   const saved = rawSourceConfig.columns.partitionTimestamp;
   const hintKey = pruneHintKey(rawSourceConfig);
   const hint = useMemo(() => loadPruneHint(hintKey), [hintKey]);
@@ -213,11 +220,11 @@ function App(props: AppRootProps<AppJsonData>) {
   // a later detection would re-run the first queries. Latched, so a view switch never unmounts a page.
   const [pruneWaitOver, setPruneWaitOver] = useState(false);
   const pruneKnown =
-    saved === '-' || prune !== undefined || !pruneLoading || !rawSourceConfig.datasourceUid || !rawSourceConfig.columns.timestamp;
+    saved === '-' || prune !== undefined || !pruneLoading || !discoverySource.datasourceUid || !rawSourceConfig.columns.timestamp;
   // Row-id columns (sql/rowId.ts) for the detail drawer's lookup by id: the list query selects them,
   // so a first visit waits for this one `system.tables` lookup too (it runs beside the columns one).
-  const rowId = useRowIdSupport(rawSourceConfig);
-  const rowIdKnown = rowId !== undefined;
+  const rowId = useRowIdSupport(discoverySource);
+  const rowIdKnown = onApm || rowId !== undefined;
   useEffect(() => {
     if (pruneWaitOver) {
       return;
