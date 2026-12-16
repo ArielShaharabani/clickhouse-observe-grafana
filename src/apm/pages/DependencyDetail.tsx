@@ -50,11 +50,7 @@ export function DependencyDetail({ tab, name }: { tab: DetailTab; name: string }
         </Link>
         <h2 className={styles.title}>{name}</h2>
         {type && <span className={styles.badge}>{type}</span>}
-        <IconButton
-          name="compass"
-          tooltip="Open the exit spans in Discover"
-          onClick={() => locationService.push(dependencyDiscoverUrl(scope, name))}
-        />
+        <IconButton name="compass" tooltip="Open the exit spans in Discover" onClick={() => locationService.push(dependencyDiscoverUrl(scope, name))} />
         <div className={styles.right}>
           <ComparisonSelect />
         </div>
@@ -89,7 +85,7 @@ function UpstreamServices({ name }: { name: string }) {
   const table = useContract(upstreamServicesQuery({ ...base, name, rangeSeconds }), config.datasourceUid, timeRange, refreshNonce);
   const bucket = bucketSeconds(rangeSeconds, SPARKLINE_BUCKETS);
   const spark = useContract(
-    table.data ? dependencySeriesQuery({ ...base, bucketSeconds: bucket, by: 'service', scope: { destinations: [name] } }) : null,
+    table.data ? dependencySeriesQuery({ ...base, bucketSeconds: bucket, by: 'service', scope: { destinations: [name], aliases: true } }) : null,
     config.datasourceUid,
     timeRange,
     refreshNonce
@@ -119,7 +115,7 @@ function Operations({ name }: { name: string }) {
   const table = useContract(operationsQuery({ ...base, name, rangeSeconds }), config.datasourceUid, timeRange, refreshNonce);
   const bucket = bucketSeconds(rangeSeconds, SPARKLINE_BUCKETS);
   const spark = useContract(
-    table.data ? dependencySeriesQuery({ ...base, bucketSeconds: bucket, by: 'span', scope: { destinations: [name] } }) : null,
+    table.data ? dependencySeriesQuery({ ...base, bucketSeconds: bucket, by: 'span', scope: { destinations: [name], aliases: true } }) : null,
     config.datasourceUid,
     timeRange,
     refreshNonce

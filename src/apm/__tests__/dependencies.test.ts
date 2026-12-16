@@ -17,6 +17,7 @@ import {
   upstreamServicesQuery,
 } from '../contracts/dependencyDetail';
 import { dependencyKql } from '../dependencyHandoff';
+import { destinationIn } from '../sql/dependency';
 import { parseRange } from '../pages/OperationDetail';
 import { timeSpentSeries } from '../pages/ServiceDependenciesTab';
 
@@ -138,7 +139,7 @@ describe('dependency detail contracts', () => {
       operationSamplesQuery({ ...scope, spanName: 'POST' }),
       latencyDistributionQuery({ ...scope, spanName: 'POST' }),
     ]) {
-      expect(q.sql).toContain("dep = 'api\\'.stripe.com:443'");
+      expect(q.sql).toContain("dep IN ('api\\'.stripe.com:443')");
       expect(q.source).toBe('raw');
     }
   });
@@ -206,5 +207,23 @@ describe('Discover hand-off KQL', () => {
   });
   it('escapes quotes and backslashes', () => {
     expect(dependencyKql('a"b\\c')).toContain('"a\\"b\\\\c"');
+  });
+});
+
+describe('map and service graph names of a backend', () => {
+  it('destinationIn also matches the server address, peer service and messaging system', () => {
+    const sql = destinationIn(['astronomy-db']);
+    expect(sql).toContain("dep IN ('astronomy-db')");
+    expect(sql).toContain("SpanAttributes['server.address'] IN ('astronomy-db')");
+    expect(sql).toContain("SpanAttributes['peer.service'] IN ('astronomy-db')");
+    expect(sql).toContain("SpanAttributes['messaging.system'] IN ('astronomy-db')");
+  });
+
+  it('the dependency detail contracts take the alias, the inventory sparklines do not', () => {
+    expect(upstreamServicesQuery({ ...input, name: 'valkey-cart' }).sql).toContain("SpanAttributes['server.address'] IN ('valkey-cart')");
+    const alias = dependencySeriesQuery({ ...base, bucketSeconds: 60, by: 'span', scope: { destinations: ['kafka'], aliases: true } });
+    expect(alias.sql).toContain("SpanAttributes['messaging.system'] IN ('kafka')");
+    const plain = dependencySeriesQuery({ ...base, bucketSeconds: 60, by: 'dependency', scope: { destinations: ['redis'] } });
+    expect(plain.sql).not.toContain("server.address'] IN");
   });
 });

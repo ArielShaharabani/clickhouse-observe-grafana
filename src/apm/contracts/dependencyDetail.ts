@@ -8,7 +8,7 @@
  */
 import { quoteIdentifier, quoteString } from '../../sql/queryBuilder';
 import { RAW_KIND, RES_ATTR } from '../constants';
-import { MAX_OPERATIONS, MAX_SAMPLES, exitSpansSql } from '../sql/dependency';
+import { MAX_OPERATIONS, MAX_SAMPLES, destinationIn, exitSpansSql } from '../sql/dependency';
 import { firstResourceAttr } from '../sql/raw';
 import { dependencyStats, DependencyRow, withImpact } from './dependencies';
 import { toMillis } from './rows';
@@ -144,11 +144,7 @@ export function operationSamplesQuery(
 }
 
 /** The root span (entry transaction) of each sampled trace, for the sample summary line. */
-export function traceRootsQuery(input: {
-  database: string;
-  tracesTable: string;
-  traceIds: string[];
-}): ContractQuery<Map<string, TraceRoot>> {
+export function traceRootsQuery(input: { database: string; tracesTable: string; traceIds: string[] }): ContractQuery<Map<string, TraceRoot>> {
   const table = `${quoteIdentifier(input.database)}.${quoteIdentifier(input.tracesTable)}`;
   const ids = input.traceIds.map(quoteString).join(', ') || "''";
   return {
@@ -210,7 +206,12 @@ export function toDistribution(rows: Row[], stepsPerDecade: number): Distributio
     buckets.push({ fromMs: edge(s), toMs: edge(s + 1), all: Number(r?.n ?? 0), failed: Number(r?.failedN ?? 0) });
   }
   const total = buckets.reduce((a, b) => a + b.all, 0);
-  return { buckets, total, failedTotal: buckets.reduce((a, b) => a + b.failed, 0), p95Ms: percentileOf(buckets, total, 0.95) };
+  return {
+    buckets,
+    total,
+    failedTotal: buckets.reduce((a, b) => a + b.failed, 0),
+    p95Ms: percentileOf(buckets, total, 0.95),
+  };
 }
 
 function percentileOf(buckets: DistributionBucket[], total: number, q: number): number | null {
@@ -250,7 +251,7 @@ function toDetailRow(r: Row, rangeSeconds: number, isService: boolean): DetailRo
 }
 
 function destination(name: string): string {
-  return `dep = ${quoteString(name)}`;
+  return destinationIn([name]);
 }
 
 /** `us` between the two ms bounds, when set. */

@@ -7,7 +7,7 @@
  * and is dropped (Kibana's rule). The service tab keeps services, named by the callee.
  */
 import { quoteString } from '../../sql/queryBuilder';
-import { exitSpansSql } from '../sql/dependency';
+import { destinationIn, exitSpansSql } from '../sql/dependency';
 import { toMillis } from './rows';
 import { ContractQuery, Row } from './useContract';
 
@@ -82,7 +82,13 @@ FROM (${exit})
 GROUP BY dep
 ORDER BY sumUs DESC
 LIMIT ${MAX_DEPENDENCIES}`,
-    map: (rows) => withImpact(collapseByName(rows.map((r) => toRow(r, input.rangeSeconds)), input.rangeSeconds)),
+    map: (rows) =>
+      withImpact(
+        collapseByName(
+          rows.map((r) => toRow(r, input.rangeSeconds)),
+          input.rangeSeconds
+        )
+      ),
   };
 }
 
@@ -93,7 +99,12 @@ export interface SeriesInput {
   bucketSeconds: number;
   by: SeriesKey;
   /** `service` limits to one caller, `destinations` to raw destinations, `spanName` to one operation. */
-  scope: { service?: string; destinations?: string[]; spanName?: string };
+  scope: {
+    service?: string;
+    destinations?: string[];
+    spanName?: string;
+    /** Also match map / service graph names of a backend (dependency detail). */ aliases?: boolean;
+  };
   /** Only these series (by the `by` value), e.g. the table's current page. */
   keys?: string[];
 }
@@ -106,7 +117,7 @@ export function dependencySeriesQuery(input: SeriesInput): ContractQuery<Map<str
   const { scope } = input;
   const extra = [
     ...(scope.service ? [`ServiceName = ${quoteString(scope.service)}`] : []),
-    ...(scope.destinations ? [`dep IN (${quoteList(scope.destinations)})`] : []),
+    ...(scope.destinations ? [scope.aliases ? destinationIn(scope.destinations) : `dep IN (${quoteList(scope.destinations)})`] : []),
     ...(scope.spanName ? [`SpanName = ${quoteString(scope.spanName)}`] : []),
   ];
   const exit = exitSpansSql({ ...input, extra, columns: ['Timestamp AS ts', 'SpanName AS spanName'] });
@@ -180,7 +191,14 @@ export function mergeSeries(series: Map<string, SeriesPoint[]>, nameOf: (key: st
       const prev = byTime.get(p.time);
       byTime.set(
         p.time,
-        prev ? { time: p.time, calls: prev.calls + p.calls, failures: prev.failures + p.failures, totalMs: prev.totalMs + p.totalMs } : p
+        prev
+          ? {
+              time: p.time,
+              calls: prev.calls + p.calls,
+              failures: prev.failures + p.failures,
+              totalMs: prev.totalMs + p.totalMs,
+            }
+          : p
       );
     }
     out.set(name, byTime);

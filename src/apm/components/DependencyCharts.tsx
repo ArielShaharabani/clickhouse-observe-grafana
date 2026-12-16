@@ -8,7 +8,7 @@ import { dateTime, GrafanaTheme2 } from '@grafana/data';
 import { IconButton, useStyles2, useTheme2 } from '@grafana/ui';
 import { locationService } from '@grafana/runtime';
 import { useApm } from '../ApmContext';
-import { dependencySeriesQuery, SeriesPoint } from '../contracts/dependencies';
+import { dependencySeriesQuery, mergeSeries, SeriesPoint } from '../contracts/dependencies';
 import { useContract } from '../contracts/useContract';
 import { dependencyDiscoverUrl } from '../dependencyHandoff';
 import { ApmScope } from '../handoff';
@@ -42,7 +42,7 @@ export function DependencyCharts({ name, spanName, loadingKey }: Props) {
     conditions,
     bucketSeconds: bucket,
     by: 'dependency',
-    scope: { destinations: [name], spanName },
+    scope: { destinations: [name], spanName, aliases: true },
   });
   const current = useContract(query, config.datasourceUid, timeRange, refreshNonce);
   const comparisonRange = useMemo(() => shiftRange(timeRange, comparison.seconds), [timeRange, comparison.seconds]);
@@ -50,8 +50,9 @@ export function DependencyCharts({ name, spanName, loadingKey }: Props) {
   useEffect(() => setLoading(loadingKey, current.loading || previous.loading), [current.loading, previous.loading, loadingKey, setLoading]);
   useEffect(() => () => setLoading(loadingKey, false), [loadingKey, setLoading]);
 
-  const points = current.data?.get(name) ?? [];
-  const before = (previous.data?.get(name) ?? []).map((p) => ({ ...p, time: p.time + comparison.seconds * 1000 }));
+  // The name may be a map / service graph alias: every destination it matched folds into one series.
+  const points = foldSeries(current.data, name);
+  const before = foldSeries(previous.data, name).map((p) => ({ ...p, time: p.time + comparison.seconds * 1000 }));
   const scope: ApmScope = { view, search: search.search, filters: search.filters, timeRange };
   const onBrush = (from: number, to: number) => {
     const f = dateTime(from);
@@ -62,7 +63,11 @@ export function DependencyCharts({ name, spanName, loadingKey }: Props) {
   const chart = (id: string, title: string, format: ApmValueFormat, color: string, pick: (p: SeriesPoint) => number | null) => {
     const lines: ApmSeries[] = [{ name: title, color, points: points.map((p) => ({ time: p.time, value: pick(p) })) }];
     if (comparisonLabel) {
-      lines.push({ name: comparisonLabel, color: theme.colors.text.disabled, points: before.map((p) => ({ time: p.time, value: pick(p) })) });
+      lines.push({
+        name: comparisonLabel,
+        color: theme.colors.text.disabled,
+        points: before.map((p) => ({ time: p.time, value: pick(p) })),
+      });
     }
     return (
       <ApmChart
@@ -90,9 +95,15 @@ export function DependencyCharts({ name, spanName, loadingKey }: Props) {
     <div className={styles.charts}>
       {chart('latency', 'Latency', 'duration', theme.visualization.getColorByName('blue'), (p) => (p.calls > 0 ? p.totalMs / p.calls : null))}
       {chart('throughput', 'Throughput (tpm)', 'tpm', theme.visualization.getColorByName('green'), (p) => p.calls / minutes)}
-      {chart('failureRate', 'Failed transaction rate', 'percent', theme.visualization.getColorByName('red'), (p) => (p.calls > 0 ? p.failures / p.calls : null))}
+      {chart('failureRate', 'Failed transaction rate', 'percent', theme.visualization.getColorByName('red'), (p) =>
+        p.calls > 0 ? p.failures / p.calls : null
+      )}
     </div>
   );
+}
+
+function foldSeries(series: Map<string, SeriesPoint[]> | undefined, name: string): SeriesPoint[] {
+  return series ? (mergeSeries(series, () => name).get(name) ?? []) : [];
 }
 
 const getStyles = (theme: GrafanaTheme2) => ({

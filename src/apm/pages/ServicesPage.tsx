@@ -4,10 +4,10 @@
  * failed-transaction rate, each with a sparkline. Name links to the service overview, keeping the
  * search context; hovering a name offers Observe's filter for / out / copy.
  */
-import React, { useEffect, useMemo } from 'react';
+import React, { useCallback, useEffect, useMemo } from 'react';
 import { css } from '@emotion/css';
 import { GrafanaTheme2 } from '@grafana/data';
-import { Alert, Icon, InteractiveTable, Tooltip, useStyles2, useTheme2 } from '@grafana/ui';
+import { Alert, Combobox, Icon, InteractiveTable, Pagination, Tooltip, useStyles2, useTheme2 } from '@grafana/ui';
 import { Link, useLocation } from 'react-router-dom';
 import { prefixRoute } from '../../utils/utils.routing';
 import { useApm } from '../ApmContext';
@@ -18,10 +18,11 @@ import { serviceInventoryQuery, serviceSparklinesQuery, ServiceRow, SparkPoint }
 import { useContract } from '../contracts/useContract';
 import { formatDuration, formatRate, formatThroughput } from '../format';
 import { bucketSeconds, rangeSecondsOf, SPARKLINE_BUCKETS } from '../sql/buckets';
+import { DEFAULT_SERVICE_SORT, parseServiceSort, SERVICE_SORT_FIELD_OF_COLUMN, ServiceSort, sortServices } from '../servicesTable';
+import { DEFAULT_TRACE_PAGE_SIZE, parsePage, parsePageSize, TRACE_PAGE_SIZES } from '../tracesTable';
 
 /** Sparklines are fetched for at most this many services (the table's first pages). */
 const SPARKLINE_SERVICES = 100;
-const PAGE_SIZE = 25;
 
 export function ServicesPage() {
   const styles = useStyles2(getStyles);
@@ -31,12 +32,45 @@ export function ServicesPage() {
   const input = { database, tracesTable: config.logsTable, conditions, rangeSeconds };
 
   const table = useContract(serviceInventoryQuery(input), config.datasourceUid, timeRange, refreshNonce);
-  const rows = useMemo(() => [...(table.data ?? [])].sort((a, b) => b.throughput - a.throughput), [table.data]);
-  const services = rows.slice(0, SPARKLINE_SERVICES).map((r) => r.service);
+  const byThroughput = useMemo(() => sortServices(table.data ?? [], DEFAULT_SERVICE_SORT), [table.data]);
+  const services = byThroughput.slice(0, SPARKLINE_SERVICES).map((r) => r.service);
+  const { setApm } = search;
+  const sort = parseServiceSort(search.get(APM_URL.sortField), search.get(APM_URL.sortDirection));
+  const pageSize = parsePageSize(search.get(APM_URL.pageSize));
+  const rows = useMemo(() => sortServices(table.data ?? [], sort), [table.data, sort.field, sort.direction]); // eslint-disable-line react-hooks/exhaustive-deps
+  const page = parsePage(search.get(APM_URL.page), rows.length, pageSize);
+  const pageRows = useMemo(() => rows.slice(page * pageSize, (page + 1) * pageSize), [rows, page, pageSize]);
+  const onSort = useCallback(
+    ({ sortBy }: { sortBy: Array<{ id: string; desc?: boolean }> }) => {
+      const next: ServiceSort = sortBy[0]
+        ? {
+            field: SERVICE_SORT_FIELD_OF_COLUMN[sortBy[0].id] ?? DEFAULT_SERVICE_SORT.field,
+            direction: sortBy[0].desc ? 'desc' : 'asc',
+          }
+        : DEFAULT_SERVICE_SORT;
+      if (next.field === sort.field && next.direction === sort.direction) {
+        return;
+      }
+      const isDefault = next.field === DEFAULT_SERVICE_SORT.field && next.direction === DEFAULT_SERVICE_SORT.direction;
+      setApm({
+        [APM_URL.sortField]: isDefault ? undefined : next.field,
+        [APM_URL.sortDirection]: isDefault ? undefined : next.direction,
+        [APM_URL.page]: undefined,
+      });
+    },
+    [setApm, sort.field, sort.direction]
+  );
+  const initialSort = useMemo(
+    () => [
+      {
+        id: Object.keys(SERVICE_SORT_FIELD_OF_COLUMN).find((k) => SERVICE_SORT_FIELD_OF_COLUMN[k] === sort.field)!,
+        desc: sort.direction === 'desc',
+      },
+    ],
+    [] // eslint-disable-line react-hooks/exhaustive-deps
+  );
   const spark = useContract(
-    services.length > 0
-      ? serviceSparklinesQuery({ ...input, services, bucketSeconds: bucketSeconds(rangeSeconds, SPARKLINE_BUCKETS) })
-      : null,
+    services.length > 0 ? serviceSparklinesQuery({ ...input, services, bucketSeconds: bucketSeconds(rangeSeconds, SPARKLINE_BUCKETS) }) : null,
     config.datasourceUid,
     timeRange,
     refreshNonce
@@ -71,13 +105,28 @@ export function ServicesPage() {
           </Tooltip>
         )}
       </div>
-      <InteractiveTable
-        columns={columns}
-        data={rows}
-        getRowId={(r: ServiceRow) => r.service}
-        pageSize={PAGE_SIZE}
-        initialSortBy={[{ id: 'throughput', desc: true }]}
-      />
+      <InteractiveTable columns={columns} data={pageRows} getRowId={(r: ServiceRow) => r.service} fetchData={onSort} initialSortBy={initialSort} />
+      <div className={styles.pager} data-testid="apm-services-pager">
+        <span className={styles.pagerLabel}>Rows per page</span>
+        <Combobox
+          aria-label="Rows per page"
+          width={8}
+          value={pageSize}
+          options={TRACE_PAGE_SIZES.map((n) => ({ label: String(n), value: n }))}
+          onChange={(o) =>
+            setApm({
+              [APM_URL.pageSize]: o.value === DEFAULT_TRACE_PAGE_SIZE ? undefined : String(o.value),
+              [APM_URL.page]: undefined,
+            })
+          }
+        />
+        <Pagination
+          currentPage={page + 1}
+          numberOfPages={Math.max(1, Math.ceil(rows.length / pageSize))}
+          onNavigate={(p) => setApm({ [APM_URL.page]: p > 1 ? String(p - 1) : undefined })}
+          hideWhenSinglePage
+        />
+      </div>
     </div>
   );
 }
@@ -87,6 +136,7 @@ function useServiceColumns(spark: Map<string, SparkPoint[]> | undefined) {
   const theme = useTheme2();
   const { search } = useApm();
   const location = useLocation();
+  // Sorting itself is done on the URL state (servicesTable.ts).
   return useMemo(() => {
     const series = (service: string, pick: (p: SparkPoint) => number | null) => {
       const pts = spark?.get(service) ?? [];
@@ -102,7 +152,7 @@ function useServiceColumns(spark: Map<string, SparkPoint[]> | undefined) {
       {
         id: 'service',
         header: 'Name',
-        sortType: 'string' as const,
+        sortType: 'basic' as const,
         cell: ({ row }: { row: { original: ServiceRow } }) => {
           const r = row.original;
           const params = new URLSearchParams(location.search);
@@ -111,7 +161,10 @@ function useServiceColumns(spark: Map<string, SparkPoint[]> | undefined) {
             <CellActions field="ServiceName" fieldLabel="Service" value={r.service} addFilter={(p) => search.addFilters([p])}>
               <Link
                 className={styles.name}
-                to={{ pathname: prefixRoute(`${APM_ROUTE}/services/${encodeURIComponent(r.service)}/overview`), search: params.toString() }}
+                to={{
+                  pathname: prefixRoute(`${APM_ROUTE}/services/${encodeURIComponent(r.service)}/overview`),
+                  search: params.toString(),
+                }}
               >
                 {r.service}
               </Link>
@@ -123,49 +176,53 @@ function useServiceColumns(spark: Map<string, SparkPoint[]> | undefined) {
       {
         id: 'environments',
         header: 'Environment',
+        disableSortBy: true,
         cell: ({ row }: { row: { original: ServiceRow } }) =>
           row.original.environments.length > 0 ? row.original.environments.join(', ') : <span className={styles.muted}>Not defined</span>,
       },
       {
         id: 'transactionType',
         header: 'Transaction type',
-        sortType: 'string' as const,
+        sortType: 'basic' as const,
       },
       {
         id: 'latencyMs',
         header: 'Latency (avg.)',
-        sortType: numberSort('latencyMs'),
+        sortType: 'basic' as const,
         sortDescFirst: true,
         cell: ({ row }: { row: { original: ServiceRow } }) =>
-          metricCell(formatDuration(row.original.latencyMs), series(row.original.service, (p) => p.latencyMs), theme.visualization.getColorByName('blue')),
+          metricCell(
+            formatDuration(row.original.latencyMs),
+            series(row.original.service, (p) => p.latencyMs),
+            theme.visualization.getColorByName('blue')
+          ),
       },
       {
         id: 'throughput',
         header: 'Throughput',
-        sortType: numberSort('throughput'),
+        sortType: 'basic' as const,
         sortDescFirst: true,
         cell: ({ row }: { row: { original: ServiceRow } }) =>
-          metricCell(formatThroughput(row.original.throughput), series(row.original.service, (p) => p.throughput), theme.visualization.getColorByName('green')),
+          metricCell(
+            formatThroughput(row.original.throughput),
+            series(row.original.service, (p) => p.throughput),
+            theme.visualization.getColorByName('green')
+          ),
       },
       {
         id: 'failureRate',
         header: 'Failed transaction rate',
-        sortType: numberSort('failureRate'),
+        sortType: 'basic' as const,
         sortDescFirst: true,
         cell: ({ row }: { row: { original: ServiceRow } }) =>
-          metricCell(formatRate(row.original.failureRate), series(row.original.service, (p) => p.failureRate), theme.visualization.getColorByName('red')),
+          metricCell(
+            formatRate(row.original.failureRate),
+            series(row.original.service, (p) => p.failureRate),
+            theme.visualization.getColorByName('red')
+          ),
       },
     ];
   }, [spark, styles, theme, search, location.search]);
-}
-
-/** Sort nulls last whatever the direction (react-table flips the result for descending). */
-function numberSort(key: 'latencyMs' | 'throughput' | 'failureRate') {
-  return (a: { original: ServiceRow }, b: { original: ServiceRow }) => {
-    const x = a.original[key] ?? -Infinity;
-    const y = b.original[key] ?? -Infinity;
-    return x === y ? 0 : x > y ? 1 : -1;
-  };
 }
 
 function sourceNote(source: string): string {
@@ -189,6 +246,17 @@ const getStyles = (theme: GrafanaTheme2) => ({
   stale: css`
     opacity: 0.6;
     transition: opacity 0.2s;
+  `,
+  pager: css`
+    display: flex;
+    align-items: center;
+    justify-content: flex-end;
+    gap: ${theme.spacing(1)};
+    margin-top: ${theme.spacing(1)};
+  `,
+  pagerLabel: css`
+    color: ${theme.colors.text.secondary};
+    font-size: ${theme.typography.bodySmall.fontSize};
   `,
   empty: css`
     padding: ${theme.spacing(4)};

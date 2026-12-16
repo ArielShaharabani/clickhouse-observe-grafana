@@ -79,5 +79,9 @@ describe('graph building (DC-MAP-02)', () => {
     const url = nodes.fields.find((f) => f.name === 'details_url')!;
     expect(url.values[0]).toBe('/d/web');
     expect(url.config.links?.[0].url).toBe('${__data.fields.details_url}');
+    // The popover lists fields by display name; counts go in as text (a number field shows two decimals and its unit).
+    expect(nodes.fields.find((f) => f.name === 'title')?.config.displayName).toBe('Name');
+    expect(nodes.fields.find((f) => f.name === 'subTitle')?.config.displayName).toBe('Type');
+    expect(nodes.fields.find((f) => f.name === 'detail__Calls received')?.values[0]).toMatch(/^[\d,]+$/);
   });
 });

@@ -38,3 +38,8 @@ environment is active, on `otel_traces` (client spans self-joined with their chi
 - Minimap, find-in-map, legend, fullscreen, copy to dashboard, `Show in service map` from a trace.
 - Service node popover with service-overview stats (DC-MAP-04); dependency popover stats (DC-MAP-03).
 - Embedding the focused map in the service overview card (component is ready, ServiceOverview is another agent's file).
+
+## Fix round (manual QA, 2026-12-16)
+- Initial fit: Grafana's Node graph keeps scale 1 and does not fit itself to its panel (the old fixed 640 px panel cropped a 940 x 1564 drawing). `ServiceMapGraph` measures the drawing (`getBBox` of the graph group once the async layout settles) and sizes the panel to it (+96 px, 640..2400), so nothing is cropped and the legend clears the nodes. Whole map and focus map checked.
+- Popover: `title` / `subTitle` fields get display names (Name / Type); counts are text fields (a number field shows two decimals and a "short" unit). The "Open in Explore" group heading above the links is Grafana's own and cannot be removed from the data frame (deferred, cosmetic).
+- Details of a backend node now lands on a dependency page with data (see APM-DEPS.md).
