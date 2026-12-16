@@ -8,7 +8,9 @@ describe('traces list (DC-INV-03)', () => {
     expect(q.source).toBe('raw');
     expect(q.sql).toContain("ParentSpanId = ''");
     expect(q.sql).toContain("ServiceName = 'cart'");
-    expect(q.sql).toContain('GROUP BY service, name');
+    expect(q.sql).toContain('GROUP BY ServiceName, SpanName');
+    // Attribute maps are read on each group's latest root rows only (two-phase, ordering-key lookup).
+    expect(q.sql).toContain('(ServiceName, SpanName, toDateTime(Timestamp)) IN (SELECT ServiceName, SpanName, toDateTime(lastTs) FROM groups)');
     expect(q.sql).toContain("ResourceAttributes['process.runtime.name']");
     expect(q.sql).toContain(`LIMIT ${MAX_TRACE_GROUPS}`);
   });

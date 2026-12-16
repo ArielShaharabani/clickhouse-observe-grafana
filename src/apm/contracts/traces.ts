@@ -43,19 +43,35 @@ export const MAX_TRACE_GROUPS = 10_000;
 
 export function tracesListQuery(input: TracesInput): ContractQuery<TraceGroup[]> {
   const where = ["ParentSpanId = ''", 'Timestamp >= $__fromTime AND Timestamp <= $__toTime', ...input.conditions];
+  const table = `${quoteIdentifier(input.database)}.${quoteIdentifier(input.tracesTable)}`;
+  const whereSql = where.join('\n    AND ');
+  // Two phases (24 h on the lab: 4.9 s -> 1.3 s): the groups' counts and latest root timestamp read
+  // no attribute maps; type, language and runtime come from the latest root rows only, which the
+  // ordering key (ServiceName, SpanName, toDateTime(Timestamp)) finds without a scan.
   return {
     id: 'DC-INV-03',
     source: 'raw',
-    sql: `SELECT ServiceName AS service, SpanName AS name,
-    argMax(${RAW_TRANSACTION_TYPE}, Timestamp) AS ttype,
-    argMax(${firstResourceAttr(RES_ATTR.language)}, Timestamp) AS language,
-    argMax(${firstResourceAttr(RES_ATTR.runtime)}, Timestamp) AS runtime,
-    count() AS traces, countIf(${RAW_FAILED}) AS failures, sum(${RAW_DURATION_MS}) AS sumMs
-FROM ${quoteIdentifier(input.database)}.${quoteIdentifier(input.tracesTable)}
-WHERE ${where.join('\n  AND ')}
-GROUP BY service, name
-ORDER BY sumMs DESC
-LIMIT ${MAX_TRACE_GROUPS}`,
+    sql: `WITH groups AS (
+  SELECT ServiceName, SpanName, count() AS traces, countIf(${RAW_FAILED}) AS failures,
+         sum(${RAW_DURATION_MS}) AS sumMs, max(Timestamp) AS lastTs
+  FROM ${table}
+  WHERE ${whereSql}
+  GROUP BY ServiceName, SpanName
+  ORDER BY sumMs DESC
+  LIMIT ${MAX_TRACE_GROUPS})
+SELECT g.ServiceName AS service, g.SpanName AS name, a.ttype AS ttype, a.language AS language, a.runtime AS runtime,
+       g.traces AS traces, g.failures AS failures, g.sumMs AS sumMs
+FROM groups AS g
+LEFT JOIN (
+  SELECT ServiceName, SpanName,
+         argMax(${RAW_TRANSACTION_TYPE}, Timestamp) AS ttype,
+         argMax(${firstResourceAttr(RES_ATTR.language)}, Timestamp) AS language,
+         argMax(${firstResourceAttr(RES_ATTR.runtime)}, Timestamp) AS runtime
+  FROM ${table}
+  WHERE ${whereSql}
+    AND (ServiceName, SpanName, toDateTime(Timestamp)) IN (SELECT ServiceName, SpanName, toDateTime(lastTs) FROM groups)
+  GROUP BY ServiceName, SpanName) AS a ON a.ServiceName = g.ServiceName AND a.SpanName = g.SpanName
+ORDER BY sumMs DESC`,
     map: (rows) => toTraceGroups(rows, input.rangeSeconds),
   };
 }
