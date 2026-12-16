@@ -1,0 +1,235 @@
+/**
+ * Databases list: every query the services run, grouped by (system, namespace, normalised
+ * statement), with calls, throughput, latency, total time (and its share), failed rate and the
+ * services that run it. Sort, filters and page are URL state.
+ */
+import React, { useEffect, useMemo } from 'react';
+import { css } from '@emotion/css';
+import { GrafanaTheme2 } from '@grafana/data';
+import {
+  Alert,
+  Combobox,
+  Icon,
+  InteractiveTable,
+  Pagination,
+  RadioButtonGroup,
+  Tooltip,
+  useStyles2,
+} from '@grafana/ui';
+import { Link, useLocation } from 'react-router-dom';
+import { useApm } from '../ApmContext';
+import { DbStatementView } from '../components/DbStatementView';
+import { APM_URL } from '../constants';
+import { dbQueriesQuery, DbQueryRow } from '../contracts/databases';
+import { useContract } from '../contracts/useContract';
+import { dbQueryLink } from '../databasesLinks';
+import { DB_SORTS, DEFAULT_DB_SORT, distinct, filterAndSort, pageOf, parseSort } from '../databasesTable';
+import { formatDuration, formatRate, formatThroughput } from '../format';
+import { rangeSecondsOf } from '../sql/buckets';
+
+const SOURCE_NOTE =
+  'From raw spans: client spans with a db.system. The statement is db.query.text or db.statement (the span name when there is none), normalised so literals do not split a query.';
+const LOADING_KEY = 'databases';
+
+export function DatabasesList() {
+  const styles = useStyles2(getStyles);
+  const { config, database, conditions, search, refreshNonce, setLoading } = useApm();
+  const { timeRange, setApm } = search;
+  const query = dbQueriesQuery({
+    database,
+    tracesTable: config.logsTable,
+    conditions,
+    rangeSeconds: rangeSecondsOf(timeRange),
+  });
+  const list = useContract(query, config.datasourceUid, timeRange, refreshNonce);
+  useEffect(() => setLoading(LOADING_KEY, list.loading), [list.loading, setLoading]);
+  useEffect(() => () => setLoading(LOADING_KEY, false), [setLoading]);
+
+  const sort = parseSort(search.get(APM_URL.dbSort));
+  const system = search.get(APM_URL.dbSystem);
+  const namespace = search.get(APM_URL.dbNamespace);
+  const all = list.data;
+  const filtered = useMemo(
+    () => filterAndSort([...(all ?? [])], { sort, system, namespace }),
+    [all, sort, system, namespace]
+  );
+  const page = pageOf(filtered, Number(search.get(APM_URL.page) ?? 0));
+  const columns = useColumns();
+
+  if (list.error) {
+    return (
+      <Alert severity="error" title="Databases could not be loaded">
+        {list.error}
+      </Alert>
+    );
+  }
+  if (all && all.length === 0) {
+    return (
+      <div className={styles.empty} data-testid="apm-databases-empty">
+        <strong>No database queries found</strong>
+        <div>Try another time range or reset the search filter.</div>
+      </div>
+    );
+  }
+  const options = (values: string[]) => values.map((v) => ({ label: v, value: v }));
+  return (
+    <div className={list.loading ? styles.stale : undefined} data-testid="apm-databases">
+      <div className={styles.toolbar}>
+        <RadioButtonGroup
+          aria-label="Sort queries"
+          value={sort}
+          options={DB_SORTS.map((s) => ({ label: s.label, value: s.value, description: s.description }))}
+          onChange={(v) =>
+            setApm({ [APM_URL.dbSort]: v === DEFAULT_DB_SORT ? undefined : v, [APM_URL.page]: undefined })
+          }
+        />
+        <Combobox
+          aria-label="Database system"
+          placeholder="All systems"
+          isClearable
+          width={20}
+          value={system ?? null}
+          options={options(distinct(all ?? [], (r) => r.system))}
+          onChange={(o) => setApm({ [APM_URL.dbSystem]: o?.value, [APM_URL.page]: undefined })}
+        />
+        <Combobox
+          aria-label="Database namespace"
+          placeholder="All databases"
+          isClearable
+          width={20}
+          value={namespace ?? null}
+          options={options(distinct(all ?? [], (r) => r.namespace))}
+          onChange={(o) => setApm({ [APM_URL.dbNamespace]: o?.value, [APM_URL.page]: undefined })}
+        />
+        <span className={styles.caption}>
+          {filtered.length} queries
+          <Tooltip content={SOURCE_NOTE}>
+            <Icon name="info-circle" size="sm" aria-label={SOURCE_NOTE} />
+          </Tooltip>
+        </span>
+      </div>
+      <InteractiveTable
+        columns={columns}
+        data={page.rows}
+        getRowId={(r: DbQueryRow) => `${r.system}/${r.namespace}/${r.hash}`}
+      />
+      <div className={styles.pager}>
+        <Pagination
+          currentPage={page.page + 1}
+          numberOfPages={page.pages}
+          onNavigate={(p) => setApm({ [APM_URL.page]: p > 1 ? String(p - 1) : undefined })}
+          hideWhenSinglePage
+        />
+      </div>
+    </div>
+  );
+}
+
+function useColumns() {
+  const styles = useStyles2(getStyles);
+  const location = useLocation();
+  return useMemo(() => {
+    type Cell = { row: { original: DbQueryRow } };
+    return [
+      {
+        id: 'statement',
+        header: 'Query',
+        cell: ({ row }: Cell) => (
+          <Link className={styles.link} to={dbQueryLink(location.search, row.original.system, row.original.hash)}>
+            <DbStatementView statement={row.original.statement} system={row.original.system} compact />
+          </Link>
+        ),
+      },
+      {
+        id: 'system',
+        header: 'Database',
+        cell: ({ row }: Cell) => [row.original.system, row.original.namespace].filter(Boolean).join(' / '),
+      },
+      { id: 'calls', header: 'Calls', cell: ({ row }: Cell) => row.original.calls.toLocaleString() },
+      { id: 'throughput', header: 'Throughput', cell: ({ row }: Cell) => formatThroughput(row.original.throughput) },
+      { id: 'avg', header: 'Latency (avg.)', cell: ({ row }: Cell) => formatDuration(row.original.avgMs) },
+      { id: 'p95', header: 'Latency (p95)', cell: ({ row }: Cell) => formatDuration(row.original.p95Ms) },
+      {
+        id: 'total',
+        header: 'Total time',
+        cell: ({ row }: Cell) => (
+          <div className={styles.total}>
+            <span className={styles.totalText}>{formatDuration(row.original.totalMs)}</span>
+            <div
+              className={styles.track}
+              role="meter"
+              aria-label="Share of the largest total time"
+              aria-valuemin={0}
+              aria-valuemax={100}
+              aria-valuenow={Math.round(row.original.impact)}
+            >
+              <div className={styles.fill} style={{ width: `${Math.max(0, Math.min(100, row.original.impact))}%` }} />
+            </div>
+          </div>
+        ),
+      },
+      { id: 'failed', header: 'Failed rate', cell: ({ row }: Cell) => formatRate(row.original.failureRate) },
+      { id: 'services', header: 'Services', cell: ({ row }: Cell) => row.original.services.join(', ') },
+    ];
+  }, [styles, location.search]);
+}
+
+const getStyles = (theme: GrafanaTheme2) => ({
+  toolbar: css`
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: ${theme.spacing(1)};
+    margin-bottom: ${theme.spacing(1)};
+  `,
+  caption: css`
+    display: inline-flex;
+    align-items: center;
+    gap: ${theme.spacing(0.5)};
+    margin-left: auto;
+    color: ${theme.colors.text.secondary};
+    font-size: ${theme.typography.bodySmall.fontSize};
+  `,
+  pager: css`
+    display: flex;
+    align-items: center;
+    justify-content: flex-end;
+    margin-top: ${theme.spacing(1)};
+  `,
+  link: css`
+    display: block;
+    color: ${theme.colors.text.link};
+    &:hover {
+      text-decoration: underline;
+    }
+  `,
+  total: css`
+    display: flex;
+    flex-direction: column;
+    gap: ${theme.spacing(0.5)};
+    min-width: 96px;
+  `,
+  totalText: css`
+    font-variant-numeric: tabular-nums;
+  `,
+  track: css`
+    width: 96px;
+    height: 6px;
+    border-radius: ${theme.shape.radius.pill};
+    background: ${theme.colors.background.secondary};
+    overflow: hidden;
+  `,
+  fill: css`
+    height: 100%;
+    background: ${theme.colors.primary.main};
+  `,
+  stale: css`
+    opacity: 0.6;
+    transition: opacity 0.2s;
+  `,
+  empty: css`
+    padding: ${theme.spacing(4)};
+    text-align: center;
+    color: ${theme.colors.text.secondary};
+  `,
+});

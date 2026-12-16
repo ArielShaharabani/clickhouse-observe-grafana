@@ -1,0 +1,209 @@
+import {
+  dbQueriesQuery,
+  dbQuerySamplesQuery,
+  dbQueryServicesQuery,
+  dbQuerySeriesQuery,
+  dbQueryStatementsQuery,
+  dbQueryTransactionsQuery,
+  DbMatch,
+  summarise,
+} from '../contracts/databases';
+import { databasesLink, dbQueryKql, dbQueryLink, dbTraceLink } from '../databasesLinks';
+import { distinct, filterAndSort, pageOf, parseSort } from '../databasesTable';
+import { commandNorm, isCommandSystem, isQueryHash } from '../sql/dbStatement';
+
+const base = { database: 'otel', tracesTable: 'otel_traces', conditions: [] as string[] };
+const match: DbMatch = {
+  system: 'postgresql',
+  hash: '952027886320501470',
+  statements: ["SELECT 'a' FROM t WHERE id = 1"],
+  services: ['product-catalog'],
+  spanNames: ['sql.conn.query'],
+};
+
+describe('queries list (DC-DB-01)', () => {
+  const q = dbQueriesQuery({ ...base, rangeSeconds: 600 });
+  it('reads both statement spellings, falls back to the span name, never reads the resource', () => {
+    expect(q.source).toBe('raw');
+    expect(q.sql).toContain("SpanAttributes['db.query.text']");
+    expect(q.sql).toContain("SpanAttributes['db.statement']");
+    expect(q.sql).toContain('SpanName) AS stmt');
+    expect(q.sql).toContain("SpanKind = 'Client'");
+    expect(q.sql).not.toContain('ResourceAttributes');
+  });
+  it('groups by raw statement first and normalises the distinct ones', () => {
+    expect(q.sql).toContain('normalizeQuery(stmt)');
+    expect(q.sql).toContain('GROUP BY dbsys, ns, stmt, svc');
+    expect(q.sql).toContain('GROUP BY dbsys, ns, cityHash64(norm)');
+    expect(q.sql).toContain('ORDER BY sumUs DESC');
+  });
+  it('applies the search conditions to the spans', () => {
+    expect(dbQueriesQuery({ ...base, conditions: ["ServiceName = 'cart'"], rangeSeconds: 60 }).sql).toContain(
+      "ServiceName = 'cart'"
+    );
+  });
+  it('maps rows to latency, throughput, failed rate and the share of the largest total time', () => {
+    const rows = q.map([
+      {
+        dbsys: 'postgresql',
+        ns: 'db',
+        hash: '1',
+        normText: 'N',
+        statement: 'S',
+        calls: 600,
+        failed: 60,
+        sumUs: 6_000_000,
+        p95Ns: 20e6,
+        services: ['a'],
+      },
+      {
+        dbsys: 'redis',
+        ns: '',
+        hash: '2',
+        normText: 'GET ?',
+        statement: 'GET ?',
+        calls: 60,
+        failed: 0,
+        sumUs: 600_000,
+        p95Ns: null,
+        services: [],
+      },
+    ]);
+    expect(rows[0]).toMatchObject({
+      avgMs: 10,
+      throughput: 60,
+      failureRate: 0.1,
+      p95Ms: 20,
+      totalMs: 6000,
+      impact: 100,
+      services: ['a'],
+    });
+    expect(rows[1].p95Ms).toBeNull();
+    expect(rows[1].impact).toBeCloseTo(10);
+  });
+});
+
+describe('query detail', () => {
+  it('resolves the raw statements of a hash with the services and span names that ran them', () => {
+    const q = dbQueryStatementsQuery({ ...base, system: 'postgresql', hash: '952027886320501470' });
+    expect(q.sql).toContain("dbsys = 'postgresql'");
+    expect(q.sql).toContain("toString(cityHash64(norm)) = '952027886320501470'");
+    const out = q.map([
+      { stmt: 'A', namespaces: ['db', ''], services: ['s1'], spanNames: ['op'], normText: 'N' },
+      { stmt: 'B', namespaces: ['db'], services: ['s1', 's2'], spanNames: ['op'], normText: 'N' },
+    ]);
+    expect(out).toEqual({
+      statements: ['A', 'B'],
+      namespaces: ['db'],
+      services: ['s1', 's2'],
+      spanNames: ['op'],
+      normalised: 'N',
+    });
+  });
+  it('rejects a hash that is not a number (it is inlined in SQL)', () => {
+    expect(() => dbQueryStatementsQuery({ ...base, system: 'x', hash: "1' OR 1=1" })).toThrow('Invalid query id');
+  });
+  it('filters spans by statement and narrows the scan with the ordering key', () => {
+    const sql = dbQuerySeriesQuery({ ...base, match, bucketSeconds: 60 }).sql;
+    expect(sql).toContain("stmt IN ('SELECT \\'a\\' FROM t WHERE id = 1')");
+    expect(sql).toContain("ServiceName IN ('product-catalog')");
+    expect(sql).toContain("SpanName IN ('sql.conn.query')");
+    expect(sql).toContain('INTERVAL 60 SECOND');
+  });
+  it('matches command systems by their command, not a statement list', () => {
+    const sql = dbQueryServicesQuery({ ...base, match: { system: 'redis', hash: '5', statements: [] } }).sql;
+    expect(sql).toContain("toString(cityHash64(concat(upper(splitByChar(' ', trimBoth(stmt))[1])");
+    expect(sql).not.toContain('stmt IN');
+  });
+  it('finds dependent transactions from the root spans of a sample of the newest traces', () => {
+    const sql = dbQueryTransactionsQuery({ ...base, match }).sql;
+    expect(sql).toContain("ParentSpanId = ''");
+    expect(sql).toContain('TraceId IN (SELECT TraceId FROM');
+    expect(sql).toContain('LIMIT 1000');
+  });
+  it('lists the slowest runs with their trace and span ids', () => {
+    const q = dbQuerySamplesQuery({ ...base, match });
+    expect(q.sql).toContain('ORDER BY Duration DESC');
+    expect(
+      q.map([{ TraceId: 't', SpanId: 's', Timestamp: '2026-01-01 00:00:00', svc: 'a', ms: 5, StatusCode: 'Error' }])[0]
+    ).toMatchObject({
+      traceId: 't',
+      spanId: 's',
+      service: 'a',
+      durationMs: 5,
+      failed: true,
+    });
+  });
+  it('summarises the series', () => {
+    const s = summarise(
+      [
+        { time: 0, calls: 30, failures: 3, totalMs: 300 },
+        { time: 1, calls: 30, failures: 0, totalMs: 300 },
+      ],
+      600
+    );
+    expect(s).toMatchObject({ calls: 60, failures: 3, totalMs: 600, avgMs: 10, throughput: 6, failureRate: 0.05 });
+  });
+});
+
+describe('statement helpers', () => {
+  it('knows command systems and numeric hashes', () => {
+    expect(isCommandSystem('redis')).toBe(true);
+    expect(isCommandSystem('postgresql')).toBe(false);
+    expect(isQueryHash('16105492546268336883')).toBe(true);
+    expect(isQueryHash('12a')).toBe(false);
+  });
+  it('keeps the command and drops the arguments', () => {
+    expect(commandNorm('stmt')).toContain("' ?'");
+  });
+});
+
+describe('list state', () => {
+  const row = (system: string, namespace: string, calls: number, totalMs: number) =>
+    ({ system, namespace, hash: `${system}${calls}`, calls, totalMs }) as never;
+  const rows = [row('redis', '', 900, 10), row('postgresql', 'db', 5, 500), row('postgresql', 'other', 50, 50)];
+  it('sorts by total time or by calls and filters by system and namespace', () => {
+    expect(filterAndSort([...rows], { sort: 'time' }).map((r) => r.calls)).toEqual([5, 50, 900]);
+    expect(filterAndSort([...rows], { sort: 'calls' }).map((r) => r.calls)).toEqual([900, 50, 5]);
+    expect(
+      filterAndSort([...rows], { sort: 'time', system: 'postgresql', namespace: 'db' }).map((r) => r.calls)
+    ).toEqual([5]);
+    expect(parseSort('calls')).toBe('calls');
+    expect(parseSort('x')).toBe('time');
+  });
+  it('lists the distinct systems and namespaces', () => {
+    expect(distinct(rows, (r) => r.system)).toEqual(['postgresql', 'redis']);
+    expect(distinct(rows, (r) => r.namespace)).toEqual(['db', 'other']);
+  });
+  it('clamps the page', () => {
+    const items = Array.from({ length: 60 }, (_, i) => i);
+    expect(pageOf(items, 1)).toMatchObject({ page: 1, pages: 3 });
+    expect(pageOf(items, 9).rows[0]).toBe(50);
+    expect(pageOf([], NaN)).toMatchObject({ page: 0, pages: 1, rows: [] });
+  });
+});
+
+describe('links', () => {
+  it('uses the span view URL contract (dbq + dbsys) and drops page-scoped keys', () => {
+    const t = dbQueryLink('from=now-1h&page=2&dbsort=calls&q=x', 'postgresql', '123');
+    const p = new URLSearchParams(t.search);
+    expect(t.pathname).toContain('apm/databases/query');
+    expect([p.get('dbq'), p.get('dbsys'), p.get('q'), p.get('page'), p.get('dbsort')]).toEqual([
+      '123',
+      'postgresql',
+      'x',
+      null,
+      null,
+    ]);
+    expect(databasesLink('dbq=1&from=now-1h').search).toBe('from=now-1h');
+  });
+  it('opens a trace on the span', () => {
+    const t = dbTraceLink('from=now-1h', 'abc', 'def');
+    expect(t.pathname).toContain('apm/traces/abc');
+    expect(new URLSearchParams(t.search).get('span')).toBe('def');
+  });
+  it('builds KQL for a statement and for a command', () => {
+    expect(dbQueryKql('postgresql', 'SELECT "x"')).toContain('SpanAttributes.db.query.text:"SELECT \\"x\\""');
+    expect(dbQueryKql('redis', 'GET ?')).toContain('SpanName:"GET"');
+  });
+});
