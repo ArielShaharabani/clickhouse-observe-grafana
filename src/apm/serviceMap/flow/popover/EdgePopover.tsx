@@ -4,7 +4,7 @@ import { IconButton, LinkButton, useStyles2 } from '@grafana/ui';
 import { EdgePopoverProps } from '../model';
 import { StatList, useEscape } from './NodePopover';
 import { popoverStyles } from './Popover.styles';
-import { callStats, edgeAriaLabel, NOTE_TWO_WAY, POPOVER_LABEL } from './stats';
+import { callStats, edgeAriaLabel, NOTE_SAMPLED, NOTE_TWO_WAY, POPOVER_LABEL } from './stats';
 
 const ARROW_ONE_WAY = '→';
 const ARROW_TWO_WAY = '↔';
@@ -14,12 +14,23 @@ export function EdgePopover({ edge, source, target, scale, discover, onClose }: 
   useEscape(onClose);
   const arrow = edge.bidirectional ? ARROW_TWO_WAY : ARROW_ONE_WAY;
   return (
-    <div className={styles.card} role="dialog" aria-label={edgeAriaLabel(source.name, target.name)} data-testid="apm-map-edge-popover">
+    <div
+      className={styles.card}
+      role="dialog"
+      aria-label={edgeAriaLabel(source.name, target.name)}
+      data-testid="apm-map-edge-popover"
+    >
       <div className={styles.header}>
         <h4 className={styles.title}>{`${source.name} ${arrow} ${target.name}`}</h4>
-        <IconButton name="times" aria-label={POPOVER_LABEL.close} onClick={onClose} data-testid="apm-map-popover-close" />
+        <IconButton
+          name="times"
+          aria-label={POPOVER_LABEL.close}
+          onClick={onClose}
+          data-testid="apm-map-popover-close"
+        />
       </div>
-      <StatList stats={callStats(edge.calls, edge.failed, edge.latencyMs, scale)} />
+      <StatList stats={callStats(edge.calls, edge.failed, edge.latencyMs, scale, edge.quantiles)} />
+      {(scale.sampleEvery ?? 1) > 1 && <p className={styles.note}>{NOTE_SAMPLED}</p>}
       {edge.bidirectional && <p className={styles.note}>{NOTE_TWO_WAY}</p>}
       <div className={styles.actions}>
         <LinkButton size="sm" variant="secondary" href={discover} data-testid="apm-map-popover-discover">

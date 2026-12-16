@@ -11,15 +11,25 @@ export interface FlowOptions {
   /** Ids of the nodes the find box matches. */
   matched?: ReadonlySet<string>;
   showLabel?: boolean;
+  sampleEvery?: number;
 }
 
-export function buildFlow(graph: ServiceGraph, o: FlowOptions): { nodes: MapFlowNode[]; edges: MapFlowEdge[]; scale: MapScale } {
-  const scale = scaleOf(graph, o.rangeSeconds);
+export function buildFlow(
+  graph: ServiceGraph,
+  o: FlowOptions
+): { nodes: MapFlowNode[]; edges: MapFlowEdge[]; scale: MapScale } {
+  const scale = { ...scaleOf(graph, o.rangeSeconds), sampleEvery: o.sampleEvery ?? 1 };
   const nodes: MapFlowNode[] = graph.nodes.map((node) => ({
     id: node.id,
     type: flowNodeType(node),
     position: { x: 0, y: 0 },
-    data: { node, scale, direction: o.direction, focused: o.focus === node.name, matched: o.matched?.has(node.id) ?? false },
+    data: {
+      node,
+      scale,
+      direction: o.direction,
+      focused: o.focus === node.name,
+      matched: o.matched?.has(node.id) ?? false,
+    },
   }));
   const edges: MapFlowEdge[] = graph.edges.map((edge) => ({
     id: edge.id,

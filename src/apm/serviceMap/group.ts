@@ -23,6 +23,7 @@ export function mergeBidirectional(edges: GraphEdge[]): GraphEdge[] {
       back.calls += e.calls;
       back.failed += e.failed;
       back.latencyMs = weightedLatency([back.forward, back.reverse]);
+      back.quantiles = undefined;
       continue;
     }
     const copy = { ...e };
@@ -79,7 +80,10 @@ export function addConsumers(
     const bySvc = new Map<string, EdgeDirection>();
     for (const c of consumers.filter((c) => matchesTopic(topic, c))) {
       const prev = bySvc.get(c.service);
-      bySvc.set(c.service, prev ? sumDirections(prev, c) : { calls: c.calls, failed: c.failed, latencyMs: c.latencyMs });
+      bySvc.set(
+        c.service,
+        prev ? sumDirections(prev, c) : { calls: c.calls, failed: c.failed, latencyMs: c.latencyMs }
+      );
     }
     for (const [name, d] of bySvc) {
       const id = serviceId(name);
@@ -129,6 +133,7 @@ function rewriteEdges(edges: GraphEdge[], replaced: Map<string, string>): GraphE
       continue;
     }
     prev.latencyMs = weightedLatency([prev, e]);
+    prev.quantiles = undefined;
     prev.calls += e.calls;
     prev.failed += e.failed;
   }

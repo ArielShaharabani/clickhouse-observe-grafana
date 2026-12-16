@@ -11,8 +11,8 @@ export function SizeGate({ count, onShow }: { count: number; onShow: () => void 
   return (
     <div className={styles.box} data-testid="apm-map-gate">
       <p>
-        This map has {count} services and dependencies, more than {MAX_DRAWN_NODES}. Drawing it may be slow. Focus on a service to see
-        its neighbours instead.
+        This map has {count} services and dependencies, more than {MAX_DRAWN_NODES}. Drawing it may be slow. Focus on a
+        service to see its neighbours instead.
       </p>
       <Button variant="secondary" onClick={onShow}>
         Show anyway

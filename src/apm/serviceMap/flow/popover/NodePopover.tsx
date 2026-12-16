@@ -3,7 +3,7 @@ import React, { useEffect } from 'react';
 import { IconButton, LinkButton, useStyles2 } from '@grafana/ui';
 import { NodePopoverProps } from '../model';
 import { popoverStyles } from './Popover.styles';
-import { callStats, nodeAriaLabel, nodeNotes, nodeSubtitle, POPOVER_LABEL, StatLine } from './stats';
+import { callStats, nodeAriaLabel, nodeNotes, NOTE_SAMPLED, nodeSubtitle, POPOVER_LABEL, StatLine } from './stats';
 
 export function NodePopover({ node, scale, links, onClose }: NodePopoverProps) {
   const styles = useStyles2(popoverStyles);
@@ -16,7 +16,12 @@ export function NodePopover({ node, scale, links, onClose }: NodePopoverProps) {
           <h4 className={styles.title}>{node.name}</h4>
           <div className={styles.subtitle}>{nodeSubtitle(node)}</div>
         </div>
-        <IconButton name="times" aria-label={POPOVER_LABEL.close} onClick={onClose} data-testid="apm-map-popover-close" />
+        <IconButton
+          name="times"
+          aria-label={POPOVER_LABEL.close}
+          onClick={onClose}
+          data-testid="apm-map-popover-close"
+        />
       </div>
       {isGroup ? (
         <>
@@ -28,8 +33,9 @@ export function NodePopover({ node, scale, links, onClose }: NodePopoverProps) {
           </ul>
         </>
       ) : (
-        <StatList stats={callStats(node.calls, node.failed, node.latencyMs, scale)} />
+        <StatList stats={callStats(node.calls, node.failed, node.latencyMs, scale, node.quantiles)} />
       )}
+      {!isGroup && (scale.sampleEvery ?? 1) > 1 && <p className={styles.note}>{NOTE_SAMPLED}</p>}
       {nodeNotes(node).map((n) => (
         <p key={n} className={styles.note}>
           {n}

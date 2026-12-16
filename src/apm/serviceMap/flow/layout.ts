@@ -3,8 +3,8 @@ import dagre from '@dagrejs/dagre';
 import { MapDirection, MapFlowEdge, MapFlowNode } from './model';
 import { nodeSize } from './style';
 
-export const NODE_SEP = 80;
-export const RANK_SEP = 120;
+export const NODE_SEP = 28;
+export const RANK_SEP = 140;
 /** The name label sits under the node: the layout box leaves room for it. */
 export const LABEL_WIDTH = 120;
 export const LABEL_HEIGHT = 28;

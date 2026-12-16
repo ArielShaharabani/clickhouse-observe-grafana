@@ -105,6 +105,8 @@ export const APM_URL = {
   mapHops: 'hops',
   /** Service map: layout direction, 'vertical' (absent = horizontal). */
   mapLayout: 'layout',
+  /** Service map: share of the traces counted, in percent (absent = 10). */
+  mapSample: 'msample',
   /** Logs tab: events (default, absent) | patterns (APM-LOGS-02). */
   logMode: 'mode',
   /** Traces list: sort column (Kibana's sortField) and direction (asc | desc); absent = impact desc. */

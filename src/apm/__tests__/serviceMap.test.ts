@@ -1,74 +1,94 @@
 import {
   consumerStats,
-  hostOfUrl,
   languageMap,
+  mapStats,
   messagingConsumersQuery,
-  rawEdgeStats,
+  sampleEveryOf,
   serviceLanguagesQuery,
   serviceMapEdgesQuery,
-  sgEdgeStats,
 } from '../contracts/serviceMap';
 import { buildServiceGraph, focusGraph } from '../serviceMap/graph';
+import { callStats } from '../serviceMap/flow/popover/stats';
 
-const input = { database: 'otel', tracesTable: 'otel_traces', conditions: [] as string[] };
+const input = { database: 'otel', tracesTable: 'otel_traces', conditions: [] as string[], sampleEvery: 10 };
 
-describe('service map source (DC-MAP-01)', () => {
-  it('uses the service graph without conditions and raw spans with any', () => {
-    const sg = serviceMapEdgesQuery(input);
-    expect(sg.source).toBe('sg');
-    expect(sg.sql).toContain('traces_service_graph_request_total');
-    expect(sg.sql).toContain('traces_service_graph_request_client');
-    const raw = serviceMapEdgesQuery({ ...input, conditions: ["ServiceName = 'frontend'"] });
-    expect(raw.source).toBe('raw');
-    expect(raw.sql).toContain("ServiceName = 'frontend'");
-    expect(raw.sql).toContain("'webjs'");
-    expect(raw.sql).toContain('LEFT JOIN children');
-  });
-});
-
-describe('service graph rows', () => {
-  const row = (
-    kind: string,
-    client: string,
-    server: string,
-    virtualNode: string,
-    calls: number,
-    failed = 0,
-    sumSeconds = 0
-  ) => ({
-    kind,
-    client,
-    server,
-    virtualNode,
-    dbSystem: '',
-    messaging: '',
-    calls,
-    failed,
-    sumSeconds,
+describe('service map query (DC-MAP-01, HyperDX style)', () => {
+  it('samples both sides by trace, joins server to parent client with grouping sets and scales counts', () => {
+    const q = serviceMapEdgesQuery(input);
+    expect(q.source).toBe('raw');
+    expect(q.sql).toContain('cityHash64(TraceId) % 10 = 0');
+    expect(q.sql).toContain('LEFT JOIN exits AS c ON s.TraceId = c.TraceId AND s.ParentSpanId = c.SpanId');
+    expect(q.sql).toContain('GROUPING SETS ((s.ServiceName, c.ServiceName), (s.ServiceName))');
+    expect(q.sql).toContain('LEFT ANTI JOIN servers');
+    expect(q.sql).toContain('count() * 10 AS calls');
+    expect(q.sql).toContain('quantiles(0.5, 0.95, 0.99)');
+    expect(q.sql).toContain('max_execution_time = 60');
+    expect(q.sql).not.toContain('traces_service_graph');
   });
 
-  it('drops user callers, joins latency and folds virtual rows into the real edge', () => {
-    const stats = sgEdgeStats([
-      row('calls', 'user', 'frontend', 'client', 50),
-      row('calls', 'cart', 'flagd', '', 10),
-      row('calls', 'cart', 'flagd', 'server', 5, 1),
-      row('latency', 'cart', 'flagd', '', 10, 0, 0.1),
-      row('latency', 'cart', 'flagd', 'server', 5, 0, 0.05),
-      row('calls', 'cart', 'valkey', 'server', 4),
-      row('calls', 'a', 'b', '', 0),
+  it('does not sample at 100 % and applies the search to the exit spans', () => {
+    const q = serviceMapEdgesQuery({ ...input, sampleEvery: 1, conditions: ["ServiceName = 'frontend'"] });
+    expect(q.sql).not.toContain('cityHash64');
+    expect(q.sql).toContain("ServiceName = 'frontend'");
+    expect(q.sql).toContain("'webjs'");
+  });
+
+  it('turns a percentage into one trace in N', () => {
+    expect([100, 50, 10, 5, 1].map(sampleEveryOf)).toEqual([1, 2, 10, 20, 100]);
+    expect(sampleEveryOf(0)).toBe(10);
+  });
+
+  it('maps edge, node and dependency rows (quantiles ns -> ms), dropping self and empty callers', () => {
+    const q = [5e6, 20e6, 90e6];
+    const data = mapStats([
+      { kind: 'edge', source: 'web', target: 'api', calls: 100, failed: 10, avgMs: 8, q },
+      { kind: 'edge', source: '', target: 'api', calls: 50, failed: 0, avgMs: 8, q },
+      { kind: 'edge', source: 'api', target: 'api', calls: 5, failed: 0, avgMs: 8, q },
+      { kind: 'node', source: '', target: 'api', calls: 160, failed: 10, avgMs: 9, q },
+      {
+        kind: 'dep',
+        source: 'api',
+        target: 'postgresql',
+        depType: 'db',
+        subtype: 'postgresql',
+        calls: 70,
+        failed: 0,
+        avgMs: 2,
+        q,
+      },
     ]);
-    expect(stats).toHaveLength(2);
-    const flagd = stats.find((s) => s.target === 'flagd')!;
-    expect(flagd).toMatchObject({ calls: 15, failed: 1, dependency: false });
-    expect(flagd.latencyMs).toBeCloseTo(10);
-    expect(stats.find((s) => s.target === 'valkey')).toMatchObject({ dependency: true, latencyMs: null });
+    expect(data.edges).toHaveLength(2);
+    expect(data.edges[0]).toMatchObject({ source: 'web', target: 'api', dependency: false, calls: 100, failed: 10 });
+    expect(data.edges[0].quantiles).toEqual({ p50: 5, p95: 20, p99: 90 });
+    expect(data.edges[1]).toMatchObject({ dependency: true, depType: 'db', subtype: 'postgresql' });
+    expect(data.nodes).toEqual([
+      { service: 'api', calls: 160, failed: 10, latencyMs: 9, quantiles: { p50: 5, p95: 20, p99: 90 } },
+    ]);
   });
 
-  it('reads raw rows', () => {
-    const [e] = rawEdgeStats([
-      { source: 'a', target: 'db', dependency: 1, depType: 'db', calls: 4, failed: 1, sumMs: 40 },
-    ]);
-    expect(e).toMatchObject({ dependency: true, depType: 'db', latencyMs: 10 });
+  it('node stats override the sums of incoming edges for services only', () => {
+    const edges = mapStats([
+      { kind: 'edge', source: 'web', target: 'api', calls: 100, failed: 0, avgMs: 8 },
+      { kind: 'dep', source: 'api', target: 'pg', depType: 'db', calls: 70, failed: 0, avgMs: 2 },
+    ]).edges;
+    const g = buildServiceGraph(edges, {
+      nodes: [
+        { service: 'api', calls: 160, failed: 3, latencyMs: 9 },
+        { service: 'pg', calls: 1, failed: 0, latencyMs: 1 },
+      ],
+    });
+    expect(g.nodes.find((n) => n.id === 'api')).toMatchObject({ calls: 160, failed: 3, latencyMs: 9 });
+    expect(g.nodes.find((n) => n.id === '>pg')).toMatchObject({ calls: 70 });
+  });
+
+  it('popover stats show percentiles and mark sampled values with ~', () => {
+    const q = { p50: 5, p95: 20, p99: 90 };
+    const sampled = callStats(600, 6, 8, { rangeSeconds: 600, sampleEvery: 10 }, q);
+    expect(sampled.map((s) => s.label)).toContain('Latency p50 / p95 / p99');
+    expect(sampled.find((s) => s.label.startsWith('Throughput'))!.value.startsWith('~')).toBe(true);
+    const exact = callStats(600, 6, 8, { rangeSeconds: 600, sampleEvery: 1 });
+    expect(exact.find((s) => s.label.startsWith('Throughput'))!.value.startsWith('~')).toBe(false);
+    expect(exact).toHaveLength(3);
   });
 });
 
@@ -148,34 +168,6 @@ describe('map v2 data: subtype, language, two-way, groups, consumers', () => {
   const dep = (source: string, target: string, over: Record<string, unknown> = {}) =>
     stat(source, target, { dependency: true, ...over });
 
-  it('types sg dependencies: attributes, then name hints (valkey is a db), URL targets are http hosts', () => {
-    const row = (server: string, dbSystem = '', messaging = '') => ({
-      kind: 'calls',
-      client: 'cart',
-      server,
-      virtualNode: 'server',
-      dbSystem,
-      messaging,
-      calls: 3,
-      failed: 0,
-      sumSeconds: 0,
-    });
-    const stats = sgEdgeStats([
-      row('valkey-cart'),
-      row('astronomy-db', 'postgresql'),
-      row('kafka', '', 'kafka'),
-      row('http://frontend-proxy:8080/api/cart'),
-      row('quote'),
-    ]);
-    const by = (t: string) => stats.find((s) => s.target === t)!;
-    expect(by('valkey-cart')).toMatchObject({ depType: 'db', subtype: 'valkey' });
-    expect(by('astronomy-db')).toMatchObject({ depType: 'db', subtype: 'postgresql' });
-    expect(by('kafka')).toMatchObject({ depType: 'messaging', subtype: 'kafka' });
-    expect(by('frontend-proxy:8080')).toMatchObject({ depType: 'external', subtype: 'http' });
-    expect(by('quote')).toMatchObject({ depType: 'external', subtype: 'http' });
-    expect(hostOfUrl('plain')).toBe('plain');
-  });
-
   it('carries the subtype to the node and the language to services', () => {
     const g = buildServiceGraph([stat('web', 'api'), dep('api', 'redis', { depType: 'db', subtype: 'redis' })], {
       languages: { web: 'nodejs', redis: 'x' },
@@ -186,21 +178,6 @@ describe('map v2 data: subtype, language, two-way, groups, consumers', () => {
   });
 
   it('reads raw subtype and builds the language and consumer queries', () => {
-    expect(
-      rawEdgeStats([
-        {
-          source: 'a',
-          target: 'db',
-          dependency: 1,
-          depType: 'db',
-          subtype: 'postgresql',
-          calls: 1,
-          failed: 0,
-          sumMs: 1,
-        },
-      ])[0].subtype
-    ).toBe('postgresql');
-    expect(serviceMapEdgesQuery({ ...input, conditions: ['x'] }).sql).toContain('AS subtype');
     expect(serviceLanguagesQuery(input).sql).toContain("ResourceAttributes['telemetry.sdk.language']");
     expect(
       languageMap([

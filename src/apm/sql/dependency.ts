@@ -144,7 +144,7 @@ function withCallee(input: ExitSpanInput, exit: string): string {
 }
 
 /** Services whose SDK is the browser one, probed at both ends of the range (ordering-key time slices). */
-function rumServicesSql(table: string): string {
+export function rumServicesSql(table: string): string {
   const probe = `INTERVAL ${RUM_PROBE_MINUTES} MINUTE`;
   return `SELECT DISTINCT ServiceName FROM ${table}
       WHERE ((Timestamp >= greatest($__fromTime, $__toTime - ${probe}) AND Timestamp <= $__toTime)

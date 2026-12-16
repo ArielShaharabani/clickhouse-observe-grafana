@@ -6,14 +6,16 @@
 import React, { useMemo, useState } from 'react';
 import { css } from '@emotion/css';
 import { GrafanaTheme2 } from '@grafana/data';
-import { Button, Combobox, Input, useStyles2 } from '@grafana/ui';
+import { Button, Combobox, Input, RadioButtonGroup, useStyles2 } from '@grafana/ui';
 import { useApm } from '../ApmContext';
 import { DEFAULT_HOPS, ServiceMapGraph } from '../components/ServiceMapGraph';
 import { APM_URL } from '../constants';
+import { DEFAULT_SAMPLE_PERCENT, MAP_SAMPLE_PERCENTS, sampleEveryOf } from '../contracts/serviceMap';
 import { directionOf, LAYOUT_VERTICAL, LayoutToggle } from '../serviceMap/flow/controls/LayoutToggle';
 import { ServiceGraph } from '../serviceMap/graph';
 
 const MAX_HOPS = 10;
+const SAMPLE_OPTIONS = MAP_SAMPLE_PERCENTS.map((v) => ({ label: `${v}%`, value: v }));
 
 export function ServiceMapPage() {
   const styles = useStyles2(getStyles);
@@ -21,9 +23,13 @@ export function ServiceMapPage() {
   const focus = search.get(APM_URL.mapFocus);
   const hops = hopsOf(search.get(APM_URL.mapHops));
   const direction = directionOf(search.get(APM_URL.mapLayout));
+  const percent = samplePercentOf(search.get(APM_URL.mapSample));
   const [graph, setGraph] = useState<ServiceGraph>({ nodes: [], edges: [] });
   const options = useMemo(
-    () => graph.nodes.map((n) => ({ value: n.name, label: n.name, description: n.kind })).sort((a, b) => a.label.localeCompare(b.label)),
+    () =>
+      graph.nodes
+        .map((n) => ({ value: n.name, label: n.name, description: n.kind }))
+        .sort((a, b) => a.label.localeCompare(b.label)),
     [graph]
   );
 
@@ -65,14 +71,35 @@ export function ServiceMapPage() {
             </Button>
           </>
         )}
+        <label className={styles.label} htmlFor="apm-map-sample">
+          Sampling
+        </label>
+        <RadioButtonGroup
+          id="apm-map-sample"
+          aria-label="Share of traces counted"
+          options={SAMPLE_OPTIONS}
+          value={percent}
+          onChange={(v) => search.setApm({ [APM_URL.mapSample]: v === DEFAULT_SAMPLE_PERCENT ? undefined : String(v) })}
+        />
         <LayoutToggle
           value={direction}
           onChange={(d) => search.setApm({ [APM_URL.mapLayout]: d === 'TB' ? LAYOUT_VERTICAL : undefined })}
         />
       </div>
-      <ServiceMapGraph focus={focus} hops={hops} direction={direction} onGraph={setGraph} />
+      <ServiceMapGraph
+        focus={focus}
+        hops={hops}
+        direction={direction}
+        sampleEvery={sampleEveryOf(percent)}
+        onGraph={setGraph}
+      />
     </div>
   );
+}
+
+function samplePercentOf(value: string | undefined | null): number {
+  const n = Number(value);
+  return MAP_SAMPLE_PERCENTS.includes(n) ? n : DEFAULT_SAMPLE_PERCENT;
 }
 
 function hopsOf(value: string | undefined | null): number {
