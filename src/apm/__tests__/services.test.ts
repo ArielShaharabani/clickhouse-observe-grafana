@@ -1,0 +1,142 @@
+import { dateTime } from '@grafana/data';
+import { formatDuration, formatRate, formatThroughput, NOT_AVAILABLE } from '../format';
+import { bucketSeconds, rangeSecondsOf } from '../sql/buckets';
+import { serviceInventoryQuery } from '../contracts/inventory';
+import {
+  overviewSource,
+  serviceTimeseriesQuery,
+  transactionGroupsQuery,
+  transactionTypesQuery,
+} from '../contracts/serviceOverview';
+import { comparisonOf, shiftRange } from '../pages/ServicePage';
+
+const base = {
+  database: 'otel',
+  tracesTable: 'otel_traces',
+  service: 'checkout',
+  transactionType: 'request',
+  conditions: [] as string[],
+  hasNonSmRoots: false,
+};
+
+const range = (hours: number) => {
+  const to = dateTime(Date.UTC(2026, 11, 16, 12));
+  const from = dateTime(to.valueOf() - hours * 3600_000);
+  return { from, to, raw: { from, to } };
+};
+
+describe('APM formats (GLOBAL-05)', () => {
+  it('prints durations in μs / ms / s / min', () => {
+    expect(formatDuration(0.05)).toBe('50 μs');
+    expect(formatDuration(9.74)).toBe('9.7 ms');
+    expect(formatDuration(1238)).toBe('1.2 s');
+    expect(formatDuration(90_000)).toBe('1.5 min');
+    expect(formatDuration(null)).toBe(NOT_AVAILABLE);
+  });
+
+  it('never prints a tiny non-zero throughput or rate as zero', () => {
+    expect(formatThroughput(0.04)).toBe('< 0.1 tpm');
+    expect(formatThroughput(22)).toBe('22 tpm');
+    expect(formatRate(0.0004)).toBe('< 0.1 %');
+    expect(formatRate(0.137)).toBe('14 %');
+    expect(formatRate(0)).toBe('0 %');
+  });
+});
+
+describe('bucketSeconds (DC-SHARED-01)', () => {
+  it('rounds up to a calendar step', () => {
+    expect(bucketSeconds(3600, 100)).toBe(60);
+    expect(bucketSeconds(900, 100)).toBe(10);
+    expect(bucketSeconds(3600, 20)).toBe(300);
+    expect(bucketSeconds(30 * 86400, 20)).toBe(86400);
+  });
+  it('measures a range in seconds', () => {
+    expect(rangeSecondsOf(range(1))).toBe(3600);
+  });
+});
+
+describe('service inventory (DC-INV-01)', () => {
+  it('reads spanmetrics without filters and raw spans with a span filter', () => {
+    expect(serviceInventoryQuery({ ...base, rangeSeconds: 3600 }).source).toBe('sm');
+    const filtered = serviceInventoryQuery({ ...base, conditions: ["SpanName = 'GET'"], rangeSeconds: 3600 });
+    expect(filtered.source).toBe('raw');
+    expect(filtered.sql).toContain("SpanName = 'GET'");
+  });
+});
+
+describe('service overview source', () => {
+  it('uses spanmetrics for request with minute buckets', () => {
+    expect(overviewSource({ ...base, bucketSeconds: 60 })).toBe('sm');
+  });
+  it('falls back to raw spans for root spans spanmetrics cannot see', () => {
+    expect(overviewSource({ ...base, hasNonSmRoots: true, bucketSeconds: 60 })).toBe('raw');
+  });
+  it('falls back to raw spans for types spanmetrics cannot express', () => {
+    expect(overviewSource({ ...base, transactionType: 'page-load', bucketSeconds: 60 })).toBe('raw');
+  });
+  it('falls back to raw spans for sub-minute buckets', () => {
+    expect(overviewSource({ ...base, bucketSeconds: 10 })).toBe('raw');
+  });
+});
+
+describe('transaction types (DC-OVR-13)', () => {
+  it('orders types by count and drops empty ones', () => {
+    const q = transactionTypesQuery(base);
+    expect(q.sql).toContain("ServiceName = 'checkout'");
+    expect(q.map([{ ttype: 'request', n: 9 }, { ttype: '', n: 3 }, { ttype: 'messaging', n: 1 }])).toEqual(['request', 'messaging']);
+  });
+});
+
+describe('service time series (DC-OVR-01..03)', () => {
+  it('turns raw rows into per-minute throughput and 0..1 failure rate', () => {
+    const q = serviceTimeseriesQuery({ ...base, hasNonSmRoots: true, bucketSeconds: 30 });
+    expect(q.source).toBe('raw');
+    expect(q.sql).toContain('INTERVAL 30 SECOND');
+    const [p] = q.map([{ bucket: '2026-12-16 12:00:00', calls: 10, failures: 2, avgMs: 5, p95Ms: 9, p99Ms: 12 }]);
+    expect(p.tpm).toBe(20);
+    expect(p.failureRate).toBeCloseTo(0.2);
+    expect(p.p99Ms).toBe(12);
+  });
+
+  it('gives empty buckets no latency or rate', () => {
+    const q = serviceTimeseriesQuery({ ...base, hasNonSmRoots: true, bucketSeconds: 60 });
+    const [p] = q.map([{ bucket: '2026-12-16 12:00:00', calls: 0, failures: 0, avgMs: 0, p95Ms: 0, p99Ms: 0 }]);
+    expect(p.avgMs).toBeNull();
+    expect(p.failureRate).toBeNull();
+  });
+});
+
+describe('transaction groups (DC-OVR-04)', () => {
+  it('computes impact as the share of total time and per-minute throughput', () => {
+    const q = transactionGroupsQuery({ ...base, hasNonSmRoots: true, bucketSeconds: 60, rangeSeconds: 600 });
+    const groups = q.map([
+      { name: 'POST /cart', calls: 30, failures: 3, sumMs: 300, p95Ms: 20, p99Ms: 40 },
+      { name: 'GET /', calls: 10, failures: 0, sumMs: 100, p95Ms: 15, p99Ms: 18 },
+    ]);
+    expect(groups[0]).toMatchObject({ name: 'POST /cart', tpm: 3, avgMs: 10, p95Ms: 20, p99Ms: 40, impact: 75 });
+    expect(groups[0].failureRate).toBeCloseTo(0.1);
+    expect(groups[1].impact).toBe(25);
+  });
+
+  it('interpolates p95 / p99 from spanmetrics buckets', () => {
+    const q = transactionGroupsQuery({ ...base, bucketSeconds: 60, rangeSeconds: 600 });
+    expect(q.source).toBe('sm');
+    const [g] = q.map([{ name: 'POST /cart', calls: 100, failures: 0, sumMs: 1000, buckets: [50, 50, 0, 0], bounds: [10, 50, 100] }]);
+    expect(g.p95Ms).toBeCloseTo(46);
+    expect(g.p99Ms).toBeCloseTo(49.2);
+  });
+});
+
+describe('comparison', () => {
+  it('defaults to Day before up to a day, off beyond', () => {
+    expect(comparisonOf(undefined, range(1)).value).toBe('1d');
+    expect(comparisonOf(undefined, range(48)).value).toBe('off');
+    expect(comparisonOf('1w', range(1)).seconds).toBe(7 * 86400);
+  });
+  it('shifts the range back by the offset', () => {
+    const r = range(1);
+    const shifted = shiftRange(r, 86400);
+    expect(r.from.valueOf() - shifted.from.valueOf()).toBe(86400_000);
+    expect(r.to.valueOf() - shifted.to.valueOf()).toBe(86400_000);
+  });
+});

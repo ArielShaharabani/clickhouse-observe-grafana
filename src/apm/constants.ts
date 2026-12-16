@@ -74,6 +74,8 @@ export const APM_URL = {
   transactionType: 'type',
   transactionName: 'txn',
   comparison: 'cmp',
+  /** Latency chart / table aggregation: avg (default, absent), p95, p99. */
+  latencyAgg: 'lat',
   traceId: 'trace',
   spanId: 'span',
 } as const;

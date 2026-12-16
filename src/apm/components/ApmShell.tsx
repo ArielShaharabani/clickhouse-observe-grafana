@@ -81,7 +81,9 @@ function ApmShellBody({ children }: { children: React.ReactNode }) {
     try {
       const out = [...buildFilterConditions(search.filters, config, fieldIndex)];
       if (search.search.trim()) {
-        out.unshift(buildSearchClause(search.search, config, fieldIndex));
+        // Parenthesised: a top-level `a or b` compiles to `(a) OR (b)`, which must not bind to the
+        // service / time conditions the contracts AND after it.
+        out.unshift(`(${buildSearchClause(search.search, config, fieldIndex)})`);
       }
       const env = environmentCondition(search.environment);
       return { conditions: env ? [...out, env] : out, error: null };
