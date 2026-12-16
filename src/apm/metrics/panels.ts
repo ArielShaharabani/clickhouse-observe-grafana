@@ -44,12 +44,13 @@ function level(table: MetricTable, o: LevelOpts): SeriesSpec {
   return { kind: 'level', table, metrics: [o.metric], label: o.label, where: o.where, keyExpr: o.keyExpr, within: o.within, across: o.across };
 }
 
-function rate(o: { label: string; metric: string; where?: string; keyExpr?: string; scale?: number }): SeriesSpec {
-  return { kind: 'rate', table: 'sum', metrics: [o.metric], label: o.label, where: o.where, keyExpr: o.keyExpr, scale: o.scale };
+/** `across: 'avg'` for per-instance fractions (seconds per second): summing instances would pass 100 %. */
+function rate(o: { label: string; metric: string; where?: string; keyExpr?: string; scale?: number; across?: 'avg' }): SeriesSpec {
+  return { kind: 'rate', table: 'sum', metrics: [o.metric], label: o.label, where: o.where, keyExpr: o.keyExpr, scale: o.scale, across: o.across };
 }
 
-function hist(o: { label: string; metric: string; stat: SeriesSpec['stat']; keyExpr?: string; scale?: number }): SeriesSpec {
-  return { kind: 'hist', table: 'histogram', metrics: [o.metric], label: o.label, keyExpr: o.keyExpr, stat: o.stat, scale: o.scale };
+function hist(o: { label: string; metric: string; stat: SeriesSpec['stat']; keyExpr?: string; scale?: number; across?: 'avg' }): SeriesSpec {
+  return { kind: 'hist', table: 'histogram', metrics: [o.metric], label: o.label, keyExpr: o.keyExpr, stat: o.stat, scale: o.scale, across: o.across };
 }
 
 const PER_MIN = 60;
@@ -99,9 +100,9 @@ export const JAVA_PANELS: PanelDef[] = [
   {
     id: 'J12',
     title: 'Time in GC',
-    note: 'jvm.gc.duration histogram sum (seconds spent per second), by collector.',
+    note: 'jvm.gc.duration histogram sum (seconds spent per second), by collector, averaged over instances.',
     format: 'percent',
-    series: [hist({ label: 'GC time', metric: 'jvm.gc.duration', stat: 'sum_per_s', keyExpr: attr('jvm.gc.name') })],
+    series: [hist({ label: 'GC time', metric: 'jvm.gc.duration', stat: 'sum_per_s', keyExpr: attr('jvm.gc.name'), across: 'avg' })],
   },
   {
     id: 'J10',
@@ -165,9 +166,9 @@ export const DOTNET_PANELS: PanelDef[] = [
   {
     id: 'N06',
     title: 'Time paused by GC',
-    note: `dotnet.gc.pause.time (seconds paused per second). ${rateNote}`,
+    note: `dotnet.gc.pause.time (seconds paused per second), averaged over instances. ${rateNote}`,
     format: 'percent',
-    series: [rate({ label: 'GC pause', metric: 'dotnet.gc.pause.time' })],
+    series: [rate({ label: 'GC pause', metric: 'dotnet.gc.pause.time', across: 'avg' })],
   },
   {
     id: 'N07',
@@ -305,10 +306,10 @@ export const NODE_PANELS: PanelDef[] = [
   {
     id: 'Y07',
     title: 'Event loop active vs idle',
-    note: `nodejs.eventloop.time by state (seconds per second). ${rateNote}`,
+    note: `nodejs.eventloop.time by state (seconds per second), averaged over instances. ${rateNote}`,
     format: 'percent',
     chartType: 'area',
-    series: [rate({ label: 'time', metric: 'nodejs.eventloop.time', keyExpr: attr('nodejs.eventloop.state') })],
+    series: [rate({ label: 'time', metric: 'nodejs.eventloop.time', keyExpr: attr('nodejs.eventloop.state'), across: 'avg' })],
   },
 ];
 

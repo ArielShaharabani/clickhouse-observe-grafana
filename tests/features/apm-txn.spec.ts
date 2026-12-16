@@ -62,10 +62,4 @@ test.describe('APM transactions', () => {
     await page.getByTestId('apm-trace-sample').getByRole('tab', { name: 'Logs' }).click();
     await expect(page).toHaveURL(/stab=logs/);
   });
-
-  test('the correlation tabs are placeholders for a later phase', async ({ page }) => {
-    await page.goto(`${APP}/services/${SERVICE}/transactions/view?${QS}&type=request&txn=GET`);
-    await page.getByRole('tab', { name: 'Latency correlations' }).click();
-    await expect(page.getByText('is not built yet')).toBeVisible();
-  });
 });

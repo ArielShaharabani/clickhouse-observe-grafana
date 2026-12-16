@@ -53,7 +53,7 @@ export interface SeriesSpec {
   inner?: 'avg' | 'max';
   /** Level: across series of one instance (pools, states). Default sum. */
   within?: 'sum' | 'avg' | 'max';
-  /** Level: across instances. Default avg. */
+  /** Across instances. Level default avg; rate / histogram default sum, avg = sum / instances in the bucket (per-instance fractions). */
   across?: 'sum' | 'avg' | 'max';
   /** Histogram column drawn. */
   stat?: 'per_s' | 'sum_per_s' | 'avg_v' | 'p50' | 'p95' | 'p99';
@@ -129,19 +129,33 @@ function firstBucket(scope: MetricsScope): string {
   return `t >= toStartOfInterval($__fromTime, INTERVAL ${Math.round(scope.bucketSeconds)} SECOND)`;
 }
 
+/**
+ * Seconds a delta is spread over: the time since the previous point, at least one bucket. A series
+ * born inside the bucket (restart, crash loop) reports its start-up burst a second after it starts;
+ * dividing by that second would draw a spike as if the burst lasted the whole bucket.
+ */
+function elapsed(scope: MetricsScope): string {
+  return `greatest(dateDiff('millisecond', pt, tm) / 1000, ${Math.max(1, Math.round(scope.bucketSeconds))})`;
+}
+
+/** `across: 'avg'`: the bucket's sum over instances divided by the instances that reported in it. */
+function perInstance(s: SeriesSpec): string {
+  return s.across === 'avg' ? ' / uniqExact(inst)' : '';
+}
+
 /** Cumulative counter -> per second, per elapsed time between the points (APM-MET-03 @RATE). */
 function rateSql(scope: MetricsScope, s: SeriesSpec, key: string): string {
   const where = [...scopeConditions(scope), lookback(scope), 'AggregationTemporality != 1', metricCondition(s)];
-  return `SELECT t, k, sum(inc / dt) AS per_s FROM (
-  SELECT t, k, sid, c - p AS inc, greatest(dateDiff('millisecond', pt, tm) / 1000, 1) AS dt FROM (
-    SELECT t, k, sid, c, tm,
+  return `SELECT t, k, sum(inc / dt)${perInstance(s)} AS per_s FROM (
+  SELECT t, k, sid, inst, c - p AS inc, ${elapsed(scope)} AS dt FROM (
+    SELECT t, k, sid, inst, c, tm,
            lagInFrame(c, 1, 0) OVER w AS p,
            lagInFrame(tm, 1, st) OVER w AS pt,
            (lagInFrame(toNullable(c), 1) OVER w IS NULL AND st < $__fromTime - INTERVAL ${Math.round(scope.bucketSeconds)} SECOND) AS no_baseline,
            c < lagInFrame(c, 1, 0) OVER w AS reset
     FROM (
       SELECT ${bucketExpr(scope)} AS t, ${key} AS k, cityHash64(MetricName, Attributes, StartTimeUnix, ${INSTANCE_EXPR}) AS sid,
-             any(StartTimeUnix) AS st, argMax(Value, TimeUnix) AS c, max(TimeUnix) AS tm
+             any(${INSTANCE_EXPR}) AS inst, any(StartTimeUnix) AS st, argMax(Value, TimeUnix) AS c, max(TimeUnix) AS tm
       FROM ${from(scope, s.table)}
       WHERE ${where.join('\n        AND ')}
       GROUP BY t, k, sid)
@@ -155,7 +169,8 @@ const QUANTILE_FN = `WITH (b, bd, q) -> if(arraySum(b) = 0 OR empty(bd), NULL, a
 
 /** Histogram deltas per bucket: throughput, sum rate, average and p50 / p95 / p99. */
 function histSql(scope: MetricsScope, s: SeriesSpec, key: string): string {
-  return histInner(scope, s, key, `t, k, sum(dc / dt) AS per_s, sum(ds / dt) AS sum_per_s, sum(ds) / nullIf(sum(dc), 0) AS avg_v,
+  const div = perInstance(s);
+  return histInner(scope, s, key, `t, k, sum(dc / dt)${div} AS per_s, sum(ds / dt)${div} AS sum_per_s, sum(ds) / nullIf(sum(dc), 0) AS avg_v,
        pq(sumForEach(db), any(bd), 0.5) AS p50, pq(sumForEach(db), any(bd), 0.95) AS p95, pq(sumForEach(db), any(bd), 0.99) AS p99`, 't, k, bd', 'k, t');
 }
 
@@ -179,17 +194,17 @@ function histInner(scope: MetricsScope, s: SeriesSpec, key: string, select: stri
   return `${QUANTILE_FN}
 SELECT ${select}
 FROM (
-  SELECT t, k, sid, bd, is_err,
-         c - pc AS dc, s - ps AS ds, arrayMap((x, y) -> x - y, b, pb) AS db, greatest(dateDiff('millisecond', pt, tm) / 1000, 1) AS dt
+  SELECT t, k, sid, inst, bd, is_err,
+         c - pc AS dc, s - ps AS ds, arrayMap((x, y) -> x - y, b, pb) AS db, ${elapsed(scope)} AS dt
   FROM (
-    SELECT t, k, sid, bd, is_err, st, c, s, b, tm,
+    SELECT t, k, sid, inst, bd, is_err, st, c, s, b, tm,
            lagInFrame(c, 1, toUInt64(0)) OVER w AS pc, lagInFrame(s, 1, toFloat64(0)) OVER w AS ps,
            lagInFrame(b, 1, arrayResize(CAST([], 'Array(UInt64)'), length(b))) OVER w AS pb, lagInFrame(tm, 1, st) OVER w AS pt,
            (lagInFrame(toNullable(c), 1) OVER w IS NULL AND st < $__fromTime - INTERVAL ${Math.round(scope.bucketSeconds)} SECOND) AS no_baseline,
            c < lagInFrame(c, 1, toUInt64(0)) OVER w AS reset
     FROM (
       SELECT ${bucketExpr(scope)} AS t, ${key} AS k, cityHash64(MetricName, Attributes, StartTimeUnix, ${INSTANCE_EXPR}) AS sid,
-             any(StartTimeUnix) AS st, any(${errExpr}) AS is_err, any(ExplicitBounds) AS bd, argMax(Count, TimeUnix) AS c, argMax(Sum, TimeUnix) AS s,
+             any(${INSTANCE_EXPR}) AS inst, any(StartTimeUnix) AS st, any(${errExpr}) AS is_err, any(ExplicitBounds) AS bd, argMax(Count, TimeUnix) AS c, argMax(Sum, TimeUnix) AS s,
              argMax(BucketCounts, TimeUnix) AS b, max(TimeUnix) AS tm
       FROM ${from(scope, 'histogram')}
       WHERE ${where.join('\n        AND ')}

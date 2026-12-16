@@ -15,7 +15,7 @@ test.describe('APM correlations', () => {
     await page.goto(`${PAYMENT}&dtab=latency`);
     await expect(page.getByTestId('apm-correlations-latency')).toBeVisible();
     await expect(page.getByTestId('apm-correlations-progress')).toContainText('Progress: 100%', { timeout: 30_000 });
-    await expect(page.getByRole('button', { name: 'Refresh' })).toBeVisible();
+    await expect(page.getByTestId('apm-correlations-latency').getByRole('button', { name: 'Refresh' })).toBeVisible();
     await expect(page.getByTestId('apm-correlation-chart')).toBeVisible();
   });
 
