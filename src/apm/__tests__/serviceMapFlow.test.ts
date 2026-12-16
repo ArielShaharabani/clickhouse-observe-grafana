@@ -27,7 +27,7 @@ describe('service map flow', () => {
   it('builds typed nodes and edges with a shared scale', () => {
     const f = buildFlow(graph, { rangeSeconds: 3600, direction: 'LR', focus: 'cart' });
     expect(f.nodes.map((n) => n.type)).toEqual(['service', 'service', 'dependency']);
-    expect(f.scale).toEqual({ rangeSeconds: 3600, maxNodeCalls: 100, maxEdgeCalls: 100 });
+    expect(f.scale).toEqual({ rangeSeconds: 3600, maxNodeCalls: 100, maxEdgeCalls: 100, sampleEvery: 1 });
     expect(f.nodes.find((n) => n.id === 'cart')!.data.focused).toBe(true);
     expect(f.edges[0].type).toBe('map');
   });

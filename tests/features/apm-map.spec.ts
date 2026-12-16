@@ -48,3 +48,26 @@ test('clicking a node opens its popover and Escape closes it', async ({ page }) 
   await page.keyboard.press('Escape');
   await expect(page.getByRole('dialog', { name: /Details for/ })).toBeHidden();
 });
+
+test('nodes can be dragged and Reset layout puts them back', async ({ page }) => {
+  await page.goto(MAP);
+  const node = page.locator('.react-flow__node').nth(3);
+  await expect(node).toBeVisible();
+  const before = await node.boundingBox();
+  await page.mouse.move(before!.x + before!.width / 2, before!.y + before!.height / 2);
+  await page.mouse.down();
+  await page.mouse.move(before!.x + 150, before!.y + 120, { steps: 10 });
+  await page.mouse.up();
+  const moved = await node.boundingBox();
+  expect(Math.abs(moved!.x - before!.x)).toBeGreaterThan(50);
+  await page.getByTestId('apm-map-reset-layout').click();
+  await expect.poll(async () => Math.round((await node.boundingBox())!.x)).toBe(Math.round(before!.x));
+});
+
+test('sampling control sets the URL and popovers mark approximate values', async ({ page }) => {
+  await page.goto(MAP);
+  await page.getByRole('radio', { name: '50%' }).check({ force: true });
+  await expect(page).toHaveURL(/msample=50/);
+  await page.locator('.react-flow__node').first().click();
+  await expect(page.getByRole('dialog', { name: /Details for/ })).toContainText('Approximate');
+});

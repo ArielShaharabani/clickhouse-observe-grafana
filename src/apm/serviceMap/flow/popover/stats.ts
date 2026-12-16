@@ -1,5 +1,6 @@
 /** Pure helpers of the node and edge popovers: the three stats Kibana shows, labels and a11y text. */
 import { formatDuration, formatRate, formatThroughput } from '../../../format';
+import { Quantiles } from '../../../contracts/serviceMap';
 import { GraphNode, NodeKind } from '../../graph';
 import { MapScale } from '../model';
 
@@ -7,6 +8,9 @@ export const POPOVER_LABEL = {
   latency: 'Latency (avg.)',
   throughput: 'Throughput (avg.)',
   failed: 'Failed rate (avg.)',
+  p50: 'Latency p50',
+  p95: 'Latency p95',
+  p99: 'Latency p99',
   members: 'External resources',
   detailsService: 'Service details',
   detailsDependency: 'Dependency details',
@@ -23,7 +27,9 @@ export const NODE_KIND_LABEL: Record<NodeKind, string> = {
   group: 'Grouped resources',
 };
 
-export const NOTE_DEPENDENCY = 'Stats are the calls received from instrumented services; the dependency itself is not instrumented.';
+export const NOTE_DEPENDENCY =
+  'Stats are the calls received from instrumented services; the dependency itself is not instrumented.';
+export const NOTE_SAMPLED = 'Approximate: counted on a sample of the traces (set in Sampling).';
 export const NOTE_TWO_WAY = 'Two-way connection: calls in both directions are combined.';
 
 export interface StatLine {
@@ -31,14 +37,31 @@ export interface StatLine {
   value: string;
 }
 
-/** The three stats of a node or an edge. */
-export function callStats(calls: number, failed: number, latencyMs: number | null, scale: Pick<MapScale, 'rangeSeconds'>): StatLine[] {
+/** The stats of a node or an edge; `~` marks values scaled up from a sample, percentiles show when known. */
+export function callStats(
+  calls: number,
+  failed: number,
+  latencyMs: number | null,
+  scale: Pick<MapScale, 'rangeSeconds' | 'sampleEvery'>,
+  quantiles?: Quantiles
+): StatLine[] {
   const minutes = Math.max(scale.rangeSeconds / 60, 1 / 60);
-  return [
+  const approx = (scale.sampleEvery ?? 1) > 1 ? '~' : '';
+  const lines: StatLine[] = [
     { label: POPOVER_LABEL.latency, value: formatDuration(latencyMs) },
-    { label: POPOVER_LABEL.throughput, value: formatThroughput(calls / minutes) },
-    { label: POPOVER_LABEL.failed, value: formatRate(calls > 0 ? failed / calls : null) },
+    { label: POPOVER_LABEL.throughput, value: approx + formatThroughput(calls / minutes) },
+    { label: POPOVER_LABEL.failed, value: approx + formatRate(calls > 0 ? failed / calls : null) },
   ];
+  if (quantiles) {
+    lines.splice(
+      1,
+      0,
+      { label: POPOVER_LABEL.p50, value: formatDuration(quantiles.p50) },
+      { label: POPOVER_LABEL.p95, value: formatDuration(quantiles.p95) },
+      { label: POPOVER_LABEL.p99, value: formatDuration(quantiles.p99) }
+    );
+  }
+  return lines;
 }
 
 /** "Database · postgresql", "Service · go". */

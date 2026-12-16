@@ -13,7 +13,10 @@ export interface FindBoxProps {
   onStep: (step: 1 | -1) => void;
 }
 
-export const FindBox = forwardRef<HTMLInputElement, FindBoxProps>(function FindBox({ text, onText, count, active, onStep }, ref) {
+export const FindBox = forwardRef<HTMLInputElement, FindBoxProps>(function FindBox(
+  { text, onText, count, active, onStep },
+  ref
+) {
   const styles = useStyles2(getStyles);
   const isMac = typeof navigator !== 'undefined' && /Mac/i.test(navigator.userAgent);
   return (

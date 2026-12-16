@@ -68,3 +68,24 @@ Built: `components/ServiceMapGraph.tsx` rewritten on React Flow (PanelRenderer /
 Decisions: popover is positioned by the canvas (absolute in the canvas box, clamped), content is the popover owner's. Node sizes for layout are computed in layout.ts (`nodeSize`); switch to visuals' `style.ts` sizes when it lands. Legend health colours are literals mirroring the thresholds; swap to `HEALTH_COLORS` from style.ts.
 
 Deferred: `serviceMap/frames.ts` not deleted (urls.ts imports `NodeUrls`, `__tests__/serviceMap.test.ts` imports `toNodeGraphFrames`: owners popover / data must drop those first); edge Discover url does not filter by target; no arrow-key adjacent-node navigation (Tab + Enter only); focus-pop does not announce "Focused on".
+
+## v3 map-v3 (round 3)
+
+Built:
+- Edges query replaced (DC-MAP-01, `contracts/serviceMap.ts`): the service-graph-metrics path (`sg`) is gone; raw spans are the only source, modelled on HyperDX / ClickStack `packages/app/src/hooks/useServiceMap.tsx` (`getServiceMapQuery`): ServerSpans (Server / Consumer) LEFT JOIN client spans (`ServerSpans.TraceId = Client.TraceId AND ServerSpans.ParentSpanId = Client.SpanId`), both sides sampled with `cityHash64(TraceId) % N = 0`, `GROUP BY GROUPING SETS ((server, client), (server))`, `count() * N`, `countIf(error) * N`, `quantiles(0.5, 0.95, 0.99)(Duration)`, `SETTINGS max_execution_time = 60, join_algorithm = 'auto'`. The `(server)` set gives each service's own received calls / failed / p50 / p95 / p99 (so entry points called by uninstrumented callers, such as the load generator, now have stats). Self calls (client service = server service) are dropped as in HyperDX.
+- Dependencies are kept: exit (Client / Producer) spans with no instrumented child (LEFT ANTI JOIN on the server spans, 5 min margin for late children), named by `sql/dependency.ts` DESTINATION / DESTINATION_TYPE / DESTINATION_SUBTYPE (`rumServicesSql` exported for the browser-span exclusion).
+- Sampling control: URL key `APM_URL.mapSample` (`msample`, percent 1 / 5 / 10 / 50 / 100, default 10), radio group on the page. Popovers mark throughput and failed rate with `~` and a note when sampled; popovers show "Latency p50 / p95 / p99" when present (nodes: services only; edges: callee span for service edges, exit span for dependencies). Quantiles are dropped when edges are merged (two-way, groups).
+- Draggable nodes (`nodesDraggable`): dragged positions are kept until the drawing changes (data, layout direction, focus) or "Reset layout" (control button, refits). Dragging closes an open popover.
+- Readability: fit uses `minZoom 0.7` (a wide map is panned, not shrunk), dagre `nodesep 28`, `ranksep 140`, canvas height `max(520px, 100vh - 230px)`, minimap nodes coloured by health with a themed background and mask (it was black).
+Kept from Kibana: two-way edges, grouped resources, language badges, consumers (span link) edges.
+Differences from HyperDX: conditions (search / filters) apply to the exit spans only (as before), node stats are unfiltered; HyperDX filters both sides.
+
+Deferred: Kibana's fold heuristic for wide maps; node stats honouring the search; per-dimension nodes (HyperDX groups by extra dimensions).
+
+Measurements (lab, 9.9 M spans in table, ClickHouse inside docker, `clickhouse-client --time`, machine shared with other agents so +-50 %):
+| range | v3 10 % | v3 100 % | old raw (self-join of all exit spans) | old sg (removed) |
+| --- | --- | --- | --- | --- |
+| 1 h | 1.4 s | 1.3 s | 2.3 s (up to 36 s under load) | 0.1 s |
+| 24 h | 14.3 s | 41 s (memory exception seen once, 2 GiB CH) | ~38 s | 0.5 s |
+24 h at 10 % is above the 8 s bar. Why: branch `edge` / `node` is ~2 s, the `dep` branch ~7-12 s because computing the destination reads the whole `SpanAttributes` map of every client span; sampling by `cityHash64(TraceId)` cannot skip granules (every 8192-row granule holds sampled rows), so I/O does not shrink with the sample (1 % at 24 h was 10-12 s too). Proposals, not done: (1) classify destinations per `(ServiceName, SpanName)` from a 5-10 min probe of the range (as `rumServicesSql`), then the 24 h scan reads no map (est. 3-4 s; wrong only when one span name calls several hosts, e.g. generic `POST`); (2) a materialized view / projection of exit spans with the destination precomputed; (3) default to 1 h-6 h ranges for the map. Until one is chosen the page works at 24 h but takes ~15 s at 10 %.
+Browser check (1 h): map ready in 5-7 s, drag + reset verified, minimap draws nodes, popover shows p50 / p95 / p99 with `~` values (`C:\Users\Ariel\co-wt\map-v3-shots\`).

@@ -56,7 +56,13 @@ function detailsUrl(node: GraphNode, search: string): string {
 /** A service: its spans. A dependency or group: the client spans of the services that call it. */
 function discoverUrl(node: GraphNode, graph: ServiceGraph, ctx: UrlContext): string {
   if (node.kind === 'service') {
-    return discoverSpansUrl({ view: ctx.view, search: ctx.query, filters: ctx.filters, timeRange: ctx.timeRange, service: node.name });
+    return discoverSpansUrl({
+      view: ctx.view,
+      search: ctx.query,
+      filters: ctx.filters,
+      timeRange: ctx.timeRange,
+      service: node.name,
+    });
   }
   const callers = [...new Set(graph.edges.filter((e) => e.target === node.id).map((e) => nameOf(graph, e.source)))];
   return clientSpansUrl(callers, ctx);

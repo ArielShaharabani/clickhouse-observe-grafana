@@ -23,8 +23,17 @@ export function DependencyNode({ data, selected }: NodeProps<MapFlowNode>) {
   const outline = selected ? styles.selected : data.matched ? styles.matched : data.focused ? styles.focused : '';
   const icon = <Icon name={dependencyIcon(node)} size={ICON_SIZE} />;
   return (
-    <div className={styles.wrap} data-testid="apm-map-node" data-kind={node.kind} aria-label={`Dependency ${node.name}`}>
-      <Handle type="target" position={sides.target === 'top' ? Position.Top : Position.Left} className={styles.handle} />
+    <div
+      className={styles.wrap}
+      data-testid="apm-map-node"
+      data-kind={node.kind}
+      aria-label={`Dependency ${node.name}`}
+    >
+      <Handle
+        type="target"
+        position={sides.target === 'top' ? Position.Top : Position.Left}
+        className={styles.handle}
+      />
       <div style={{ height: DEPENDENCY_SIZE, display: 'flex', alignItems: 'center' }}>
         <div
           className={cx(styles.shape, diamond ? styles.diamond : styles.square, outline)}
@@ -36,7 +45,11 @@ export function DependencyNode({ data, selected }: NodeProps<MapFlowNode>) {
       <div className={styles.label} title={node.name}>
         {node.name}
       </div>
-      <Handle type="source" position={sides.source === 'bottom' ? Position.Bottom : Position.Right} className={styles.handle} />
+      <Handle
+        type="source"
+        position={sides.source === 'bottom' ? Position.Bottom : Position.Right}
+        className={styles.handle}
+      />
     </div>
   );
 }

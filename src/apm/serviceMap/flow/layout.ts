@@ -3,8 +3,8 @@ import dagre from '@dagrejs/dagre';
 import { MapDirection, MapFlowEdge, MapFlowNode } from './model';
 import { nodeSize } from './style';
 
-export const NODE_SEP = 80;
-export const RANK_SEP = 120;
+export const NODE_SEP = 28;
+export const RANK_SEP = 140;
 /** The name label sits under the node: the layout box leaves room for it. */
 export const LABEL_WIDTH = 120;
 export const LABEL_HEIGHT = 28;
@@ -27,7 +27,13 @@ export function layoutMap(nodes: MapFlowNode[], edges: MapFlowEdge[], direction:
     const p = g.node(n.id);
     const box = boxes.get(n.id)!;
     // dagre positions centres; React Flow positions the top-left corner.
-    return { ...n, position: { x: p.x - box.width / 2, y: p.y - box.height / 2 } };
+    // initialWidth/Height let the minimap draw the node (a controlled node has no measured size in the store).
+    return {
+      ...n,
+      position: { x: p.x - box.width / 2, y: p.y - box.height / 2 },
+      initialWidth: box.width,
+      initialHeight: box.height,
+    };
   });
 }
 

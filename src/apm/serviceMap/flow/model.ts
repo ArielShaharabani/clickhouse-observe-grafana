@@ -21,6 +21,8 @@ export interface MapScale {
   /** Largest calls value of any node / edge on the map (size and thickness are relative to it). */
   maxNodeCalls: number;
   maxEdgeCalls: number;
+  /** One trace in this many was counted (1 = all): the popovers mark values with ~ above 1. */
+  sampleEvery?: number;
 }
 
 export type MapNodeData = {

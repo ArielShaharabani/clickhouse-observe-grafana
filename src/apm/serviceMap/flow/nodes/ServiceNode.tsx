@@ -20,17 +20,30 @@ export function ServiceNode({ data, selected }: NodeProps<MapFlowNode>) {
   const outline = selected ? styles.selected : data.matched ? styles.matched : data.focused ? styles.focused : '';
   return (
     <div className={styles.wrap} data-testid="apm-map-node" data-kind="service" aria-label={`Service ${node.name}`}>
-      <Handle type="target" position={sides.target === 'top' ? Position.Top : Position.Left} className={styles.handle} />
+      <Handle
+        type="target"
+        position={sides.target === 'top' ? Position.Top : Position.Left}
+        className={styles.handle}
+      />
       <div
         className={cx(styles.shape, styles.round, outline)}
-        style={{ width: size, height: size, border: `${RING_WIDTH}px solid ${ring}`, fontSize: size * BADGE_FONT_RATIO }}
+        style={{
+          width: size,
+          height: size,
+          border: `${RING_WIDTH}px solid ${ring}`,
+          fontSize: size * BADGE_FONT_RATIO,
+        }}
       >
         {serviceBadge(node)}
       </div>
       <div className={styles.label} title={node.name}>
         {node.name}
       </div>
-      <Handle type="source" position={sides.source === 'bottom' ? Position.Bottom : Position.Right} className={styles.handle} />
+      <Handle
+        type="source"
+        position={sides.source === 'bottom' ? Position.Bottom : Position.Right}
+        className={styles.handle}
+      />
     </div>
   );
 }
