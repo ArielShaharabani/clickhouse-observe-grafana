@@ -10,6 +10,11 @@ import { firstResourceAttr } from './raw';
 
 /** Browser (RUM) spans are not dependencies of a backend service (DC-DEP-01). */
 export const RUM_SDK_LANGUAGE = 'webjs';
+/**
+ * Browser services are looked up in the first and last this-many minutes of the range only:
+ * reading `ResourceAttributes` on every exit span cost ~8 s of a 9 s scan on 24 h (lab).
+ */
+export const RUM_PROBE_MINUTES = 30;
 /** How far past the range a callee's SERVER span is looked up (clock skew and queueing). */
 export const CHILD_LOOKAHEAD_MINUTES = 5;
 /** Exit spans per destination checked for a child SERVER span (service or backend). */
@@ -101,7 +106,7 @@ function exitSelect(input: ExitSpanInput, recentOnly: boolean): string {
       ? `Timestamp >= greatest($__fromTime, $__toTime - INTERVAL ${CLASSIFICATION_MINUTES} MINUTE) AND Timestamp <= $__toTime`
       : 'Timestamp >= $__fromTime AND Timestamp <= $__toTime',
     `SpanKind IN (${quoteString(RAW_KIND.client)}, ${quoteString(RAW_KIND.producer)})`,
-    `${firstResourceAttr(RES_ATTR.language)} != ${quoteString(RUM_SDK_LANGUAGE)}`,
+    `ServiceName NOT IN (${rumServicesSql(table)})`,
     "dep != ''",
     ...input.conditions,
     ...(input.extra ?? []),
@@ -136,6 +141,15 @@ function withCallee(input: ExitSpanInput, exit: string): string {
   ) AS c ON c.ParentSpanId = s.spanId
   GROUP BY s.dep`;
   return `SELECT e.*, k.callee AS callee FROM (${exit}) AS e LEFT JOIN (${callee}) AS k ON k.dep = e.dep`;
+}
+
+/** Services whose SDK is the browser one, probed at both ends of the range (ordering-key time slices). */
+function rumServicesSql(table: string): string {
+  const probe = `INTERVAL ${RUM_PROBE_MINUTES} MINUTE`;
+  return `SELECT DISTINCT ServiceName FROM ${table}
+      WHERE ((Timestamp >= greatest($__fromTime, $__toTime - ${probe}) AND Timestamp <= $__toTime)
+          OR (Timestamp >= $__fromTime AND Timestamp < least($__toTime, $__fromTime + ${probe})))
+        AND ${firstResourceAttr(RES_ATTR.language)} = ${quoteString(RUM_SDK_LANGUAGE)}`;
 }
 
 function tableOf(input: ExitSpanInput): string {

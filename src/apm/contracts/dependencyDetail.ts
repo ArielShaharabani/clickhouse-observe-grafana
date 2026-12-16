@@ -7,9 +7,8 @@
  * All raw exit spans: the spanmetrics and the service graph carry no destination per operation.
  */
 import { quoteIdentifier, quoteString } from '../../sql/queryBuilder';
-import { RAW_KIND, RES_ATTR } from '../constants';
+import { RAW_KIND } from '../constants';
 import { MAX_OPERATIONS, MAX_SAMPLES, destinationIn, exitSpansSql } from '../sql/dependency';
-import { firstResourceAttr } from '../sql/raw';
 import { dependencyStats, DependencyRow, withImpact } from './dependencies';
 import { toMillis } from './rows';
 import { ContractQuery, Row } from './useContract';
@@ -84,7 +83,7 @@ export function upstreamServicesQuery(input: DependencyScope & { rangeSeconds: n
   const exit = exitSpansSql({
     ...input,
     extra: [destination(input.name)],
-    columns: [`${firstResourceAttr(RES_ATTR.language)} AS lang`],
+    columns: [NO_LANGUAGE],
   });
   return {
     id: 'DC-DEP-08',
@@ -103,7 +102,7 @@ export function operationsQuery(input: DependencyScope & { rangeSeconds: number 
   const exit = exitSpansSql({
     ...input,
     extra: [destination(input.name)],
-    columns: ['SpanName AS spanName', `${firstResourceAttr(RES_ATTR.language)} AS lang`],
+    columns: ['SpanName AS spanName', NO_LANGUAGE],
   });
   return {
     id: 'DC-DEP-09',
@@ -227,6 +226,9 @@ function percentileOf(buckets: DistributionBucket[], total: number, q: number): 
   }
   return buckets[buckets.length - 1].toMs;
 }
+
+/** The detail tables show no language: reading `ResourceAttributes` per exit span cost seconds on 24 h. */
+const NO_LANGUAGE = "'' AS lang";
 
 const SELECT_GROUPS = (key: string) => `SELECT ${key} AS name, toInt64(count()) AS calls, toInt64(sum(failed)) AS failures,
     sum(us) AS sumUs, any(lang) AS lang`;

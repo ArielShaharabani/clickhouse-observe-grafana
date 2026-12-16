@@ -29,7 +29,9 @@ describe('dependency inventory (DC-DEP-02)', () => {
   it('reads raw client and producer spans, leaves out browser spans and instrumented callees', () => {
     expect(q.source).toBe('raw');
     expect(q.sql).toContain("SpanKind IN ('Client', 'Producer')");
-    expect(q.sql).toContain("!= 'webjs'");
+    // Browser services are found from a probe at both ends of the range, not per exit span.
+    expect(q.sql).toContain('ServiceName NOT IN (SELECT DISTINCT ServiceName');
+    expect(q.sql).toContain("ResourceAttributes['telemetry.sdk.language'] = 'webjs'");
     expect(q.sql).toContain("HAVING countIf(callee != '') = 0");
   });
   it('applies the search conditions to the exit spans', () => {
