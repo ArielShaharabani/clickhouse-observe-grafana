@@ -70,6 +70,7 @@ export function TracePage() {
           selectedSpanId={selected}
           onSelectSpan={(id) => search.setApm({ [APM_URL.spanId]: id, ...(id ? {} : { [APM_URL.flyoutTab]: undefined }) })}
           focusSpanId={selected}
+          scrollToFocus
           onEmpty={setMissing}
         />
       )}

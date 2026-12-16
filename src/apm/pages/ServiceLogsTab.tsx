@@ -32,9 +32,11 @@ import {
 import { useContract } from '../contracts/useContract';
 import { bucketSeconds, CHART_BUCKETS, rangeSecondsOf } from '../sql/buckets';
 import { useLogsScope } from '../state/useLogsScope';
+import { srOnly } from '../../components/a11y/dialog';
 
 type LogsMode = 'events' | 'patterns';
 
+const MODE_SELECT_ID = 'apm-logs-mode';
 const MODES: Array<{ value: LogsMode; label: string }> = [
   { value: 'events', label: 'Log events' },
   { value: 'patterns', label: 'Log patterns' },
@@ -53,7 +55,9 @@ export function ServiceLogsTab({ service }: { service: string }) {
   const onFilter = (pattern: string, exclude: boolean) =>
     setPatternFilters((cur) => [...cur.filter((f) => f.pattern !== pattern), { pattern, exclude }]);
   const view = logs.view;
-  const conditions = view ? [...logs.conditions, ...patternFilters.map((f) => patternCondition(view, f.pattern, f.exclude))] : logs.conditions;
+  const conditions = view
+    ? [...logs.conditions, ...patternFilters.map((f) => patternCondition(view, f.pattern, f.exclude))]
+    : logs.conditions;
   const scope: LogsScope | null = view ? { view, conditions, service, roles: logs.roles } : null;
   const uid = logs.view?.datasourceUid ?? config.datasourceUid;
 
@@ -76,8 +80,8 @@ export function ServiceLogsTab({ service }: { service: string }) {
   if (!view) {
     return (
       <Alert severity="info" title="No logs data view">
-        APM shows logs from a data view on the collector&apos;s logs table. Pick one under Configuration &gt; APM, or add a
-        logs pipeline to the collector.
+        APM shows logs from a data view on the collector&apos;s logs table. Pick one under Configuration &gt; APM, or
+        add a logs pipeline to the collector.
       </Alert>
     );
   }
@@ -86,8 +90,12 @@ export function ServiceLogsTab({ service }: { service: string }) {
   return (
     <div className={styles.page} data-testid="apm-service-logs">
       <div className={styles.toolbar}>
+        {/* Combobox takes no aria-label (dropped silently): a hidden label names it. */}
+        <label htmlFor={MODE_SELECT_ID} className={srOnly}>
+          Logs mode
+        </label>
         <Combobox
-          aria-label="Logs mode"
+          id={MODE_SELECT_ID}
           width={20}
           value={mode}
           options={MODES}
@@ -116,7 +124,13 @@ export function ServiceLogsTab({ service }: { service: string }) {
       {mode === 'events' ? (
         <EventsView events={events.data} loading={events.loading} service={service} />
       ) : (
-        <PatternsTable patterns={patterns.data} loading={patterns.loading || volume.loading} sampled={sampled} onFilter={onFilter} onDetails={setDetail} />
+        <PatternsTable
+          patterns={patterns.data}
+          loading={patterns.loading || volume.loading}
+          sampled={sampled}
+          onFilter={onFilter}
+          onDetails={setDetail}
+        />
       )}
       {detail && scope && (
         <PatternFlyout
@@ -130,7 +144,15 @@ export function ServiceLogsTab({ service }: { service: string }) {
   );
 }
 
-function EventsView({ events, loading, service }: { events?: Parameters<typeof LogsPanel>[0]['events']; loading: boolean; service: string }) {
+function EventsView({
+  events,
+  loading,
+  service,
+}: {
+  events?: Parameters<typeof LogsPanel>[0]['events'];
+  loading: boolean;
+  service: string;
+}) {
   const styles = useStyles2(getStyles);
   const { search } = useApm();
   if (events && events.length === 0) {
@@ -163,13 +185,24 @@ function ScopeNotes({ searchError, droppedPills }: { searchError: string | null;
 }
 
 /** Discover on the logs view with the service pill plus the search and the pills that fit logs. */
-export function discoverLogsUrl(view: DataView, service: string, search: ReturnType<typeof useApm>['search'], bodyContains?: string): string {
+export function discoverLogsUrl(
+  view: DataView,
+  service: string,
+  search: ReturnType<typeof useApm>['search'],
+  bodyContains?: string
+): string {
   const filters = [
     ...search.filters.filter((f) => sharedWithLogs(f.field, view)),
     makeFilter(view.columns.serviceName, service, '='),
     ...(bodyContains ? [makeFilter(view.columns.body, bodyContains, 'contains')] : []),
   ];
-  return buildAppPageUrl('logs', { search: search.search, filters, timeRange: search.timeRange, viewId: view.id, columns: [] });
+  return buildAppPageUrl('logs', {
+    search: search.search,
+    filters,
+    timeRange: search.timeRange,
+    viewId: view.id,
+    columns: [],
+  });
 }
 
 const getStyles = (theme: GrafanaTheme2) => ({

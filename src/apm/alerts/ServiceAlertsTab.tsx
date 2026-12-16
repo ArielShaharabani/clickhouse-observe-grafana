@@ -39,7 +39,9 @@ export function ServiceAlertsTab({ service }: { service: string }) {
       alerts.rules.filter(
         (r) =>
           r.params.service === service &&
-          (search.environment === ENVIRONMENT_ALL || r.params.environment === search.environment || r.params.environment === ENVIRONMENT_ALL)
+          (search.environment === ENVIRONMENT_ALL ||
+            r.params.environment === search.environment ||
+            r.params.environment === ENVIRONMENT_ALL)
       ),
     [alerts.rules, service, search.environment]
   );
@@ -52,7 +54,9 @@ export function ServiceAlertsTab({ service }: { service: string }) {
     }
     return out;
   }, [rules, alerts.states]);
-  const shown = instances.filter(({ alert }) => (status === 'all' ? true : status === 'active' ? isActive(alert.state) : !isActive(alert.state)));
+  const shown = instances.filter(({ alert }) =>
+    status === 'all' ? true : status === 'active' ? isActive(alert.state) : !isActive(alert.state)
+  );
 
   return (
     <div className={styles.page} data-testid="apm-alerts-tab">
@@ -86,7 +90,9 @@ export function ServiceAlertsTab({ service }: { service: string }) {
       ) : (
         <InteractiveTable
           data-testid="apm-alerts-table"
-          getRowId={(r: { rule: ApmRule; alert: ApmAlertInstance }) => `${r.rule.uid}/${JSON.stringify(r.alert.labels)}`}
+          getRowId={(r: { rule: ApmRule; alert: ApmAlertInstance }) =>
+            `${r.rule.uid}/${JSON.stringify(r.alert.labels)}`
+          }
           data={shown}
           columns={[
             { id: 'status', header: 'Status', cell: ({ row }) => <StateBadge state={row.original.alert.state} /> },
@@ -110,42 +116,48 @@ export function ServiceAlertsTab({ service }: { service: string }) {
       {alerts.loading && rules.length === 0 ? null : rules.length === 0 ? (
         <div className={styles.empty}>No alert rules for this service yet. Use the Alerts menu to create one.</div>
       ) : (
-        <InteractiveTable
-          data-testid="apm-rules-table"
-          getRowId={(r: ApmRule) => r.uid}
-          data={rules}
-          columns={[
-            { id: 'name', header: 'Name', cell: ({ row }) => row.original.title },
-            { id: 'type', header: 'Type', cell: ({ row }) => KIND_LABEL[row.original.params.kind] },
-            {
-              id: 'cond',
-              header: 'Condition',
-              cell: ({ row }) =>
-                `> ${row.original.params.threshold} ${KIND_UNIT[row.original.params.kind]} / ${row.original.params.windowSize}${row.original.params.windowUnit}`,
-            },
-            { id: 'every', header: 'Interval', cell: ({ row }) => `${row.original.params.intervalMinutes} m` },
-            {
-              id: 'state',
-              header: 'State',
-              cell: ({ row }) => <RuleState rule={row.original} state={alerts.states.get(row.original.uid)} />,
-            },
-            {
-              id: 'actions',
-              header: '',
-              cell: ({ row }) => (
-                <Stack gap={0.5}>
-                  <IconButton name="pen" tooltip="Edit rule" onClick={() => setEditing(row.original)} />
-                  <IconButton
-                    name={row.original.paused ? 'play' : 'pause'}
-                    tooltip={row.original.paused ? 'Resume rule' : 'Pause rule'}
-                    onClick={() => setRulePaused(row.original.uid, !row.original.paused).then(alerts.reload)}
-                  />
-                  <IconButton name="trash-alt" tooltip="Delete rule" onClick={() => deleteApmRule(row.original.uid).then(alerts.reload)} />
-                </Stack>
-              ),
-            },
-          ]}
-        />
+        // InteractiveTable does not forward data-testid.
+        <div data-testid="apm-rules-table">
+          <InteractiveTable
+            getRowId={(r: ApmRule) => r.uid}
+            data={rules}
+            columns={[
+              { id: 'name', header: 'Name', cell: ({ row }) => row.original.title },
+              { id: 'type', header: 'Type', cell: ({ row }) => KIND_LABEL[row.original.params.kind] },
+              {
+                id: 'cond',
+                header: 'Condition',
+                cell: ({ row }) =>
+                  `> ${row.original.params.threshold} ${KIND_UNIT[row.original.params.kind]} / ${row.original.params.windowSize}${row.original.params.windowUnit}`,
+              },
+              { id: 'every', header: 'Interval', cell: ({ row }) => `${row.original.params.intervalMinutes} m` },
+              {
+                id: 'state',
+                header: 'State',
+                cell: ({ row }) => <RuleState rule={row.original} state={alerts.states.get(row.original.uid)} />,
+              },
+              {
+                id: 'actions',
+                header: '',
+                cell: ({ row }) => (
+                  <Stack gap={0.5}>
+                    <IconButton name="pen" tooltip="Edit rule" onClick={() => setEditing(row.original)} />
+                    <IconButton
+                      name={row.original.paused ? 'play' : 'pause'}
+                      tooltip={row.original.paused ? 'Resume rule' : 'Pause rule'}
+                      onClick={() => setRulePaused(row.original.uid, !row.original.paused).then(alerts.reload)}
+                    />
+                    <IconButton
+                      name="trash-alt"
+                      tooltip="Delete rule"
+                      onClick={() => deleteApmRule(row.original.uid).then(alerts.reload)}
+                    />
+                  </Stack>
+                ),
+              },
+            ]}
+          />
+        </div>
       )}
       {editing && (
         <RuleFlyout
@@ -182,7 +194,12 @@ function RuleState({ rule, state }: { rule: ApmRule; state: ApmRuleState | undef
 
 function StateBadge({ state }: { state: string }) {
   const color: BadgeColor = state === FIRING || state === 'alerting' ? 'red' : state === PENDING ? 'orange' : 'green';
-  const text = state === 'alerting' ? 'Firing' : state === 'inactive' || state === 'normal' ? 'OK' : state.charAt(0).toUpperCase() + state.slice(1);
+  const text =
+    state === 'alerting'
+      ? 'Firing'
+      : state === 'inactive' || state === 'normal'
+        ? 'OK'
+        : state.charAt(0).toUpperCase() + state.slice(1);
   return <Badge text={text} color={color} />;
 }
 

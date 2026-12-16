@@ -31,8 +31,13 @@ export interface TraceWaterfallProps {
   traceId: string;
   /** Range the trace is looked up in (widened by the waterfall itself as the contract says). */
   timeRange: TimeRange;
-  /** The span the host is about (the sample's transaction): highlighted and scrolled into view. */
+  /** The span the host is about (the sample's transaction): highlighted and its ancestors open. */
   focusSpanId?: string;
+  /**
+   * Scroll the focused span into view (the full trace page opened on a span). Off for waterfalls
+   * embedded in a page (transaction, operation): the page would jump past its charts on load.
+   */
+  scrollToFocus?: boolean;
   /** Selected row (flyout open); controlled by the host so it can live in the URL (APM_URL.spanId). */
   selectedSpanId?: string;
   onSelectSpan?: (spanId: string | undefined) => void;
@@ -49,7 +54,16 @@ const AXIS_TICKS = [0, 0.25, 0.5, 0.75, 1];
 const PARTIAL_MESSAGE = 'The trace document is incomplete and not all spans have arrived yet. Try refreshing the page or adjusting the time range.';
 const MISSING_ENTRY_MESSAGE = 'The selected transaction is missing from this waterfall. A different transaction from the same trace is shown instead.';
 
-export function TraceWaterfall({ traceId, timeRange, focusSpanId, selectedSpanId, onSelectSpan, maxHeight, onEmpty }: TraceWaterfallProps) {
+export function TraceWaterfall({
+  traceId,
+  timeRange,
+  focusSpanId,
+  scrollToFocus,
+  selectedSpanId,
+  onSelectSpan,
+  maxHeight,
+  onEmpty,
+}: TraceWaterfallProps) {
   const styles = useStyles2(getStyles);
   const theme = useTheme2();
   const { config, database, search, refreshNonce, setLoading } = useApm();
@@ -83,8 +97,10 @@ export function TraceWaterfall({ traceId, timeRange, focusSpanId, selectedSpanId
 
   const focusRef = useRef<HTMLDivElement | null>(null);
   useEffect(() => {
-    focusRef.current?.scrollIntoView?.({ block: 'center' });
-  }, [waterfall.rows, focusSpanId]);
+    if (scrollToFocus) {
+      focusRef.current?.scrollIntoView?.({ block: 'center' });
+    }
+  }, [waterfall.rows, focusSpanId, scrollToFocus]);
 
   const visible = useMemo(() => visibleRows(waterfall.rows, collapsed), [waterfall.rows, collapsed]);
   const selected = waterfall.rows.find((r) => r.id === selectedId);
