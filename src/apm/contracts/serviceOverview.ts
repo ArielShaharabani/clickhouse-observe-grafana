@@ -23,6 +23,8 @@ export interface OverviewInput {
   service: string;
   transactionType: string;
   conditions: string[];
+  /** Restrict to one transaction group (span name); the transaction detail page's charts. */
+  transactionName?: string;
   bucketSeconds: number;
   /** True when `rootProbeQuery` found root spans spanmetrics cannot see. */
   hasNonSmRoots: boolean;
@@ -242,20 +244,22 @@ function toGroups(rows: Row[], source: SpanSource, minutes: number): Transaction
   });
 }
 
-function smScope(input: Pick<OverviewInput, 'service' | 'transactionType' | 'conditions'>): string[] {
+function smScope(input: Pick<OverviewInput, 'service' | 'transactionType' | 'conditions' | 'transactionName'>): string[] {
   return [
     `ServiceName = ${quoteString(input.service)}`,
     `Attributes[${quoteString(SM_ATTR.spanKind)}] = ${quoteString(SM_TYPE_KIND[input.transactionType])}`,
+    ...(input.transactionName === undefined ? [] : [`Attributes[${quoteString(SM_ATTR.spanName)}] = ${quoteString(input.transactionName)}`]),
     ...input.conditions,
   ];
 }
 
-function rawScope(input: Pick<OverviewInput, 'service' | 'transactionType' | 'conditions'>): string[] {
+function rawScope(input: Pick<OverviewInput, 'service' | 'transactionType' | 'conditions' | 'transactionName'>): string[] {
   return [
     `ServiceName = ${quoteString(input.service)}`,
     'Timestamp >= $__fromTime AND Timestamp <= $__toTime',
     RAW_TRANSACTION,
     `${RAW_TRANSACTION_TYPE} = ${quoteString(input.transactionType)}`,
+    ...(input.transactionName === undefined ? [] : [`SpanName = ${quoteString(input.transactionName)}`]),
     ...input.conditions,
   ];
 }
