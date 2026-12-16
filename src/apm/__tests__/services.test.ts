@@ -1,7 +1,7 @@
 import { dateTime } from '@grafana/data';
 import { formatDuration, formatRate, formatThroughput, NOT_AVAILABLE } from '../format';
 import { bucketSeconds, rangeSecondsOf } from '../sql/buckets';
-import { serviceInventoryQuery } from '../contracts/inventory';
+import { pickDefaultType, pickMainTypes, serviceInventoryQuery, serviceSparklinesQuery } from '../contracts/inventory';
 import {
   overviewSource,
   serviceTimeseriesQuery,
@@ -62,6 +62,45 @@ describe('service inventory (DC-INV-01)', () => {
     expect(filtered.source).toBe('raw');
     expect(filtered.sql).toContain("SpanName = 'GET'");
   });
+  it('corrects spanmetrics requests for untyped server spans, in the table and the sparklines', () => {
+    const sql = serviceInventoryQuery({ ...base, rangeSeconds: 3600 }).sql;
+    expect(sql).toContain('arrayJoin([1, -1]) AS sign');
+    expect(sql).toContain("SpanKind = 'Server'");
+    const spark = serviceSparklinesQuery({ ...base, rangeSeconds: 3600, bucketSeconds: 60, services: ['flagd'] });
+    expect(spark.sql).toContain('arrayJoin([1, -1]) AS sign');
+  });
+});
+
+describe('default transaction type (D2)', () => {
+  const g = (service: string, type: string, calls: number, failures = 0) => ({
+    service,
+    type,
+    calls,
+    failures,
+    sumMs: calls,
+    language: '',
+    environments: [],
+  });
+  it('picks by volume: fraud-detection is messaging, not its 5 failed requests', () => {
+    const [row] = pickMainTypes([g('fraud-detection', 'request', 5, 5), g('fraud-detection', 'messaging', 3715)]);
+    expect(row.type).toBe('messaging');
+    expect(row.failures).toBe(0);
+  });
+  it('flagd: numbers are the chosen type only, untyped servers move to unknown', () => {
+    // spanmetrics request = 35167 servers; correction removes the 16971 untyped ones.
+    const [row] = pickMainTypes([g('flagd', 'request', 35167), g('flagd', 'unknown', 16971), g('flagd', 'request', -16971)]);
+    expect(row.type).toBe('request');
+    expect(row.calls).toBe(18196);
+  });
+  it('drops types a correction emptied', () => {
+    const [row] = pickMainTypes([g('a', 'request', 100), g('a', 'request', -100), g('a', 'unknown', 100)]);
+    expect(row.type).toBe('unknown');
+  });
+  it('breaks ties by the preferred order, then name', () => {
+    expect(pickDefaultType([{ type: 'unknown', calls: 4 }, { type: 'messaging', calls: 4 }, { type: 'request', calls: 4 }])).toBe('request');
+    expect(pickDefaultType([{ type: 'unknown', calls: 4 }, { type: 'messaging', calls: 4 }])).toBe('messaging');
+    expect(pickDefaultType([])).toBeUndefined();
+  });
 });
 
 describe('service overview source', () => {
@@ -83,7 +122,17 @@ describe('transaction types (DC-OVR-13)', () => {
   it('orders types by count and drops empty ones', () => {
     const q = transactionTypesQuery(base);
     expect(q.sql).toContain("ServiceName = 'checkout'");
+    expect(q.sql).toContain('ORDER BY n DESC');
     expect(q.map([{ ttype: 'request', n: 9 }, { ttype: '', n: 3 }, { ttype: 'messaging', n: 1 }])).toEqual(['request', 'messaging']);
+  });
+  it('puts the type with most transactions first, ties to request', () => {
+    const q = transactionTypesQuery(base);
+    expect(q.map([{ ttype: 'unknown', n: 5 }, { ttype: 'messaging', n: 5 }, { ttype: 'request', n: 5 }, { ttype: 'page-load', n: 7 }])).toEqual([
+      'page-load',
+      'request',
+      'messaging',
+      'unknown',
+    ]);
   });
 });
 
