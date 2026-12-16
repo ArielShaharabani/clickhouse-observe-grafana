@@ -12,6 +12,10 @@ import { firstResourceAttr } from './raw';
 export const RUM_SDK_LANGUAGE = 'webjs';
 /** How far past the range a callee's SERVER span is looked up (clock skew and queueing). */
 export const CHILD_LOOKAHEAD_MINUTES = 5;
+/** Exit spans per destination checked for a child SERVER span (service or backend). */
+export const CLASSIFICATION_SAMPLE = 50;
+/** The sample comes from the last this-many minutes of the range. */
+export const CLASSIFICATION_MINUTES = 30;
 /** Span names per dependency page cap (DC-DEP-09 MAX_NUM_OPERATIONS). */
 export const MAX_OPERATIONS = 500;
 /** Samples listed on the operation page (DC-DEP-10 MAX_NUM_SPANS, lowered: the list is not paged server side). */
@@ -75,30 +79,54 @@ export const DESTINATION_SUBTYPE = `multiIf(
  * failed (0 / 1), and optionally callee plus the requested raw columns.
  */
 export function exitSpansSql(input: ExitSpanInput): string {
-  const table = `${quoteIdentifier(input.database)}.${quoteIdentifier(input.tracesTable)}`;
-  const lookahead = `$__toTime + INTERVAL ${CHILD_LOOKAHEAD_MINUTES} MINUTE`;
+  const exit = exitSelect(input, false);
+  return input.withCallee ? withCallee(input, exit) : exit;
+}
+
+function exitSelect(input: ExitSpanInput, recentOnly: boolean): string {
+  const table = tableOf(input);
   const where = [
-    'Timestamp >= $__fromTime AND Timestamp <= $__toTime',
+    recentOnly
+      ? `Timestamp >= greatest($__fromTime, $__toTime - INTERVAL ${CLASSIFICATION_MINUTES} MINUTE) AND Timestamp <= $__toTime`
+      : 'Timestamp >= $__fromTime AND Timestamp <= $__toTime',
     `SpanKind IN (${quoteString(RAW_KIND.client)}, ${quoteString(RAW_KIND.producer)})`,
     `${firstResourceAttr(RES_ATTR.language)} != ${quoteString(RUM_SDK_LANGUAGE)}`,
-    'dep != \'\'',
+    "dep != ''",
     ...input.conditions,
     ...(input.extra ?? []),
   ];
   const extra = (input.columns ?? []).map((c) => `, ${c}`).join('');
-  const exit = `SELECT ServiceName AS service, SpanId AS spanId, ${DESTINATION} AS dep,
+  return `SELECT ServiceName AS service, SpanId AS spanId, ${DESTINATION} AS dep,
     ${DESTINATION_TYPE} AS dtype, ${DESTINATION_SUBTYPE} AS dsub,
     Duration / 1000 AS us, toUInt8(StatusCode = ${quoteString(RAW_STATUS_ERROR)}) AS failed${extra}
   FROM ${table}
   WHERE ${where.join('\n    AND ')}`;
-  if (!input.withCallee) {
-    return exit;
-  }
+}
+
+/**
+ * Adds `callee` (the service behind the destination, '' for a backend) to every exit span.
+ * Classification samples a few of the latest exit spans per destination (Kibana samples too):
+ * joining every server span of an 8 h range took 12 s on the lab, and re-scanning the exit spans
+ * for the sample 4 s each time.
+ */
+function withCallee(input: ExitSpanInput, exit: string): string {
+  const table = tableOf(input);
+  const lookahead = `$__toTime + INTERVAL ${CHILD_LOOKAHEAD_MINUTES} MINUTE`;
   const consumers = `${quoteString(RAW_KIND.server)}, ${quoteString(RAW_KIND.consumer)}`;
-  const child = `SELECT ParentSpanId, any(ServiceName) AS callee
-  FROM ${table}
-  WHERE SpanKind IN (${consumers}) AND ParentSpanId != ''
-    AND Timestamp >= $__fromTime AND Timestamp <= ${lookahead}
-  GROUP BY ParentSpanId`;
-  return `SELECT e.*, c.callee AS callee FROM (${exit}) AS e LEFT JOIN (${child}) AS c ON c.ParentSpanId = e.spanId`;
+  const sample = `SELECT dep, spanId FROM (${exitSelect(input, true)}) LIMIT ${CLASSIFICATION_SAMPLE} BY dep`;
+  const callee = `SELECT s.dep AS dep, any(c.callee) AS callee
+  FROM (${sample}) AS s
+  INNER JOIN (
+    SELECT ParentSpanId, any(ServiceName) AS callee
+    FROM ${table}
+    WHERE SpanKind IN (${consumers}) AND ParentSpanId IN (SELECT spanId FROM (${sample}))
+      AND Timestamp >= greatest($__fromTime, $__toTime - INTERVAL ${CLASSIFICATION_MINUTES} MINUTE) AND Timestamp <= ${lookahead}
+    GROUP BY ParentSpanId
+  ) AS c ON c.ParentSpanId = s.spanId
+  GROUP BY s.dep`;
+  return `SELECT e.*, k.callee AS callee FROM (${exit}) AS e LEFT JOIN (${callee}) AS k ON k.dep = e.dep`;
+}
+
+function tableOf(input: ExitSpanInput): string {
+  return `${quoteIdentifier(input.database)}.${quoteIdentifier(input.tracesTable)}`;
 }
