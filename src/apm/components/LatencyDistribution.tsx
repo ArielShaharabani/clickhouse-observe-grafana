@@ -28,6 +28,12 @@ const HEIGHT = 200;
 const MARGIN = { left: 44, right: 10, top: 14, bottom: 26 };
 const MIN_DRAG_PX = 3;
 const X_TICKS = 6;
+const P95_LABEL = '95p';
+const SAMPLE_LABEL = 'Current sample';
+/** Marker labels: gap from the line, second-row offset when two collide, approximate glyph width. */
+const LABEL_GAP = 3;
+const LABEL_ROW = 13;
+const LABEL_CHAR_PX = 6.5;
 const HELP = 'Distribution of the transactions of this group by latency. Both axes are logarithmic. Click and drag to pick the trace samples from a latency range.';
 
 export function LatencyDistribution({ data, loading, currentSampleMs, selection, onSelect }: Props) {
@@ -72,6 +78,8 @@ export function LatencyDistribution({ data, loading, currentSampleMs, selection,
   const yTicks = Array.from({ length: Math.round(Math.log10(top)) + 1 }, (_, i) => Math.pow(10, i));
   const xTicks = bins.length === 0 ? [] : Array.from({ length: X_TICKS }, (_, i) => Math.round((i / (X_TICKS - 1)) * (bins.length - 1)));
   const hovered = hover !== undefined ? bins[hover] : undefined;
+  const p95X = data ? xOf(positionOfMs(bins, data.p95Ms)) : undefined;
+  const sampleX = currentSampleMs !== undefined ? xOf(positionOfMs(bins, currentSampleMs)) : undefined;
 
   return (
     <div className={styles.panel} data-testid="apm-latency-distribution">
@@ -156,9 +164,9 @@ export function LatencyDistribution({ data, loading, currentSampleMs, selection,
                 opacity={0.12}
               />
             )}
-            {data && marker(xOf(positionOfMs(bins, data.p95Ms)), '95p', theme.colors.text.primary, styles.markerLabel, plotH)}
-            {currentSampleMs !== undefined &&
-              marker(xOf(positionOfMs(bins, currentSampleMs)), 'Current sample', theme.visualization.getColorByName('green'), styles.markerLabel, plotH)}
+            {p95X !== undefined && marker(p95X, P95_LABEL, theme.colors.text.primary, styles.markerLabel, plotH, 0)}
+            {sampleX !== undefined &&
+              marker(sampleX, SAMPLE_LABEL, theme.visualization.getColorByName('green'), styles.markerLabel, plotH, labelsCollide(p95X, sampleX) ? 1 : 0)}
           </svg>
         )}
         {hovered && (
@@ -178,16 +186,37 @@ export function LatencyDistribution({ data, loading, currentSampleMs, selection,
     </div>
   );
 
-  function marker(x: number, label: string, color: string, labelClass: string, plotHeight: number) {
+  function marker(x: number, label: string, color: string, labelClass: string, plotHeight: number, row: number) {
+    // A label that would run past the plot's right edge sits left of its line.
+    const flip = x + LABEL_GAP + labelWidth(label) > MARGIN.left + plotW;
     return (
       <g key={label}>
-        <line x1={x} x2={x} y1={MARGIN.top} y2={MARGIN.top + plotHeight} stroke={color} strokeWidth={1.5} strokeDasharray={label === '95p' ? '4 3' : undefined} />
-        <text x={x + 3} y={MARGIN.top + 10} className={labelClass} fill={color}>
+        <line x1={x} x2={x} y1={MARGIN.top} y2={MARGIN.top + plotHeight} stroke={color} strokeWidth={1.5} strokeDasharray={label === P95_LABEL ? '4 3' : undefined} />
+        <text
+          x={flip ? x - LABEL_GAP : x + LABEL_GAP}
+          y={MARGIN.top + 10 + row * LABEL_ROW}
+          textAnchor={flip ? 'end' : 'start'}
+          className={labelClass}
+          fill={color}
+        >
           {label}
         </text>
       </g>
     );
   }
+}
+
+/** Two marker labels overlap when their lines are closer than the wider label (plus a gap). */
+function labelsCollide(a: number | undefined, b: number | undefined): boolean {
+  if (a === undefined || b === undefined) {
+    return false;
+  }
+  return Math.abs(a - b) < Math.max(labelWidth(P95_LABEL), labelWidth(SAMPLE_LABEL)) + LABEL_GAP * 2;
+}
+
+/** Approximate rendered width of a marker label (small text). */
+function labelWidth(label: string): number {
+  return label.length * LABEL_CHAR_PX;
 }
 
 /** Width of an element, following resizes. */

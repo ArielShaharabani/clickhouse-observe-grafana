@@ -59,6 +59,7 @@ const NODE_TYPES = {
 const EDGE_TYPES = { [MAP_EDGE_TYPE]: MapEdge };
 const FIT_OPTIONS = { padding: FIT_PADDING, minZoom: FIT_MIN_ZOOM, duration: FIT_MS };
 type XY = { x: number; y: number };
+type Size = { width: number; height: number };
 const NO_POSITIONS: Record<string, XY> = {};
 
 export interface ServiceMapGraphProps {
@@ -190,6 +191,9 @@ function Canvas({ graph, focus, direction, sampleEvery, rangeSeconds, urlContext
   // Dragged positions hold until the drawing (data, layout, focus) changes or the user resets them.
   const [moved, setMoved] = useState<{ layout: unknown; pos: Record<string, XY> }>({ layout: base.nodes, pos: {} });
   const positions = moved.layout === base.nodes ? moved.pos : NO_POSITIONS;
+  // Measured node sizes: controlled nodes must carry them back, or React Flow forgets them on the next
+  // render (a drag rebuilds every node) and stops drawing edges, whose handles it can no longer place.
+  const [sizes, setSizes] = useState<Record<string, Size>>({});
   const matches = useMemo(() => findMatches(graph.nodes, findText), [graph.nodes, findText]);
   const active = matches.length === 0 ? -1 : Math.min(step, matches.length - 1);
   const popover = openPopover?.layout === base.nodes ? openPopover : undefined;
@@ -199,10 +203,11 @@ function Canvas({ graph, focus, direction, sampleEvery, rangeSeconds, urlContext
       base.nodes.map((n) => ({
         ...n,
         position: positions[n.id] ?? n.position,
+        measured: sizes[n.id],
         selected: popover?.kind === 'node' && popover.id === n.id,
         data: { ...n.data, matched: matchedIds.has(n.id) },
       })),
-    [base.nodes, positions, matchedIds, popover]
+    [base.nodes, positions, sizes, matchedIds, popover]
   );
   const edges = useMemo(
     () =>
@@ -215,6 +220,14 @@ function Canvas({ graph, focus, direction, sampleEvery, rangeSeconds, urlContext
   );
   const onNodesChange = useCallback(
     (changes: Array<NodeChange<MapFlowNode>>) => {
+      const measured = changes.flatMap((c) => (c.type === 'dimensions' && c.dimensions ? [{ id: c.id, size: c.dimensions }] : []));
+      if (measured.length > 0) {
+        setSizes((s) => {
+          const next = { ...s };
+          measured.forEach((m) => (next[m.id] = m.size));
+          return next;
+        });
+      }
       const drags = changes.flatMap((c) => (c.type === 'position' && c.position ? [{ id: c.id, to: c.position }] : []));
       if (drags.length > 0) {
         setMoved((m) => {

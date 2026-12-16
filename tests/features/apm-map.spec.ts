@@ -57,12 +57,18 @@ test('nodes can be dragged and Reset layout puts them back', async ({ page }) =>
   await page.getByTestId('apm-map-reset-layout').click();
   await page.waitForTimeout(500);
   const before = await node.boundingBox();
+  const edges = page.locator('.react-flow__edge');
+  const edgeCount = await edges.count();
+  expect(edgeCount).toBeGreaterThan(0);
   await page.mouse.move(before!.x + before!.width / 2, before!.y + before!.height / 2);
   await page.mouse.down();
   await page.mouse.move(before!.x + 150, before!.y + 120, { steps: 10 });
   await page.mouse.up();
   const moved = await node.boundingBox();
   expect(Math.abs(moved!.x - before!.x)).toBeGreaterThan(50);
+  // The edges stay drawn while and after a node moves (they vanished when node sizes were dropped).
+  await expect(edges).toHaveCount(edgeCount);
+  await expect(edges.first().locator('path').first()).toHaveAttribute('d', /\S/);
   await page.getByTestId('apm-map-reset-layout').click();
   // Back where it was (sub-pixel layout rounding allowed).
   await expect.poll(async () => Math.abs((await node.boundingBox())!.x - before!.x)).toBeLessThan(2);
