@@ -59,11 +59,29 @@ const CLAUSE_WORDS = CLAUSES.map((c) => c.split(' '));
 const SQL_START =
   /^\s*(\/\*[\s\S]*?\*\/\s*)?(select|insert|update|delete|with|create|alter|drop|begin|commit|rollback|merge|explain|call|set|show|truncate|replace)\b/i;
 
-const TOKEN_RE =
-  /(\s+)|(--[^\n]*|\/\*[\s\S]*?\*\/)|('(?:[^']|'')*'?)|("(?:[^"]|"")*"|`[^`]*`)|(\$\d+|\?|:\w+|%s)|(\d+(?:\.\d+)?(?:e[+-]?\d+)?\b)|([A-Za-z_][\w$.]*)|([\s\S])/iy;
+/** A canonical uuid, one literal (it would otherwise split into number and word tokens). */
+const UUID_SRC = '[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}';
 
-export function isSql(statement: string): boolean {
-  return SQL_START.test(statement);
+// Groups, in order: space, comment, string, quoted ident, uuid, parameter ($1 ? @name :name %s), number, word, other.
+// `:name` must start with a letter and not be a uuid, and not follow another `:` (a `::` cast).
+const TOKEN_RE = new RegExp(
+  [
+    String.raw`(\s+)`,
+    String.raw`(--[^\n]*|\/\*[\s\S]*?\*\/)`,
+    String.raw`('(?:[^']|'')*'?)`,
+    String.raw`("(?:[^"]|"")*"|\`[^\`]*\`)`,
+    `(${UUID_SRC})`,
+    String.raw`(\$\d+|\?|@\w+|(?<!:):(?!${UUID_SRC})[A-Za-z_]\w*|%s)`,
+    String.raw`(\d+(?:\.\d+)?(?:e[+-]?\d+)?\b)`,
+    String.raw`([A-Za-z_][\w$.]*)`,
+    String.raw`([\s\S])`,
+  ].join('|'),
+  'iy'
+);
+
+/** `command`: the span's system is a command protocol (redis ...), so the text is never SQL ("SET k v" is a redis command). */
+export function isSql(statement: string, command = false): boolean {
+  return !command && SQL_START.test(statement);
 }
 
 export function tokenize(input: string): Token[] {
@@ -71,12 +89,12 @@ export function tokenize(input: string): Token[] {
   const re = new RegExp(TOKEN_RE.source, 'iy');
   let m: RegExpExecArray | null;
   while (re.lastIndex < input.length && (m = re.exec(input))) {
-    const [text, space, comment, str, ident, param, num, word] = m;
+    const [text, space, comment, str, ident, uuid, param, num, word] = m;
     if (space) {
       tokens.push({ type: 'space', text });
     } else if (comment) {
       tokens.push({ type: 'comment', text });
-    } else if (str) {
+    } else if (str || uuid) {
       tokens.push({ type: 'string', text });
     } else if (ident) {
       tokens.push({ type: 'ident', text });
@@ -94,9 +112,9 @@ export function tokenize(input: string): Token[] {
 }
 
 /** Tokens to colour: SQL keeps its keywords, a command (redis ...) only its first word. */
-export function highlight(statement: string): Token[] {
+export function highlight(statement: string, command = false): Token[] {
   const tokens = tokenize(statement);
-  if (isSql(statement)) {
+  if (isSql(statement, command)) {
     return tokens;
   }
   const first = tokens.findIndex((t) => t.type === 'word' || t.type === 'keyword');
@@ -109,8 +127,8 @@ export function highlight(statement: string): Token[] {
 }
 
 /** Pretty print: clauses on their own line, AND/OR indented, list items per line, subqueries indented. */
-export function formatSql(statement: string): string {
-  if (!isSql(statement)) {
+export function formatSql(statement: string, command = false): string {
+  if (!isSql(statement, command)) {
     return statement.trim();
   }
   const tokens = tokenize(statement).filter((t) => t.type !== 'space');
@@ -191,8 +209,8 @@ function matchClause(tokens: Token[], at: number): { name: string; words: string
  * Display normal form of a statement ("normalised" toggle): literals become `?`, IN lists and VALUES
  * rows collapse, commands (redis ...) keep the command word and replace the arguments.
  */
-export function normalizeStatement(statement: string): string {
-  if (!isSql(statement)) {
+export function normalizeStatement(statement: string, command = false): string {
+  if (!isSql(statement, command)) {
     const words = statement.trim().split(/\s+/);
     return words.length > 1 ? `${words[0].toUpperCase()} ${PLACEHOLDER}` : (words[0] ?? '');
   }

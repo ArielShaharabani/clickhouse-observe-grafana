@@ -2,7 +2,7 @@
 import React from 'react';
 import { css } from '@emotion/css';
 import { GrafanaTheme2 } from '@grafana/data';
-import { CollapsableSection, useStyles2 } from '@grafana/ui';
+import { useStyles2 } from '@grafana/ui';
 import { Link, useLocation } from 'react-router-dom';
 import { prefixRoute } from '../../../utils/utils.routing';
 import { APM_ROUTE, APM_URL } from '../../constants';
@@ -22,24 +22,29 @@ export function SpanEvents({ detail, spanStartUs }: Props) {
     <div data-testid="apm-span-events" className={styles.wrap}>
       <div className={styles.heading}>Events ({detail.events.length})</div>
       {detail.events.length === 0 && <div className={styles.muted}>This span has no events.</div>}
-      {detail.events.map((e, i) => (
-        <CollapsableSection
-          key={`${e.name}-${i}`}
-          label={`${e.name}  +${formatDuration(Math.max(0, e.timestampUs - spanStartUs) / 1000)}`}
-          isOpen={e.name !== 'exception'}
-        >
-          <table className={styles.table}>
-            <tbody>
-              {e.attributes.map((p) => (
-                <tr key={p.key}>
-                  <th>{p.key}</th>
-                  <td>{p.value}</td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
-        </CollapsableSection>
-      ))}
+      {detail.events.map((e, i) => {
+        const label = `${e.name}  +${formatDuration(Math.max(0, e.timestampUs - spanStartUs) / 1000)}`;
+        // An event without attributes is one line; with attributes a compact fold (exceptions start closed).
+        return e.attributes.length === 0 ? (
+          <div key={`${e.name}-${i}`} className={styles.eventLine}>
+            {label}
+          </div>
+        ) : (
+          <details key={`${e.name}-${i}`} className={styles.event} open={e.name !== 'exception'}>
+            <summary className={styles.eventLine}>{label}</summary>
+            <table className={styles.table}>
+              <tbody>
+                {e.attributes.map((p) => (
+                  <tr key={p.key}>
+                    <th>{p.key}</th>
+                    <td>{p.value}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </details>
+        );
+      })}
       <div className={styles.heading}>Links ({detail.links.length})</div>
       {detail.links.length === 0 && <div className={styles.muted}>This span has no outgoing links.</div>}
       {detail.links.map((l) => (
@@ -66,6 +71,12 @@ function getStyles(theme: GrafanaTheme2) {
     wrap: css({ display: 'flex', flexDirection: 'column', gap: theme.spacing(1) }),
     heading: css({ fontWeight: theme.typography.fontWeightMedium, marginTop: theme.spacing(1) }),
     muted: css({ color: theme.colors.text.secondary }),
+    event: css({ borderBottom: `1px solid ${theme.colors.border.weak}` }),
+    eventLine: css({
+      fontSize: theme.typography.bodySmall.fontSize,
+      fontWeight: theme.typography.fontWeightMedium,
+      padding: theme.spacing(0.5, 0),
+    }),
     table: css({
       width: '100%',
       borderCollapse: 'collapse',

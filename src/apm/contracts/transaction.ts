@@ -51,12 +51,20 @@ export interface SampleDetail {
   durationMs: number;
   /** Duration of the whole trace, to print "x% of trace". */
   traceDurationMs: number;
+  /** Errors in the whole trace: exception events, plus error-status spans that have none. */
+  traceErrors: number;
   failed: boolean;
   statusMessage: string;
   parentSpanId: string;
   resource: Record<string, string>;
   attributes: Record<string, string>;
 }
+
+/**
+ * Errors of one span, as the waterfall counts them (contracts/trace.ts traceErrorsQuery): each
+ * exception event, or one for an error-status span without any, never both.
+ */
+const TRACE_ERRORS_EXPR = `greatest(arrayCount(n -> n = 'exception', Events.Name), if(${RAW_FAILED}, 1, 0))`;
 
 /** Kibana's TRACE_SAMPLES_SIZE. */
 export const SAMPLE_LIMIT = 500;
@@ -142,7 +150,9 @@ export function sampleDetailQuery(
   StatusMessage AS statusMessage, ParentSpanId AS parentSpanId,
   toJSONString(ResourceAttributes) AS resource, toJSONString(SpanAttributes) AS attributes,
   (SELECT (max(toUnixTimestamp64Nano(Timestamp) + Duration) - min(toUnixTimestamp64Nano(Timestamp))) / 1e6
-   FROM ${table(input)} WHERE TraceId = ${quoteString(input.traceId)} AND ${window}) AS traceMs
+   FROM ${table(input)} WHERE TraceId = ${quoteString(input.traceId)} AND ${window}) AS traceMs,
+  (SELECT sum(${TRACE_ERRORS_EXPR})
+   FROM ${table(input)} WHERE TraceId = ${quoteString(input.traceId)} AND ${window}) AS traceErrors
 FROM ${table(input)}
 WHERE TraceId = ${quoteString(input.traceId)} AND SpanId = ${quoteString(input.spanId)} AND ${window}
 LIMIT 1`,
@@ -156,6 +166,7 @@ LIMIT 1`,
         timestamp: Number(r.ts ?? 0),
         durationMs: Number(r.durMs ?? 0),
         traceDurationMs: Number(r.traceMs ?? 0),
+        traceErrors: Number(r.traceErrors ?? 0),
         failed: Boolean(Number(r.failed ?? 0)),
         statusMessage: String(r.statusMessage ?? ''),
         parentSpanId: String(r.parentSpanId ?? ''),

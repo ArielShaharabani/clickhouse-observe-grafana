@@ -12,7 +12,7 @@ import { APM_ROUTE, APM_URL } from '../../constants';
 import { KeyValue, SpanDetail, TraceError } from '../../contracts/trace';
 import { DbStatement } from '../DbStatement';
 import { viewErrorLink } from './links';
-import { attr, errorMessageToShow, SemconvBlock, semconvBlocks } from './spanInfo';
+import { attr, dbSystemOf, errorMessageToShow, pluralize, SemconvBlock, semconvBlocks } from './spanInfo';
 
 const DB_STATEMENT_KEYS = ['db.query.text', 'db.statement'] as const;
 const DB_SYSTEM_KEYS = ['db.system.name', 'db.system'] as const;
@@ -34,16 +34,25 @@ export function SpanOverview({ detail, errors, service, traceId, spanId }: Props
       {errors.length > 0 && (
         <div data-testid="apm-span-errors">
           <div className={styles.heading}>
-            {errors.length} {errors.length === 1 ? 'error' : 'errors'}
-            <Link className={styles.link} to={viewErrorLink(service, traceId, spanId, location.search)}>
-              View error
-            </Link>
+            {pluralize(errors.length, 'error')}
+            {errors.some((e) => !e.fromStatus) && (
+              <Link className={styles.link} to={viewErrorLink(service, traceId, spanId, location.search)}>
+                View error
+              </Link>
+            )}
           </div>
           {errors.map((e, i) => (
-            <Alert key={`${e.timestampUs}-${i}`} severity="error" title={e.type || 'Error'}>
-              {errorMessageToShow(e)}
-              {e.stack && <pre className={styles.stack}>{e.stack}</pre>}
-            </Alert>
+            <div key={`${e.timestampUs}-${i}`} className={styles.error}>
+              <Alert severity="error" title={e.type || 'Error'}>
+                {errorMessageToShow(e)}
+              </Alert>
+              {e.stack && (
+                <section aria-label="Stack trace">
+                  <div className={styles.stackLabel}>Stack trace</div>
+                  <pre className={styles.stack}>{e.stack}</pre>
+                </section>
+              )}
+            </div>
           ))}
         </div>
       )}
@@ -73,7 +82,7 @@ function Block({ block, detail, search }: { block: SemconvBlock; detail: SpanDet
       </dl>
       {statement && (
         <div className={styles.statement}>
-          <DbStatement statement={statement} />
+          <DbStatement statement={statement} system={dbSystemOf(detail.spanAttributes)} />
           {detail.dbQueryHash && (
             <LinkButton
               size="sm"
@@ -134,6 +143,8 @@ function getStyles(theme: GrafanaTheme2) {
       marginTop: theme.spacing(1.5),
       '& > div:first-child': { alignSelf: 'stretch' },
     }),
+    error: css({ display: 'flex', flexDirection: 'column', gap: theme.spacing(1), marginBottom: theme.spacing(1) }),
+    stackLabel: css({ color: theme.colors.text.secondary, fontSize: theme.typography.bodySmall.fontSize }),
     stack: css({
       margin: 0,
       whiteSpace: 'pre-wrap',

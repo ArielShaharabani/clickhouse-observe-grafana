@@ -70,6 +70,8 @@ export interface TraceError {
   type: string;
   message: string;
   stack: string;
+  /** A span with StatusCode=Error and no exception event: the status message stands in for the error. */
+  fromStatus: boolean;
 }
 
 export interface KeyValue {
@@ -159,20 +161,32 @@ SETTINGS max_execution_time = 30, max_memory_usage = 500000000`,
   };
 }
 
-/** DC-WF-03 trace errors: the exception events of the trace, newest first. */
+/**
+ * DC-WF-03 trace errors, newest first: the exception events of the trace, plus one entry per span
+ * with StatusCode=Error and no exception event (so a span is never counted twice).
+ */
 export function traceErrorsQuery(input: TraceInput): ContractQuery<TraceError[]> | null {
   if (!isTraceId(input.traceId)) {
     return null;
   }
+  // Each branch carries its own WITH: a CTE is not visible across UNION ALL.
   return {
     id: 'DC-WF-03-errors',
     source: 'raw',
-    sql: `${traceWindow(input)}
+    sql: `SELECT * FROM (
+${traceWindow(input)}
 SELECT SpanId AS spanId, toUnixTimestamp64Micro(evTs) AS timestampUs, evAttr['exception.type'] AS type,
-  evAttr['exception.message'] AS message, evAttr['exception.stacktrace'] AS stack
+  evAttr['exception.message'] AS message, evAttr['exception.stacktrace'] AS stack, 0 AS fromStatus
 ${tracesFrom(input, 'ARRAY JOIN Events.Timestamp AS evTs, Events.Name AS evName, Events.Attributes AS evAttr')}
   AND evName = ${quoteString(EXCEPTION_EVENT)}
-ORDER BY evTs DESC
+UNION ALL
+${traceWindow(input)}
+SELECT SpanId AS spanId, toUnixTimestamp64Micro(Timestamp) AS timestampUs, '' AS type,
+  StatusMessage AS message, '' AS stack, 1 AS fromStatus
+${tracesFrom(input)}
+  AND StatusCode = ${quoteString(RAW_STATUS_ERROR)} AND NOT has(Events.Name, ${quoteString(EXCEPTION_EVENT)})
+)
+ORDER BY timestampUs DESC
 LIMIT ${MAX_ERRORS}`,
     map: (rows) =>
       rows.map((r) => ({
@@ -181,6 +195,7 @@ LIMIT ${MAX_ERRORS}`,
         type: String(r.type ?? ''),
         message: String(r.message ?? ''),
         stack: String(r.stack ?? ''),
+        fromStatus: Boolean(Number(r.fromStatus ?? 0)),
       })),
   };
 }

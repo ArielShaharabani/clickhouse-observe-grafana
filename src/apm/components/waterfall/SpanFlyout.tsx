@@ -4,7 +4,7 @@
  * RPC / Messaging blocks, exceptions), Attributes (search + copy), Events & links and, when a logs
  * view is set, Logs.
  */
-import React, { useMemo } from 'react';
+import React, { useEffect, useMemo } from 'react';
 import { css } from '@emotion/css';
 import { dateTime, GrafanaTheme2, TimeRange } from '@grafana/data';
 import { Alert, Badge, Drawer, LinkButton, Tab, TabsBar, useStyles2 } from '@grafana/ui';
@@ -40,12 +40,23 @@ interface Props {
   transaction: WaterfallRow | undefined;
   traceDurationUs: number;
   errors: TraceError[];
+  /** Range the span detail is looked up in (the waterfall's, stable across unrelated URL changes). */
+  timeRange?: TimeRange;
   /** Logs of this span (waterfall's log counts); undefined while unknown. */
   logCount?: number;
   onClose: () => void;
 }
 
-export function SpanFlyout({ traceId, row, transaction, traceDurationUs, errors, logCount, onClose }: Props) {
+export function SpanFlyout({
+  traceId,
+  row,
+  transaction,
+  traceDurationUs,
+  errors,
+  timeRange,
+  logCount,
+  onClose,
+}: Props) {
   const styles = useStyles2(getStyles);
   const { config, database, search, view } = useApm();
   const location = useLocation();
@@ -54,7 +65,7 @@ export function SpanFlyout({ traceId, row, transaction, traceDurationUs, errors,
   const detail = useContract(
     spanDetailQuery({ database, tracesTable: config.logsTable, traceId, spanId: row.id }),
     config.datasourceUid,
-    search.timeRange
+    timeRange ?? search.timeRange
   );
   const facts = useMemo(() => spanFacts(detail.data?.spanAttributes ?? [], row.kind), [detail.data, row.kind]);
   const spanErrors = errors.filter((e) => e.spanId === row.id);
@@ -64,6 +75,7 @@ export function SpanFlyout({ traceId, row, transaction, traceDurationUs, errors,
   const txnPct =
     transaction && transaction.durationUs > 0 ? (row.durationUs / transaction.durationUs) * PERCENT : undefined;
   const eventCount = detail.data?.events.length;
+  useCloseOnEscape(onClose);
   const setTab = (t: FlyoutTab) => search.setApm({ [APM_URL.flyoutTab]: t === 'overview' ? undefined : t });
 
   return (
@@ -190,6 +202,23 @@ export function SpanFlyout({ traceId, row, transaction, traceDurationUs, errors,
       </div>
     </Drawer>
   );
+}
+
+/**
+ * Escape closes the flyout. The Drawer only hears it while focus is inside, and a flyout opened by a
+ * deep link or after a reload has no focus in it, so listen on the document (not when a widget
+ * inside already handled the key).
+ */
+function useCloseOnEscape(onClose: () => void): void {
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape' && !e.defaultPrevented) {
+        onClose();
+      }
+    };
+    document.addEventListener('keydown', onKey);
+    return () => document.removeEventListener('keydown', onKey);
+  }, [onClose]);
 }
 
 function Pending({ loading, error }: { loading: boolean; error: string | undefined }) {

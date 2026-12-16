@@ -24,6 +24,7 @@ import { useTraceLogCounts } from '../state/useTraceLogCounts';
 import { serviceColors } from './waterfall/colors';
 import { criticalPath } from './waterfall/criticalPath';
 import { SpanFlyout } from './waterfall/SpanFlyout';
+import { pluralize } from './waterfall/spanInfo';
 import { WaterfallRowView } from './waterfall/WaterfallRowView';
 import { ancestorsOf, buildWaterfall, foldableIds, visibleRows, WaterfallRow } from './waterfall/tree';
 
@@ -68,8 +69,9 @@ export function TraceWaterfall({
   const theme = useTheme2();
   const { config, database, search, refreshNonce, setLoading } = useApm();
   const input = { database, tracesTable: config.logsTable, traceId };
-  const items = useContract(traceItemsQuery(input), config.datasourceUid, timeRange, refreshNonce);
-  const errors = useContract(traceErrorsQuery(input), config.datasourceUid, timeRange, refreshNonce);
+  const range = useStableRange(timeRange, traceId, refreshNonce);
+  const items = useContract(traceItemsQuery(input), config.datasourceUid, range, refreshNonce);
+  const errors = useContract(traceErrorsQuery(input), config.datasourceUid, range, refreshNonce);
   const loadKey = `waterfall-${traceId}`;
   useEffect(() => setLoading(loadKey, items.loading || errors.loading), [items.loading, errors.loading, loadKey, setLoading]);
   useEffect(() => () => setLoading(loadKey, false), [loadKey, setLoading]);
@@ -159,7 +161,7 @@ export function TraceWaterfall({
         <div className={styles.axis}>
           <div className={styles.nameCol}>
             <span className={styles.muted}>
-              {waterfall.rows.length} spans{(errors.data?.length ?? 0) > 0 && <Badge color="red" text={`${errors.data?.length} errors`} className={styles.errorBadge} />}
+              {waterfall.rows.length} spans{(errors.data?.length ?? 0) > 0 && <Badge color="red" text={pluralize(errors.data?.length ?? 0, 'error')} className={styles.errorBadge} />}
             </span>
           </div>
           <div className={styles.timeCol}>
@@ -196,6 +198,7 @@ export function TraceWaterfall({
           row={selected}
           transaction={transactionOf(waterfall.rows, selected)}
           traceDurationUs={waterfall.axisUs}
+          timeRange={range}
           errors={errors.data ?? []}
           logCount={logCounts ? (logCounts.get(selected.id) ?? 0) : undefined}
           onClose={() => select(undefined)}
@@ -203,6 +206,18 @@ export function TraceWaterfall({
       )}
     </div>
   );
+}
+
+/**
+ * The range the trace is looked up in, frozen while only other URL state changes. A relative range
+ * (now-6h) resolves to a new `to` every time any URL key changes (the critical path switch, the
+ * flyout tab), which would re-run every query of a purely visual change. It resolves again when the
+ * trace, the refresh nonce or the picked range itself changes.
+ */
+function useStableRange(timeRange: TimeRange, traceId: string, refreshNonce: number): TimeRange {
+  const rawKey = `${String(timeRange.raw.from)}|${String(timeRange.raw.to)}`;
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  return useMemo(() => timeRange, [rawKey, traceId, refreshNonce]);
 }
 
 /** Large traces start with only the first levels open; the focused span's ancestors are always open. */

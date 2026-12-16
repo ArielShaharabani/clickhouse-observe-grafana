@@ -8,6 +8,7 @@ const KEYS = {
   dbSystem: ['db.system.name', 'db.system'],
   httpMethod: ['http.request.method', 'http.method'],
   httpUrl: ['url.full', 'http.url'],
+  httpPath: ['url.path', 'http.target', 'http.route'],
   peerService: ['peer.service'],
   serverAddress: ['server.address', 'net.peer.name', 'network.peer.address'],
   serverPort: ['server.port', 'net.peer.port'],
@@ -35,7 +36,7 @@ export function attr(pairs: KeyValue[], keys: readonly string[]): string {
 
 export function spanFacts(attrs: KeyValue[], kind: string): SpanFacts {
   const method = attr(attrs, KEYS.httpMethod);
-  const url = attr(attrs, KEYS.httpUrl);
+  const url = attr(attrs, KEYS.httpUrl) || attr(attrs, KEYS.httpPath);
   return {
     dbStatement: attr(attrs, KEYS.dbStatement),
     httpLine: method || url ? [method, url].filter(Boolean).join(' ') : '',
@@ -91,6 +92,11 @@ export function formatShare(percent: number): string {
   return percent > 0 && percent < 0.05 ? '< 0.1' : percent.toFixed(1);
 }
 
+/** `1 error`, `2 errors`. */
+export function pluralize(count: number, noun: string): string {
+  return `${count} ${noun}${count === 1 ? '' : 's'}`;
+}
+
 /** The first line a stack trace repeats the exception as: `Type: message`. */
 function stackRepeats(stack: string, message: string): boolean {
   return message !== '' && stack.split('\n', 1)[0].includes(message);
@@ -101,9 +107,9 @@ export function errorMessageToShow(e: { message: string; stack: string }): strin
   return stackRepeats(e.stack, e.message) ? '' : e.message;
 }
 
-/** The span's status message as a banner: not when an exception of the span already shows it. */
+/** The span's status message as a banner: only when no error entry of the span shows it already. */
 export function showStatusMessage(statusMessage: string, errors: Array<{ message: string }>): boolean {
-  return statusMessage !== '' && !errors.some((e) => e.message !== '' && statusMessage.includes(e.message));
+  return statusMessage !== '' && errors.length === 0;
 }
 
 export type SemconvBlockId = 'db' | 'http' | 'rpc' | 'messaging';
@@ -129,7 +135,8 @@ const BLOCK_DEFS: Array<{
       ['System', KEYS.dbSystem],
       ['Namespace', KEYS.dbName],
       ['Operation', ['db.operation.name', 'db.operation']],
-      ['Collection / table', ['db.collection.name', 'db.sql.table', 'db.redis.database_index']],
+      ['Collection / table', ['db.collection.name', 'db.sql.table']],
+      ['Database index', ['db.redis.database_index']],
       ['Server', ['server.address', 'net.peer.name', 'network.peer.address']],
       ['User', ['db.user']],
       ['Rows returned', ['db.response.returned_rows']],
