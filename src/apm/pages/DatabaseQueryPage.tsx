@@ -30,7 +30,7 @@ import { databasesLink, dbQueryDiscoverUrl, dbTraceLink } from '../databasesLink
 import { formatDuration, formatRate, formatThroughput } from '../format';
 import { ApmScope } from '../handoff';
 import { bucketSeconds, CHART_BUCKETS, rangeSecondsOf } from '../sql/buckets';
-import { isCommandSystem } from '../sql/dbStatement';
+import { DEPENDENT_TRACE_SAMPLE, isCommandSystem, MAX_QUERY_STATEMENTS } from '../sql/dbStatement';
 import { serviceLink } from './dependencyLinks';
 
 const SOURCE_NOTE = 'From raw spans: the database client spans of this query.';
@@ -101,7 +101,14 @@ export function DatabaseQueryPage({ hash, system }: { hash: string; system: stri
             size="sm"
             variant="secondary"
             icon="compass"
-            onClick={() => locationService.push(dbQueryDiscoverUrl(scope, system, shown))}
+            onClick={() =>
+              locationService.push(
+                dbQueryDiscoverUrl(scope, system, shown, {
+                  namespaces: resolved.data?.namespaces,
+                  spanNames: resolved.data?.spanNames,
+                })
+              )
+            }
           >
             Open in Discover
           </LinkButton>
@@ -116,10 +123,8 @@ export function DatabaseQueryPage({ hash, system }: { hash: string; system: stri
         <div className={styles.empty}>No spans of this query in the time range.</div>
       )}
       {shown && <DbStatement statement={shown} hideToggle={isCommandSystem(system)} />}
-      {resolved.data && resolved.data.statements.length > 1 && (
-        <div
-          className={styles.hint}
-        >{`${resolved.data.statements.length} variants of this statement (literals differ); the most frequent is shown.`}</div>
+      {resolved.data && !isCommandSystem(system) && resolved.data.statements.length > 1 && (
+        <div className={styles.hint}>{variantsHint(resolved.data.statements.length)}</div>
       )}
       {summary && <Stats summary={summary} />}
       <Charts points={series.data ?? []} bucket={bucket} loading={series.loading} />
@@ -136,6 +141,12 @@ export function DatabaseQueryPage({ hash, system }: { hash: string; system: stri
       <SamplesTable rows={samples.data} error={samples.error} />
     </div>
   );
+}
+
+/** "100+" when the statement list hit its LIMIT: the real count is not known. */
+function variantsHint(count: number): string {
+  const shown = count >= MAX_QUERY_STATEMENTS ? `${count}+` : String(count);
+  return `${shown} variants of this statement (literals differ); the most frequent is shown.`;
 }
 
 function Stats({ summary }: { summary: ReturnType<typeof summarise> }) {
@@ -260,10 +271,10 @@ function TransactionsTable({ rows, error }: { rows: DbTransactionRow[] | undefin
           </Link>
         ),
       },
-      { id: 'traces', header: 'Traces', cell: ({ row }: Cell) => row.original.traces.toLocaleString() },
+      { id: 'traces', header: 'Sampled traces', cell: ({ row }: Cell) => row.original.traces.toLocaleString() },
       {
         id: 'share',
-        header: 'Share',
+        header: 'Share of sample',
         cell: ({ row }: Cell) => (total > 0 ? `${((row.original.traces / total) * 100).toFixed(1)}%` : ''),
       },
       { id: 'avg', header: 'Duration (avg.)', cell: ({ row }: Cell) => formatDuration(row.original.avgMs) },
@@ -272,14 +283,23 @@ function TransactionsTable({ rows, error }: { rows: DbTransactionRow[] | undefin
   return (
     <Panel rows={rows} error={error} empty="No traces in this time range." testId="apm-db-transactions">
       {(data) => (
-        <InteractiveTable
-          columns={columns}
-          data={data}
-          getRowId={(r: DbTransactionRow) => `${r.service}\u0000${r.name}`}
-        />
+        <>
+          <div className={styles.hint}>{sampleCaption(data)}</div>
+          <InteractiveTable
+            columns={columns}
+            data={data}
+            getRowId={(r: DbTransactionRow) => `${r.service}\u0000${r.name}`}
+          />
+        </>
       )}
     </Panel>
   );
+}
+
+/** The sample the counts come from, named in the panel (not only in the tooltip). */
+function sampleCaption(rows: DbTransactionRow[]): string {
+  const total = rows.reduce((s, r) => s + r.traces, 0);
+  return `${total.toLocaleString()} sampled traces (the newest ${DEPENDENT_TRACE_SAMPLE.toLocaleString()} that run this query); counts and shares are of the sample`;
 }
 
 function SamplesTable({ rows, error }: { rows: DbSampleRow[] | undefined; error?: string }) {
@@ -304,7 +324,23 @@ function SamplesTable({ rows, error }: { rows: DbSampleRow[] | undefined; error?
       },
       { id: 'service', header: 'Service', cell: ({ row }: Cell) => row.original.service },
       { id: 'duration', header: 'Duration', cell: ({ row }: Cell) => formatDuration(row.original.durationMs) },
-      { id: 'status', header: 'Status', cell: ({ row }: Cell) => (row.original.failed ? 'Error' : 'OK') },
+      {
+        id: 'status',
+        header: 'Status',
+        cell: ({ row }: Cell) => {
+          if (!row.original.failed) {
+            return 'OK';
+          }
+          const message = row.original.statusMessage;
+          return message ? (
+            <Tooltip content={message}>
+              <span className={styles.statusMessage}>{`Error: ${message}`}</span>
+            </Tooltip>
+          ) : (
+            'Error'
+          );
+        },
+      },
     ];
   }, [styles, location.search]);
   return (
@@ -405,6 +441,14 @@ const getStyles = (theme: GrafanaTheme2) => ({
     gap: ${theme.spacing(0.5)};
     margin: ${theme.spacing(1, 0, 0)};
     font-size: ${theme.typography.h5.fontSize};
+  `,
+  statusMessage: css`
+    display: inline-block;
+    max-width: 320px;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    vertical-align: bottom;
   `,
   link: css`
     color: ${theme.colors.text.link};

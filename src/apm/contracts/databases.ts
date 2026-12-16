@@ -237,6 +237,8 @@ export interface DbSampleRow {
   service: string;
   durationMs: number;
   failed: boolean;
+  /** The span's StatusMessage (empty when none). */
+  statusMessage: string;
 }
 
 /** DC-DB-06: the slowest executions (HyperDX: "Slowest 5% of Queries"), each links to its trace. */
@@ -244,8 +246,8 @@ export function dbQuerySamplesQuery(input: DbBase & { match: DbMatch; limit?: nu
   return {
     id: 'DC-DB-06',
     source: 'raw',
-    sql: `SELECT TraceId, SpanId, Timestamp, svc, Duration / 1e6 AS ms, StatusCode
-FROM (${matchedSpans(input, ['Timestamp', 'TraceId', 'SpanId'])})
+    sql: `SELECT TraceId, SpanId, Timestamp, svc, Duration / 1e6 AS ms, StatusCode, StatusMessage
+FROM (${matchedSpans(input, ['Timestamp', 'TraceId', 'SpanId', 'StatusMessage'])})
 ORDER BY Duration DESC
 LIMIT ${input.limit ?? 25}`,
     map: (rows) =>
@@ -256,6 +258,7 @@ LIMIT ${input.limit ?? 25}`,
         service: String(r.svc ?? ''),
         durationMs: Number(r.ms ?? 0),
         failed: r.StatusCode === RAW_STATUS_ERROR,
+        statusMessage: String(r.StatusMessage ?? ''),
       })),
   };
 }

@@ -9,7 +9,7 @@ import {
   summarise,
 } from '../contracts/databases';
 import { databasesLink, dbQueryKql, dbQueryLink, dbTraceLink } from '../databasesLinks';
-import { distinct, filterAndSort, pageOf, parseSort } from '../databasesTable';
+import { distinct, filterAndSort, pageOf, parseSort, truncateMiddle } from '../databasesTable';
 import { commandNorm, isCommandSystem, isQueryHash } from '../sql/dbStatement';
 
 const base = { database: 'otel', tracesTable: 'otel_traces', conditions: [] as string[] };
@@ -156,9 +156,20 @@ describe('statement helpers', () => {
   it('keeps the command and drops the arguments', () => {
     expect(commandNorm('stmt')).toContain("' ?'");
   });
+  it('treats an empty argument as an argument (HGET and HGET ? are one group)', () => {
+    expect(commandNorm('stmt')).toContain("position(trimLeft(stmt), ' ')");
+  });
 });
 
 describe('list state', () => {
+  it('truncates in the middle so the tail of a statement stays visible', () => {
+    const insert = `INSERT INTO t (a, b) VALUES ${'(?, ?), '.repeat(30)}(?, ?) RETURNING id`;
+    const short = truncateMiddle(insert, 40);
+    expect(short).toHaveLength(40);
+    expect(short.startsWith('INSERT INTO t')).toBe(true);
+    expect(short.endsWith('RETURNING id')).toBe(true);
+    expect(truncateMiddle('SELECT  1\n FROM t', 40)).toBe('SELECT 1 FROM t');
+  });
   const row = (system: string, namespace: string, calls: number, totalMs: number) =>
     ({ system, namespace, hash: `${system}${calls}`, calls, totalMs }) as never;
   const rows = [row('redis', '', 900, 10), row('postgresql', 'db', 5, 500), row('postgresql', 'other', 50, 50)];
@@ -202,8 +213,27 @@ describe('links', () => {
     expect(t.pathname).toContain('apm/traces/abc');
     expect(new URLSearchParams(t.search).get('span')).toBe('def');
   });
-  it('builds KQL for a statement and for a command', () => {
-    expect(dbQueryKql('postgresql', 'SELECT "x"')).toContain('SpanAttributes.db.query.text:"SELECT \\"x\\""');
-    expect(dbQueryKql('redis', 'GET ?')).toContain('SpanName:"GET"');
+  it('builds approximate KQL: system, namespace, span name and a statement prefix up to the first literal', () => {
+    const kql = dbQueryKql('postgresql', 'SELECT a FROM t WHERE id = 42', {
+      namespaces: ['shop'],
+      spanNames: ['sql.conn.query'],
+    });
+    expect(kql).toContain('SpanAttributes.db.system:"postgresql"');
+    expect(kql).toContain('(SpanAttributes.db.namespace:"shop" or SpanAttributes.db.name:"shop")');
+    expect(kql).toContain('SpanName:"sql.conn.query"');
+    expect(kql).toContain(
+      'SpanAttributes.db.query.text:SELECT\\u0020a\\u0020FROM\\u0020t\\u0020WHERE\\u0020id\\u0020=\\u0020*'
+    );
+    expect(kql).not.toContain('42');
+  });
+  it('matches a command with arguments by its prefix and a bare command exactly', () => {
+    const hget = dbQueryKql('redis', 'HGET ?');
+    expect(hget).toContain('SpanAttributes.db.statement:HGET\\u0020*');
+    expect(hget).not.toContain('SpanName:');
+    expect(dbQueryKql('redis', 'PING')).toContain('SpanAttributes.db.statement:PING)');
+  });
+  it('leaves out a namespace list that is too long', () => {
+    const many = Array.from({ length: 20 }, (_, i) => `n${i}`);
+    expect(dbQueryKql('postgresql', 'SELECT 1', { namespaces: many })).not.toContain('db.namespace');
   });
 });
