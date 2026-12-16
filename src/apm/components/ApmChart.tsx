@@ -1,0 +1,147 @@
+/**
+ * An APM time-series panel (latency, throughput, failed rate...): Visualize's own XY chart, so APM
+ * charts look, hover and brush-zoom exactly like Visualize's. A panel = title, optional source
+ * note, actions (Edit in Visualize, Open in Discover), and the chart.
+ */
+import React, { useMemo } from 'react';
+import { css, cx } from '@emotion/css';
+import { GrafanaTheme2, TimeRange } from '@grafana/data';
+import { Icon, Tooltip, useStyles2 } from '@grafana/ui';
+import { LensResult } from '../../lens/compile';
+import { XyChart } from '../../lens/render/XyChart';
+import { MetricDim } from '../../lens/state';
+import { ValueFormat } from '../../lens/metricOptions';
+
+export type ApmValueFormat = 'duration' | 'tpm' | 'percent';
+
+export interface ApmSeries {
+  name: string;
+  color: string;
+  points: Array<{ time: number; value: number | null }>;
+}
+
+interface Props {
+  title: string;
+  series: ApmSeries[];
+  format: ApmValueFormat;
+  timeRange: TimeRange;
+  bucketMs: number;
+  onBrush: (from: number, to: number) => void;
+  /** Shown as an info icon next to the title (which table the numbers come from). */
+  note?: string;
+  /** Panel actions, right-aligned in the header (links into Visualize / Discover). */
+  actions?: React.ReactNode;
+  loading?: boolean;
+  height?: number;
+  'data-testid'?: string;
+}
+
+const DEFAULT_HEIGHT = 200;
+
+const FORMATS: Record<ApmValueFormat, ValueFormat> = {
+  duration: { id: 'duration', durationUnit: 'ms' },
+  tpm: { id: 'custom', pattern: '0,0.0 tpm' },
+  percent: { id: 'percent', decimals: 1 },
+};
+
+export function ApmChart(p: Props) {
+  const styles = useStyles2(getStyles);
+  const { result, metrics } = useMemo(() => toLensResult(p.series, p.format), [p.series, p.format]);
+  return (
+    <div className={styles.panel} data-testid={p['data-testid']}>
+      <div className={styles.header}>
+        <h3 className={styles.title}>{p.title}</h3>
+        {p.note && (
+          <Tooltip content={p.note}>
+            <Icon name="info-circle" size="sm" className={styles.info} aria-label={p.note} />
+          </Tooltip>
+        )}
+        <div className={styles.actions}>{p.actions}</div>
+      </div>
+      <div className={p.loading ? styles.stale : undefined}>
+        <div className={cx(styles.chart, css({ height: p.height ?? DEFAULT_HEIGHT }))}>
+          {result.xs.length > 0 ? (
+            <XyChart
+              chartType="line"
+              result={result}
+              metrics={metrics}
+              bucketMs={p.bucketMs}
+              onBrush={p.onBrush}
+              timeRange={{ from: p.timeRange.from.valueOf(), to: p.timeRange.to.valueOf() }}
+            />
+          ) : (
+            <div className={styles.empty}>{p.loading ? '' : 'No data in this time range'}</div>
+          )}
+        </div>
+      </div>
+    </div>
+  );
+}
+
+/** APM series -> the chart result Visualize draws: one metric per series (own colour and format). */
+export function toLensResult(series: ApmSeries[], format: ApmValueFormat): { result: LensResult; metrics: MetricDim[] } {
+  const xs = [...new Set(series.flatMap((s) => s.points.map((p) => p.time)))].sort((a, b) => a - b);
+  const result: LensResult = {
+    xs,
+    xLabels: xs.map(String),
+    xSynthetic: xs.map(() => false),
+    xIsTime: true,
+    series: series.map((s, i) => ({
+      name: s.name,
+      metricIndex: i,
+      zeroFill: false,
+      points: new Map(s.points.filter((p) => p.value !== null).map((p) => [p.time, p.value as number])),
+    })),
+    table: { columns: [], rows: [] },
+  };
+  const metrics = series.map(
+    (s, i) => ({ kind: 'metric', id: `apm-${i}`, op: 'avg', name: s.name, color: s.color, format: FORMATS[format] }) as MetricDim
+  );
+  return { result, metrics };
+}
+
+const getStyles = (theme: GrafanaTheme2) => ({
+  panel: css`
+    display: flex;
+    flex-direction: column;
+    min-width: 0;
+    padding: ${theme.spacing(1, 1.5)};
+    border: 1px solid ${theme.colors.border.weak};
+    border-radius: ${theme.shape.radius.default};
+    background: ${theme.colors.background.primary};
+  `,
+  header: css`
+    display: flex;
+    align-items: center;
+    gap: ${theme.spacing(0.5)};
+    margin-bottom: ${theme.spacing(1)};
+  `,
+  title: css`
+    margin: 0;
+    font-size: ${theme.typography.h6.fontSize};
+    font-weight: ${theme.typography.fontWeightMedium};
+  `,
+  info: css`
+    color: ${theme.colors.text.secondary};
+  `,
+  actions: css`
+    margin-left: auto;
+    display: flex;
+    gap: ${theme.spacing(0.5)};
+  `,
+  chart: css`
+    position: relative;
+    width: 100%;
+  `,
+  stale: css`
+    opacity: 0.6;
+    transition: opacity 0.2s;
+  `,
+  empty: css`
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    height: 100%;
+    color: ${theme.colors.text.secondary};
+  `,
+});

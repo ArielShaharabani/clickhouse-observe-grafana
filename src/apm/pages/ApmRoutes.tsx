@@ -8,13 +8,14 @@ import { prefixRoute } from '../../utils/utils.routing';
 import { ApmShell } from '../components/ApmShell';
 import { APM_ROUTE } from '../constants';
 import { PendingPage } from './PendingPage';
+import { ServicesPage } from './ServicesPage';
 
 export function ApmRoutes() {
   const location = useLocation();
   return (
     <ApmShell>
       <Routes>
-        <Route path="services" element={<PendingPage feature="Service inventory" />} />
+        <Route path="services" element={<ServicesPage />} />
         <Route path="services/:service/*" element={<PendingPage feature="Service overview" />} />
         <Route path="traces" element={<PendingPage feature="Traces" />} />
         <Route path="dependencies" element={<PendingPage feature="Dependencies" />} />
