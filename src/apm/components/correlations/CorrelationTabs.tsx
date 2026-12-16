@@ -13,7 +13,9 @@ import { FailedCorrelation, LatencyCorrelation } from '../../correlations/analys
 import { failureImpact, latencyImpact } from '../../correlations/stats';
 import { useFailedCorrelations, useLatencyCorrelations } from '../../correlations/useCorrelations';
 import { ApmScope } from '../../handoff';
-import { makeFilter } from '../../../sql/filters';
+import { useSearchParams } from 'react-router-dom';
+import { encodeLogsState } from '../../../data/urlState';
+import { addFilterPill, makeFilter } from '../../../sql/filters';
 import { CorrelationRow, CorrelationsView } from './CorrelationsView';
 
 interface Props {
@@ -37,11 +39,25 @@ export function FailedCorrelationsTab(p: Props) {
   return <CorrelationsView {...p} kind="failed" run={run} rows={rows} onRefresh={() => setNonce((n) => n + 1)} onFilter={useFilter()} />;
 }
 
+/**
+ * Adds the pill and leaves the tab in ONE history entry: two consecutive router updates would
+ * overwrite each other (react-router resolves a functional update against the current URL).
+ */
 function useFilter() {
   const { search } = useApm();
+  const [, setParams] = useSearchParams();
   return (expression: string, value: string, exclude: boolean) => {
-    search.addFilters([makeFilter(expression, value, exclude ? '!=' : '=')]);
-    search.setApm({ [APM_URL.detailTab]: undefined, [APM_URL.sampleIndex]: undefined });
+    const filters = addFilterPill(search.filters, makeFilter(expression, value, exclude ? '!=' : '='));
+    const encoded = encodeLogsState({ search: '', filters, columns: [], timeRange: search.timeRange }).get('filters');
+    setParams((prev) => {
+      const sp = new URLSearchParams(prev);
+      if (encoded) {
+        sp.set('filters', encoded);
+      }
+      sp.delete(APM_URL.detailTab);
+      sp.delete(APM_URL.sampleIndex);
+      return sp;
+    });
   };
 }
 

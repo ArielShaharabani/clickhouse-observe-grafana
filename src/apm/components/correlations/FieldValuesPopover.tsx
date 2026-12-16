@@ -21,7 +21,7 @@ export function FieldValuesPopover({ group, field, scope }: Props) {
   const label = `Show top 10 field values for ${field}`;
   return (
     <Toggletip title={field} content={<TopValues group={group} field={field} scope={scope} />} closeButton placement="bottom-start">
-      <IconButton name="search" size="sm" aria-label={label} tooltip={label} data-testid="apm-correlation-field-values" />
+      <IconButton name="search" size="sm" aria-label={label} title={label} data-testid="apm-correlation-field-values" />
     </Toggletip>
   );
 }

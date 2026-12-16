@@ -201,7 +201,9 @@ function buildColumns(
         hover(
           row.original,
           <span className={styles.fieldName}>
-            <FieldValuesPopover group={p.group} field={row.original.field} scope={row.original.scope} />
+            <span onClick={(e) => e.stopPropagation()}>
+              <FieldValuesPopover group={p.group} field={row.original.field} scope={row.original.scope} />
+            </span>
             {row.original.field}
           </span>
         ),
@@ -232,8 +234,8 @@ function FilterButtons({ row, onFilter }: { row: CorrelationRow; onFilter: Props
   const expression = attributeExpression(row);
   return (
     <span>
-      <IconButton name="plus-circle" size="md" aria-label="Filter" tooltip={`Filter for ${row.field}: ${row.value}`} onClick={() => onFilter(expression, row.value, false)} />
-      <IconButton name="minus-circle" size="md" aria-label="Exclude" tooltip={`Exclude ${row.field}: ${row.value}`} onClick={() => onFilter(expression, row.value, true)} />
+      <IconButton name="plus-circle" size="md" aria-label="Filter" title={`Filter for ${row.field}: ${row.value}`} onClick={() => onFilter(expression, row.value, false)} />
+      <IconButton name="minus-circle" size="md" aria-label="Exclude" title={`Exclude ${row.field}: ${row.value}`} onClick={() => onFilter(expression, row.value, true)} />
     </span>
   );
 }
