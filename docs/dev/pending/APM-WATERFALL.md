@@ -56,3 +56,14 @@ Items query returns in tens of ms; errors and detail about 1.3 s for the three q
 ## Fix round (2026-12-16, fix-txnmet)
 
 - Flyout: the exception message is shown once (status-message banner dropped when an exception carries it, card message dropped when the stack repeats it); a tiny duration share reads "< 0.1%"; a missing trace page hides the Timeline / Logs tabs and "Open in Discover" (`TraceWaterfall` got an optional `onEmpty` prop).
+
+## Round 3: span view (feat/apm-span-view)
+
+HyperDX reference (`ClickHouse/ClickStack`, `packages/app/src`): its side panel shows the span's attributes in collapsible groups with a copy action and renders SQL statements in a read-only code block; Kibana's flyout (spec `docs/spec/apm/behaviour-*.md`) keeps the transaction/dependency links and the share of duration. The flyout here keeps all Kibana behaviour and adds the readable layout.
+
+- Header: name, service link, kind badge, HTTP status, Success/Failure badge, subtype. Three tiles: duration (meter, % of trace, % of transaction), start offset from the trace start, started at.
+- Tabs (URL `ftab`: absent = overview, `attributes`, `events`, `logs`): Overview = semconv blocks (Database, HTTP, RPC, Messaging; only rows with a value) and the span's exceptions; Attributes = span / resource-by-prefix / scope attributes with a search box (key or value) and copy per value; Events & links = every event with its offset in the span and attributes, outgoing links (open the linked trace), incoming link count; Logs unchanged.
+- Database block: system, namespace, operation, table, server, user and the statement via the shared `components/DbStatement.tsx` (pretty-printed SQL, theme-coloured keywords/strings/numbers, copy button, Normalised toggle; `compact` + `maxChars` mode for table cells). The tokenizer / formatter / normaliser is `src/apm/dbStatement/format.ts` (no dependency, tested). "Open in Databases" links to `apm/databases/query?dbq=<hash>&dbsys=<system>`; the hash is computed in the span-detail query (`dbQueryHash`) with the same expression the Databases pages group by (`cityHash64(normalizeQuery(stmt))`, command systems keep the command word).
+- Waterfall rows: DB spans (`spanType = db`) get a database icon and a one-line statement preview (first 200 characters, from `traceItemsQuery`).
+- Contract changes (`contracts/trace.ts`): `TraceItem.dbStatement`, `SpanDetail.events` and `SpanDetail.dbQueryHash`. Validated on the lab (postgresql and redis spans).
+- Shared file: `constants.ts` gets `APM_URL.dbQuery = 'dbq'`, `APM_URL.dbSystem = 'dbsys'`.
