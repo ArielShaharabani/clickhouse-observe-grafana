@@ -1,4 +1,4 @@
-import { MAX_TRACE_GROUPS, toTraceGroups, tracesListQuery } from '../contracts/traces';
+import { MAX_TRACE_GROUPS, toTraceGroups, toTraceSparklines, traceGroupKey, traceSparklinesQuery, tracesListQuery } from '../contracts/traces';
 
 const input = { database: 'otel', tracesTable: 'otel_traces', conditions: ["ServiceName = 'cart'"], rangeSeconds: 600 };
 
@@ -36,5 +36,27 @@ describe('traces list (DC-INV-03)', () => {
 
   it('maps no rows to an empty list', () => {
     expect(toTraceGroups([], 60)).toEqual([]);
+  });
+});
+
+describe('traces list sparklines', () => {
+  it('scopes the query to the listed groups and buckets it', () => {
+    const q = traceSparklinesQuery({ ...input, groups: [{ service: 'cart', name: "Get'Cart" }], bucketSeconds: 30 });
+    expect(q.sql).toContain("(ServiceName, SpanName) IN (('cart', 'Get\\'Cart'))");
+    expect(q.sql).toContain('INTERVAL 30 SECOND');
+    expect(q.sql).toContain("ParentSpanId = ''");
+  });
+
+  it('maps buckets to per-group latency, per-minute rate and failure rate', () => {
+    const m = toTraceSparklines(
+      [
+        { service: 'cart', name: 'Get', bucket: 60000, traces: 10, failures: 1, sumMs: 100 },
+        { service: 'cart', name: 'Get', bucket: 90000, traces: 0, failures: 0, sumMs: 0 },
+      ],
+      30
+    );
+    const pts = m.get(traceGroupKey('cart', 'Get'))!;
+    expect(pts[0]).toMatchObject({ time: 60000, latencyMs: 10, tpm: 20, failureRate: 0.1 });
+    expect(pts[1].latencyMs).toBeNull();
   });
 });
