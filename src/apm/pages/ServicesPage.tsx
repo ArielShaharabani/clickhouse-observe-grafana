@@ -7,7 +7,19 @@
 import React, { useCallback, useEffect, useMemo } from 'react';
 import { css } from '@emotion/css';
 import { GrafanaTheme2 } from '@grafana/data';
-import { Alert, Combobox, Icon, InteractiveTable, LoadingPlaceholder, Pagination, Tooltip, useStyles2, useTheme2 } from '@grafana/ui';
+import {
+  Alert,
+  Combobox,
+  Icon,
+  InteractiveTable,
+  Input,
+  LoadingPlaceholder,
+  Pagination,
+  Toggletip,
+  Tooltip,
+  useStyles2,
+  useTheme2,
+} from '@grafana/ui';
 import { Link, useLocation } from 'react-router-dom';
 import { prefixRoute } from '../../utils/utils.routing';
 import { useApm } from '../ApmContext';
@@ -24,10 +36,29 @@ import { APPROXIMATE_NOTE, isProbeRange } from '../contracts/probe';
 import { useContract } from '../contracts/useContract';
 import { formatDuration, formatRate, formatThroughput } from '../format';
 import { bucketSeconds, rangeSecondsOf, SPARKLINE_BUCKETS } from '../sql/buckets';
-import { AlertCounts, DEFAULT_SERVICE_SORT, parseServiceSort, SERVICE_SORT_FIELD_OF_COLUMN, ServiceSort, sortServices } from '../servicesTable';
+import {
+  AlertCounts,
+  DEFAULT_SERVICE_SORT,
+  environmentsLabel,
+  filterServices,
+  parseServiceSort,
+  SERVICE_SORT_FIELD_OF_COLUMN,
+  ServiceSort,
+  sortServices,
+} from '../servicesTable';
 import { DEFAULT_TRACE_PAGE_SIZE, parsePage, parsePageSize, TRACE_PAGE_SIZES } from '../tracesTable';
 import { compareSeries } from '../comparisonDelta';
 import { comparisonOf, shiftRange } from './ServicePage';
+
+/** Icon beside the runtime / language name in the Name cell. */
+const RUNTIME_ICON = 'brackets-curly';
+
+const METRIC_HELP = [
+  { name: 'Latency (avg.)', text: "the average duration of the service's root transactions (requests) in the range." },
+  { name: 'Throughput', text: 'transactions per minute over the range.' },
+  { name: 'Failed transaction rate', text: 'failed transactions divided by failed plus successful ones; unknown outcomes are not counted.' },
+  { name: 'Environment', text: 'the deployment.environment values the service reported; hover the badge for the list.' },
+];
 
 /** Sparklines are fetched for at most this many services (the table's first pages). */
 const SPARKLINE_SERVICES = 100;
@@ -46,7 +77,11 @@ export function ServicesPage() {
   const { setApm } = search;
   const sort = parseServiceSort(search.get(APM_URL.sortField), search.get(APM_URL.sortDirection));
   const pageSize = parsePageSize(search.get(APM_URL.pageSize));
-  const rows = useMemo(() => sortServices(table.data ?? [], sort, alertCounts), [table.data, sort.field, sort.direction, alertCounts]); // eslint-disable-line react-hooks/exhaustive-deps
+  const nameQuery = search.get(APM_URL.serviceQuery) ?? '';
+  const rows = useMemo(
+    () => sortServices(filterServices(table.data ?? [], nameQuery), sort, alertCounts),
+    [table.data, nameQuery, sort.field, sort.direction, alertCounts] // eslint-disable-line react-hooks/exhaustive-deps
+  );
   const page = parsePage(search.get(APM_URL.page), rows.length, pageSize);
   const pageRows = useMemo(() => rows.slice(page * pageSize, (page + 1) * pageSize), [rows, page, pageSize]);
   const onSort = useCallback(
@@ -121,7 +156,7 @@ export function ServicesPage() {
   if (!table.data) {
     return <LoadingPlaceholder text="Loading services…" data-testid="apm-services-loading" />;
   }
-  if (rows.length === 0) {
+  if (table.data.length === 0) {
     return (
       <div className={styles.empty} data-testid="apm-services-empty">
         No services found in this time range. Try a longer range or remove filters.
@@ -131,7 +166,17 @@ export function ServicesPage() {
   return (
     <div className={table.loading ? styles.stale : undefined} data-testid="apm-services">
       <div className={styles.caption}>
+        <Input
+          className={styles.searchBox}
+          prefix={<Icon name="search" />}
+          placeholder="Search services by name"
+          aria-label="Search services by name"
+          data-testid="apm-services-search"
+          value={nameQuery}
+          onChange={(e) => setApm({ [APM_URL.serviceQuery]: e.currentTarget.value || undefined, [APM_URL.page]: undefined })}
+        />
         {rows.length} services
+        <MetricsHelp />
         <span className={styles.comparison}>
           <ComparisonSelect />
         </span>
@@ -141,6 +186,11 @@ export function ServicesPage() {
           </Tooltip>
         )}
       </div>
+      {rows.length === 0 && (
+        <div className={styles.empty} data-testid="apm-services-no-match">
+          No services found
+        </div>
+      )}
       <InteractiveTable columns={columns} data={pageRows} getRowId={(r: ServiceRow) => r.service} fetchData={onSort} initialSortBy={initialSort} />
       <div className={styles.pager} data-testid="apm-services-pager">
         <span className={styles.pagerLabel}>Rows per page</span>
@@ -236,7 +286,11 @@ function useServiceColumns(
               >
                 {r.service}
               </Link>
-              {r.language && <span className={styles.lang}>{r.language}</span>}
+              {r.language && (
+                <span className={styles.lang} data-testid="apm-service-runtime">
+                  <Icon name={RUNTIME_ICON} size="xs" /> {r.language}
+                </span>
+              )}
             </CellActions>
           );
         },
@@ -245,8 +299,19 @@ function useServiceColumns(
         id: 'environments',
         header: 'Environment',
         disableSortBy: true,
-        cell: ({ row }: { row: { original: ServiceRow } }) =>
-          row.original.environments.length > 0 ? row.original.environments.join(', ') : <span className={styles.muted}>Not defined</span>,
+        cell: ({ row }: { row: { original: ServiceRow } }) => {
+          const env = environmentsLabel(row.original.environments);
+          if (env.names) {
+            return (
+              <Tooltip content={env.names.join(', ')}>
+                <span className={styles.envBadge} data-testid="apm-service-env-badge">
+                  {env.text}
+                </span>
+              </Tooltip>
+            );
+          }
+          return row.original.environments.length === 0 ? <span className={styles.muted}>{env.text}</span> : env.text;
+        },
       },
       {
         id: 'transactionType',
@@ -311,6 +376,29 @@ function useServiceColumns(
   }, [spark, styles, theme, search, location.search, alertCounts, sortedByAlerts, previous]);
 }
 
+/** Kibana's "What are these metrics?" help popover. */
+function MetricsHelp() {
+  const styles = useStyles2(getStyles);
+  return (
+    <Toggletip
+      title="What are these metrics?"
+      content={
+        <ul className={styles.help} data-testid="apm-services-help">
+          {METRIC_HELP.map((h) => (
+            <li key={h.name}>
+              <strong>{h.name}</strong>: {h.text}
+            </li>
+          ))}
+        </ul>
+      }
+    >
+      <button type="button" className={styles.helpLink} data-testid="apm-services-help-link">
+        What are these metrics?
+      </button>
+    </Toggletip>
+  );
+}
+
 function sourceNote(source: string, rangeSeconds: number): string {
   if (source !== 'sm') {
     return 'From raw spans: the search or filters use span fields the spanmetrics do not have.';
@@ -330,6 +418,32 @@ const getStyles = (theme: GrafanaTheme2) => ({
   `,
   comparison: css`
     margin-left: auto;
+  `,
+  searchBox: css`
+    width: 260px;
+    margin-right: ${theme.spacing(1)};
+  `,
+  envBadge: css`
+    padding: 0 ${theme.spacing(0.75)};
+    border-radius: ${theme.shape.radius.pill};
+    background: ${theme.colors.background.secondary};
+    cursor: default;
+  `,
+  help: css`
+    margin: 0;
+    padding-left: ${theme.spacing(2)};
+    max-width: 360px;
+  `,
+  helpLink: css`
+    background: none;
+    border: 0;
+    padding: 0;
+    color: ${theme.colors.text.link};
+    cursor: pointer;
+    font-size: inherit;
+    &:hover {
+      text-decoration: underline;
+    }
   `,
   info: css`
     color: ${theme.colors.text.secondary};

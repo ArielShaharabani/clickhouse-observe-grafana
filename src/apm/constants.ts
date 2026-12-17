@@ -144,6 +144,8 @@ export const APM_URL = {
   dashboard: 'dash',
   /** Metrics tab: catalog search text. */
   catalogQuery: 'cq',
+  /** Services inventory: the name search text. */
+  serviceQuery: 'sq',
   /** Errors tab: the groups table search text (also set by a click on a Type). */
   errorQuery: 'eq',
   /** Infrastructure tab sub-tab (containers | hosts | pods). */
