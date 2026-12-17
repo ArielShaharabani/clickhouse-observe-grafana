@@ -229,3 +229,46 @@ describe('map and service graph names of a backend', () => {
     expect(plain.sql).not.toContain("server.address'] IN");
   });
 });
+
+describe('probe mode for long ranges (DC-DEP-02 / DC-DEP-03)', () => {
+  const HOUR = 3600;
+  const long = { ...base, rangeSeconds: 24 * HOUR };
+
+  it('keeps the exact queries, byte for byte, up to EXACT_MAX_SECONDS', () => {
+    const exact = dependencyInventoryQuery({ ...base, rangeSeconds: 600 }).sql;
+    expect(dependencyInventoryQuery({ ...base, rangeSeconds: 3 * HOUR }).sql).toBe(exact);
+    expect(exact).not.toContain('routes AS');
+    const series = { ...base, bucketSeconds: 600, by: 'dependency' as const, scope: { destinations: ['redis'] } };
+    const exactSeries = dependencySeriesQuery(series).sql;
+    expect(dependencySeriesQuery({ ...series, rangeSeconds: 3 * HOUR }).sql).toBe(exactSeries);
+    expect(dependencySeriesQuery({ ...series, rangeSeconds: 24 * HOUR, scope: { destinations: ['redis'], aliases: true } }).sql).toBe(
+      dependencySeriesQuery({ ...series, scope: { destinations: ['redis'], aliases: true } }).sql
+    );
+  });
+
+  it('learns destinations from the windows and counts the range on ordering-key columns only', () => {
+    const sql = dependencyInventoryQuery(long).sql;
+    const [routes, volume] = sql.split('volume AS');
+    expect(routes).toContain('routes AS');
+    expect(routes).toContain("SpanAttributes['db.system']");
+    expect(routes).toContain('INTERVAL 17244 SECOND');
+    expect(volume).not.toContain('SpanAttributes');
+    expect(volume).toContain('GROUP BY service, spanName, bucket');
+    expect(sql).toContain('HAVING countIf(r.callee != \'\') = 0');
+    // Browser services are looked up once (a scalar), not once per subquery.
+    expect(sql.match(/telemetry\.sdk\.language/g)).toHaveLength(1);
+  });
+
+  it('buckets the volume for the sparkline and filters by destination and key', () => {
+    const sql = dependencySeriesQuery({
+      ...long,
+      bucketSeconds: 10800,
+      by: 'dependency',
+      scope: { destinations: ['redis'] },
+      keys: ['redis'],
+    }).sql;
+    expect(sql).toContain('toStartOfInterval(Timestamp, INTERVAL 10800 SECOND) AS bucket');
+    expect(sql).toContain("r.dep IN ('redis')");
+    expect(sql).toContain('GROUP BY k, bucket');
+  });
+});

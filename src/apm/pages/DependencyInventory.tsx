@@ -6,13 +6,14 @@
 import React, { useEffect, useMemo } from 'react';
 import { css } from '@emotion/css';
 import { GrafanaTheme2 } from '@grafana/data';
-import { Alert, Icon, IconButton, Tooltip, useStyles2 } from '@grafana/ui';
+import { Alert, Icon, IconButton, LoadingPlaceholder, Tooltip, useStyles2 } from '@grafana/ui';
 import { locationService } from '@grafana/runtime';
 import { useLocation } from 'react-router-dom';
 import { useApm } from '../ApmContext';
 import { DependencyName } from '../components/DependencyName';
 import { DependencyTable } from '../components/DependencyTable';
 import { dependencyInventoryQuery, dependencySeriesQuery, DependencyRow } from '../contracts/dependencies';
+import { APPROXIMATE_NOTE, isProbeRange } from '../contracts/probe';
 import { useContract } from '../contracts/useContract';
 import { dependencyDiscoverUrl } from '../dependencyHandoff';
 import { ApmScope } from '../handoff';
@@ -36,10 +37,11 @@ export function DependencyInventory() {
   const table = useContract(dependencyInventoryQuery({ ...base, rangeSeconds }), config.datasourceUid, timeRange, refreshNonce);
   const rows = useMemo(() => [...(table.data ?? [])].sort((a, b) => b.impact - a.impact), [table.data]);
   const bucket = bucketSeconds(rangeSeconds, SPARKLINE_BUCKETS);
+  const sourceNote = isProbeRange(rangeSeconds) ? DEPENDENCY_SOURCE_NOTE + APPROXIMATE_NOTE : DEPENDENCY_SOURCE_NOTE;
   const destinations = rows.slice(0, SPARKLINE_DEPENDENCIES).map((r) => r.name);
   const spark = useContract(
     destinations.length > 0
-      ? dependencySeriesQuery({ ...base, bucketSeconds: bucket, by: 'dependency', scope: { destinations } })
+      ? dependencySeriesQuery({ ...base, bucketSeconds: bucket, by: 'dependency', scope: { destinations }, rangeSeconds })
       : null,
     config.datasourceUid,
     timeRange,
@@ -74,7 +76,10 @@ export function DependencyInventory() {
       </Alert>
     );
   }
-  if (table.data && rows.length === 0) {
+  if (!table.data) {
+    return <LoadingPlaceholder text="Loading dependencies…" data-testid="apm-dependencies-loading" />;
+  }
+  if (rows.length === 0) {
     return (
       <div className={styles.empty} data-testid="apm-dependencies-empty">
         <strong>No dependencies found</strong>
@@ -86,8 +91,8 @@ export function DependencyInventory() {
     <div className={table.loading ? styles.stale : undefined} data-testid="apm-dependencies">
       <div className={styles.caption}>
         {rows.length} dependencies
-        <Tooltip content={DEPENDENCY_SOURCE_NOTE}>
-          <Icon name="info-circle" size="sm" aria-label={DEPENDENCY_SOURCE_NOTE} />
+        <Tooltip content={sourceNote}>
+          <Icon name="info-circle" size="sm" aria-label={sourceNote} />
         </Tooltip>
       </div>
       <DependencyTable rows={rows} nameHeader="Dependency" renderName={renderName} series={spark.data} bucketSeconds={bucket} />
