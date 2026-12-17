@@ -17,6 +17,7 @@ import { useContract } from '../../contracts/useContract';
 import { formatDuration } from '../../format';
 import { traceDiscoverUrl } from '../../handoff';
 import { useLogsScope } from '../../state/useLogsScope';
+import { InvestigateMenu } from '../InvestigateMenu';
 import { TraceLogs } from '../TraceLogs';
 import { withParam } from './links';
 import { SpanAttributes } from './SpanAttributes';
@@ -68,6 +69,10 @@ export function SpanFlyout({
     timeRange ?? search.timeRange
   );
   const facts = useMemo(() => spanFacts(detail.data?.spanAttributes ?? [], row.kind), [detail.data, row.kind]);
+  const resource = useMemo(
+    () => Object.fromEntries((detail.data?.resourceAttributes ?? []).map((a) => [a.key, a.value])),
+    [detail.data]
+  );
   const spanErrors = errors.filter((e) => e.spanId === row.id);
   const startMs = row.timestampUs / 1000;
   const traceRange = useMemo(() => rangeAround(startMs, row.durationUs / 1000), [startMs, row.durationUs]);
@@ -136,6 +141,14 @@ export function SpanFlyout({
           >
             Open in Discover
           </LinkButton>
+          <InvestigateMenu
+            traceId={traceId}
+            resource={resource}
+            service={row.service}
+            start={startMs}
+            end={startMs + row.durationUs / 1000}
+            spanId={row.id}
+          />
           {facts.dependency && (
             <LinkButton
               size="sm"

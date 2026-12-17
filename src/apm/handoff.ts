@@ -94,3 +94,9 @@ export function traceDiscoverUrl(view: DataView, timeRange: TimeRange, traceId: 
   }
   return buildAppPageUrl('logs', { search: '', filters, timeRange, viewId: view.id, columns: [] });
 }
+
+/** Discover on the logs view, the logs of one resource attribute (host.name, container.id, k8s.pod.name) in `timeRange`. */
+export function resourceLogsDiscoverUrl(view: DataView, timeRange: TimeRange, attribute: string, value: string): string {
+  const filters = [makeFilter(`ResourceAttributes['${attribute}']`, value, '=')];
+  return buildAppPageUrl('logs', { search: '', filters, timeRange, viewId: view.id, columns: [] });
+}
