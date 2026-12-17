@@ -62,6 +62,69 @@ export function topDependencies(rows: DependencyRow[], limit = PANEL_ROWS): Depe
   return [...rows].sort((a, b) => b.impact - a.impact || b.totalMs - a.totalMs).slice(0, limit);
 }
 
+/** The dependencies by impact (ties: the most time spent), the Dependencies tab's default order. */
+export function byImpact(rows: DependencyRow[]): DependencyRow[] {
+  return [...rows].sort((a, b) => b.impact - a.impact || b.totalMs - a.totalMs);
+}
+
+/** Rows per page of the errors and dependencies tables (Kibana's overview pages by 5). */
+export const TABLE_PAGE_SIZE = 5;
+
+export type SortDirection = 'asc' | 'desc';
+export interface TableSort<K extends string> {
+  key: K;
+  direction: SortDirection;
+}
+
+/** A new column sorts most first; the same column again flips the direction. */
+export function nextSort<K extends string>(current: TableSort<K>, key: K): TableSort<K> {
+  if (current.key !== key) {
+    return { key, direction: 'desc' };
+  }
+  return { key, direction: current.direction === 'desc' ? 'asc' : 'desc' };
+}
+
+/** Stable sort on a numeric column; null values go last whatever the direction. */
+export function sortRows<T>(rows: T[], pick: (row: T) => number | null, direction: SortDirection): T[] {
+  const sign = direction === 'asc' ? 1 : -1;
+  return [...rows].sort((a, b) => {
+    const x = pick(a);
+    const y = pick(b);
+    if (x === y) {
+      return 0;
+    }
+    if (x === null) {
+      return 1;
+    }
+    if (y === null) {
+      return -1;
+    }
+    return x > y ? sign : -sign;
+  });
+}
+
+/** The name search of the errors table: case-insensitive on the message and the type; blank keeps all. */
+export function searchErrorRows(rows: ErrorRow[], query: string): ErrorRow[] {
+  const q = query.trim().toLowerCase();
+  if (!q) {
+    return rows;
+  }
+  return rows.filter((r) => r.title.toLowerCase().includes(q) || r.type.toLowerCase().includes(q));
+}
+
+export interface Page<T> {
+  rows: T[];
+  /** 1-based, clamped into 1..pages. */
+  page: number;
+  pages: number;
+}
+
+export function pageOf<T>(rows: T[], page: number, size = TABLE_PAGE_SIZE): Page<T> {
+  const pages = Math.max(1, Math.ceil(rows.length / size));
+  const at = Math.min(Math.max(1, page), pages);
+  return { rows: rows.slice((at - 1) * size, at * size), page: at, pages };
+}
+
 export interface Neighbour {
   id: string;
   name: string;

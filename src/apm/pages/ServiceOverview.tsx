@@ -191,7 +191,7 @@ export function ServiceOverview({ service, transactionType, comparisonSeconds }:
         )}
       </ApmChartGroup>
       {settings.logsOverviewCharts && <OverviewLogCharts service={service} />}
-      <OverviewPanels service={service} />
+      <OverviewPanels service={service} comparisonSeconds={comparisonSeconds} />
       <TransactionsPanel
         groups={groups.data}
         loading={groups.loading}
