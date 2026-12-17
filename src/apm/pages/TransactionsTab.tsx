@@ -3,7 +3,7 @@
  * charts for the service's transactions of the selected type, then the full transactions table.
  * Like the overview, nothing renders until the source probe answers; panels then load in parallel.
  */
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import { css } from '@emotion/css';
 import { GrafanaTheme2 } from '@grafana/data';
 import { Alert, useStyles2 } from '@grafana/ui';
@@ -15,7 +15,7 @@ import { ApmScope } from '../handoff';
 import { bucketSeconds, CHART_BUCKETS, rangeSecondsOf, SPARKLINE_BUCKETS } from '../sql/buckets';
 import { latencyAggOf, TransactionCharts } from '../components/TransactionCharts';
 import { TransactionsTable } from '../components/TransactionsTable';
-import { comparisonOf } from './ServicePage';
+import { comparisonOf, shiftRange } from './ServicePage';
 
 /** Sparklines are fetched for at most this many groups (the highest-impact ones). */
 const SPARKLINE_GROUPS = 50;
@@ -52,7 +52,17 @@ export function TransactionsTab({ service, transactionType }: { service: string;
     refreshNonce
   );
 
-  const loading = probe.loading || groups.loading || spark.loading || chartsLoading;
+  const comparisonRange = useMemo(() => shiftRange(timeRange, comparison.seconds), [timeRange, comparison.seconds]);
+  const previousSpark = useContract(
+    ready && comparison.seconds > 0 && sparkNames.length > 0
+      ? transactionGroupSparklinesQuery({ ...base, bucketSeconds: bucketSeconds(rangeSeconds, SPARKLINE_BUCKETS), names: sparkNames })
+      : null,
+    config.datasourceUid,
+    comparisonRange,
+    refreshNonce
+  );
+
+  const loading = probe.loading || groups.loading || spark.loading || previousSpark.loading || chartsLoading;
   useEffect(() => setLoading(LOADING_KEY, loading), [loading, setLoading]);
   useEffect(() => () => setLoading(LOADING_KEY, false), [setLoading]);
 
@@ -83,6 +93,8 @@ export function TransactionsTab({ service, transactionType }: { service: string;
         loading={groups.loading}
         source={groups.source}
         spark={spark.data}
+        previousSpark={previousSpark.data}
+        comparisonSeconds={comparison.seconds}
         latencyAgg={latencyAgg}
         transactionType={transactionType}
         service={service}

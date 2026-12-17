@@ -14,6 +14,8 @@ import { useApm } from '../ApmContext';
 import { ServiceAlertBadge } from '../alerts/ServiceAlertBadge';
 import { useFiringAlerts } from '../alerts/useFiringAlerts';
 import { CellActions } from '../components/CellActions';
+import { ComparisonSelect } from '../components/ComparisonSelect';
+import { MetricDelta } from '../components/MetricDelta';
 import { ROW_ACTIONS_COLUMN, RowActions } from '../components/RowActions';
 import { Spark } from '../components/Spark';
 import { APM_ROUTE, APM_URL } from '../constants';
@@ -24,6 +26,8 @@ import { formatDuration, formatRate, formatThroughput } from '../format';
 import { bucketSeconds, rangeSecondsOf, SPARKLINE_BUCKETS } from '../sql/buckets';
 import { AlertCounts, DEFAULT_SERVICE_SORT, parseServiceSort, SERVICE_SORT_FIELD_OF_COLUMN, ServiceSort, sortServices } from '../servicesTable';
 import { DEFAULT_TRACE_PAGE_SIZE, parsePage, parsePageSize, TRACE_PAGE_SIZES } from '../tracesTable';
+import { compareSeries } from '../comparisonDelta';
+import { comparisonOf, shiftRange } from './ServicePage';
 
 /** Sparklines are fetched for at most this many services (the table's first pages). */
 const SPARKLINE_SERVICES = 100;
@@ -81,10 +85,31 @@ export function ServicesPage() {
     refreshNonce
   );
 
-  useEffect(() => setLoading('inventory', table.loading || spark.loading), [table.loading, spark.loading, setLoading]);
+  // The previous period: the same contracts on the shifted range (same duration, so the same probe mode); only when comparison is on.
+  const comparison = comparisonOf(search.get(APM_URL.comparison), timeRange);
+  const previousRange = useMemo(() => shiftRange(timeRange, comparison.seconds), [timeRange, comparison.seconds]);
+  const previousTable = useContract(comparison.seconds > 0 ? serviceInventoryQuery(input) : null, config.datasourceUid, previousRange, refreshNonce);
+  const previousSpark = useContract(
+    comparison.seconds > 0 && services.length > 0
+      ? serviceSparklinesQuery({ ...input, services, bucketSeconds: bucketSeconds(rangeSeconds, SPARKLINE_BUCKETS) })
+      : null,
+    config.datasourceUid,
+    previousRange,
+    refreshNonce
+  );
+  const previous = useMemo<PreviousServices | undefined>(
+    () =>
+      comparison.seconds > 0
+        ? { seconds: comparison.seconds, rows: new Map((previousTable.data ?? []).map((r) => [r.service, r])), spark: previousSpark.data }
+        : undefined,
+    [comparison.seconds, previousTable.data, previousSpark.data]
+  );
+
+  const loading = table.loading || spark.loading || previousTable.loading || previousSpark.loading;
+  useEffect(() => setLoading('inventory', loading), [loading, setLoading]);
   useEffect(() => () => setLoading('inventory', false), [setLoading]);
 
-  const columns = useServiceColumns(spark.data, alertCounts, sort.field === 'alerts');
+  const columns = useServiceColumns(spark.data, alertCounts, sort.field === 'alerts', previous);
 
   if (table.error) {
     return (
@@ -107,6 +132,9 @@ export function ServicesPage() {
     <div className={table.loading ? styles.stale : undefined} data-testid="apm-services">
       <div className={styles.caption}>
         {rows.length} services
+        <span className={styles.comparison}>
+          <ComparisonSelect />
+        </span>
         {table.source && (
           <Tooltip content={sourceNote(table.source, rangeSeconds)}>
             <Icon name="info-circle" size="sm" className={styles.info} aria-label={sourceNote(table.source, rangeSeconds)} />
@@ -139,7 +167,19 @@ export function ServicesPage() {
   );
 }
 
-function useServiceColumns(spark: Map<string, SparkPoint[]> | undefined, alertCounts: AlertCounts, sortedByAlerts: boolean) {
+/** The previous period of the inventory (comparison on): its rows and sparkline points, keyed by service. */
+interface PreviousServices {
+  seconds: number;
+  rows: Map<string, ServiceRow>;
+  spark: Map<string, SparkPoint[]> | undefined;
+}
+
+function useServiceColumns(
+  spark: Map<string, SparkPoint[]> | undefined,
+  alertCounts: AlertCounts,
+  sortedByAlerts: boolean,
+  previous: PreviousServices | undefined
+) {
   const styles = useStyles2(getStyles);
   const theme = useTheme2();
   const { search } = useApm();
@@ -150,10 +190,20 @@ function useServiceColumns(spark: Map<string, SparkPoint[]> | undefined, alertCo
       const pts = spark?.get(service) ?? [];
       return { times: pts.map((p) => p.time), values: pts.map(pick) };
     };
-    const metricCell = (text: string, s: { times: number[]; values: Array<number | null> }, color: string) => (
+    const metricCell = (
+      text: string,
+      s: { times: number[]; values: Array<number | null> },
+      color: string,
+      service: string,
+      pick: (p: SparkPoint) => number | null,
+      delta: { current: number | null; previous: number | null | undefined; higherIsWorse?: boolean }
+    ) => (
       <div className={styles.metric}>
-        <Spark times={s.times} values={s.values} color={color} />
-        <span className={styles.metricText}>{text}</span>
+        <Spark times={s.times} values={s.values} color={color} compare={compareSeries(previous?.spark?.get(service), previous?.seconds ?? 0, pick)} />
+        <span className={styles.metricText}>
+          {text}
+          {previous && <MetricDelta {...delta} />}
+        </span>
       </div>
     );
     // Kibana shows the Alerts column only when an alert is active.
@@ -212,7 +262,10 @@ function useServiceColumns(spark: Map<string, SparkPoint[]> | undefined, alertCo
           metricCell(
             formatDuration(row.original.latencyMs),
             series(row.original.service, (p) => p.latencyMs),
-            theme.visualization.getColorByName('blue')
+            theme.visualization.getColorByName('blue'),
+            row.original.service,
+            (p) => p.latencyMs,
+            { current: row.original.latencyMs, previous: previous?.rows.get(row.original.service)?.latencyMs, higherIsWorse: true }
           ),
       },
       {
@@ -224,7 +277,10 @@ function useServiceColumns(spark: Map<string, SparkPoint[]> | undefined, alertCo
           metricCell(
             formatThroughput(row.original.throughput),
             series(row.original.service, (p) => p.throughput),
-            theme.visualization.getColorByName('green')
+            theme.visualization.getColorByName('green'),
+            row.original.service,
+            (p) => p.throughput,
+            { current: row.original.throughput, previous: previous?.rows.get(row.original.service)?.throughput }
           ),
       },
       {
@@ -236,7 +292,10 @@ function useServiceColumns(spark: Map<string, SparkPoint[]> | undefined, alertCo
           metricCell(
             formatRate(row.original.failureRate),
             series(row.original.service, (p) => p.failureRate),
-            theme.visualization.getColorByName('red')
+            theme.visualization.getColorByName('red'),
+            row.original.service,
+            (p) => p.failureRate,
+            { current: row.original.failureRate, previous: previous?.rows.get(row.original.service)?.failureRate, higherIsWorse: true }
           ),
       },
     ]
@@ -249,7 +308,7 @@ function useServiceColumns(spark: Map<string, SparkPoint[]> | undefined, alertCo
           ),
         },
       ]);
-  }, [spark, styles, theme, search, location.search, alertCounts, sortedByAlerts]);
+  }, [spark, styles, theme, search, location.search, alertCounts, sortedByAlerts, previous]);
 }
 
 function sourceNote(source: string, rangeSeconds: number): string {
@@ -268,6 +327,9 @@ const getStyles = (theme: GrafanaTheme2) => ({
     color: ${theme.colors.text.secondary};
     font-size: ${theme.typography.bodySmall.fontSize};
     margin-bottom: ${theme.spacing(1)};
+  `,
+  comparison: css`
+    margin-left: auto;
   `,
   info: css`
     color: ${theme.colors.text.secondary};

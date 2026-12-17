@@ -23,6 +23,7 @@ import { InstancesPanel } from '../components/InstancesPanel';
 import { ROW_ACTIONS_COLUMN, RowActions } from '../components/RowActions';
 import { OverviewPanels } from '../components/overview/OverviewPanels';
 import { Spark, SPARK_COMPACT_WIDTH } from '../components/Spark';
+import { compareSeries } from '../comparisonDelta';
 import { APM_ROUTE, APM_URL } from '../constants';
 import {
   rootProbeQuery,
@@ -112,7 +113,16 @@ export function ServiceOverview({ service, transactionType, comparisonSeconds }:
     refreshNonce
   );
 
-  const loading = probe.loading || series.loading || previous.loading || groups.loading || spark.loading;
+  const previousSpark = useContract(
+    ready && comparisonSeconds > 0 && sparkNames.length > 0
+      ? transactionGroupSparklinesQuery({ ...base, bucketSeconds: bucketSeconds(rangeSeconds, SPARKLINE_BUCKETS), names: sparkNames })
+      : null,
+    config.datasourceUid,
+    comparisonRange,
+    refreshNonce
+  );
+
+  const loading = probe.loading || series.loading || previous.loading || groups.loading || spark.loading || previousSpark.loading;
   useEffect(() => setLoading('overview', loading), [loading, setLoading]);
   useEffect(() => () => setLoading('overview', false), [setLoading]);
   // The Instances panel reports through `onLoading`; clear its key when the overview goes away mid-load.
@@ -198,6 +208,8 @@ export function ServiceOverview({ service, transactionType, comparisonSeconds }:
         loading={groups.loading}
         source={groups.source}
         spark={spark.data}
+        previousSpark={previousSpark.data}
+        comparisonSeconds={comparisonSeconds}
         latencyAgg={latencyAgg}
         transactionType={transactionType}
         service={service}
@@ -230,6 +242,9 @@ interface TransactionsProps {
   loading: boolean;
   source: SpanSource | undefined;
   spark: Map<string, TimePoint[]> | undefined;
+  /** Comparison: the previous period's sparkline points (dashed behind the current ones) and how far back it lies; 0 = off. */
+  previousSpark?: Map<string, TimePoint[]> | undefined;
+  comparisonSeconds: number;
   latencyAgg: LatencyAgg;
   transactionType: string;
   service: string;
@@ -254,9 +269,21 @@ function TransactionsPanel(p: TransactionsProps) {
       const pts = p.spark?.get(name) ?? [];
       return { times: pts.map((t) => t.time), values: pts.map(pick) };
     };
-    const metric = (text: string, s: { times: number[]; values: Array<number | null> }, color: string) => (
+    const metric = (
+      text: string,
+      s: { times: number[]; values: Array<number | null> },
+      color: string,
+      name: string,
+      pick: (t: TimePoint) => number | null
+    ) => (
       <div className={styles.metric}>
-        <Spark times={s.times} values={s.values} color={color} width={SPARK_COMPACT_WIDTH} />
+        <Spark
+          times={s.times}
+          values={s.values}
+          color={color}
+          width={SPARK_COMPACT_WIDTH}
+          compare={compareSeries(p.previousSpark?.get(name), p.comparisonSeconds, pick)}
+        />
         <span className={styles.metricText}>{text}</span>
       </div>
     );
@@ -283,7 +310,7 @@ function TransactionsPanel(p: TransactionsProps) {
         sortType: numberSort((g) => latencyOf(g)),
         sortDescFirst: true,
         cell: ({ row }: { row: { original: TransactionGroup } }) =>
-          metric(formatDuration(latencyOf(row.original)), series(row.original.name, (t) => t.avgMs), theme.visualization.getColorByName('blue')),
+          metric(formatDuration(latencyOf(row.original)), series(row.original.name, (t) => t.avgMs), theme.visualization.getColorByName('blue'), row.original.name, (t) => t.avgMs),
       },
       {
         id: 'tpm',
@@ -291,7 +318,7 @@ function TransactionsPanel(p: TransactionsProps) {
         sortType: numberSort((g) => g.tpm),
         sortDescFirst: true,
         cell: ({ row }: { row: { original: TransactionGroup } }) =>
-          metric(formatThroughput(row.original.tpm), series(row.original.name, (t) => t.tpm), theme.visualization.getColorByName('green')),
+          metric(formatThroughput(row.original.tpm), series(row.original.name, (t) => t.tpm), theme.visualization.getColorByName('green'), row.original.name, (t) => t.tpm),
       },
       {
         id: 'failureRate',
@@ -299,7 +326,7 @@ function TransactionsPanel(p: TransactionsProps) {
         sortType: numberSort((g) => g.failureRate),
         sortDescFirst: true,
         cell: ({ row }: { row: { original: TransactionGroup } }) =>
-          metric(formatRate(row.original.failureRate), series(row.original.name, (t) => t.failureRate), theme.visualization.getColorByName('red')),
+          metric(formatRate(row.original.failureRate), series(row.original.name, (t) => t.failureRate), theme.visualization.getColorByName('red'), row.original.name, (t) => t.failureRate),
       },
       {
         id: 'impact',
@@ -325,7 +352,7 @@ function TransactionsPanel(p: TransactionsProps) {
         ),
       },
     ];
-  }, [p.spark, p.latencyAgg, p.transactionType, p.scope, latencyColumn, transactionsPath, location.search, styles, theme]);
+  }, [p.spark, p.previousSpark, p.comparisonSeconds, p.latencyAgg, p.transactionType, p.scope, latencyColumn, transactionsPath, location.search, styles, theme]);
 
   return (
     <div className={styles.panel} data-testid="apm-transactions">

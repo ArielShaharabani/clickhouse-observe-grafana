@@ -8,7 +8,9 @@ import { css } from '@emotion/css';
 import { GrafanaTheme2 } from '@grafana/data';
 import { Icon, InteractiveTable, Tooltip, useStyles2, useTheme2 } from '@grafana/ui';
 import { DependencyRow, SeriesPoint } from '../contracts/dependencies';
+import { compareSeries } from '../comparisonDelta';
 import { formatDuration, formatRate, formatThroughput } from '../format';
+import { MetricDelta } from './MetricDelta';
 import { ROW_ACTIONS_COLUMN } from './RowActions';
 import { Spark } from './Spark';
 
@@ -17,6 +19,14 @@ export const DEPENDENCY_PAGE_SIZE = 25;
 const FAILED_HELP =
   'The percentage of failed calls: exit spans with status Error. HTTP 4xx responses are failures only when the instrumentation marks them as errors.';
 const IMPACT_HELP = 'The most used and slowest dependencies. Calculated by multiplying latency by throughput, scaled 0 to 100.';
+
+/** The previous period of a table (comparison on): its rows by name and its series, drawn dashed with a delta under each value. */
+export interface PreviousDependencies {
+  /** Seconds the previous period lies before the shown one. */
+  seconds: number;
+  rows: Map<string, DependencyRow>;
+  series: Map<string, SeriesPoint[]> | undefined;
+}
 
 interface Props<T extends DependencyRow> {
   rows: T[];
@@ -30,10 +40,12 @@ interface Props<T extends DependencyRow> {
   getRowId?: (row: T) => string;
   /** The row's actions menu (a last, narrow column); absent = no column. */
   renderActions?: (row: T) => React.ReactNode;
+  /** Comparison: absent = off. */
+  previous?: PreviousDependencies;
   'data-testid'?: string;
 }
 
-export function DependencyTable<T extends DependencyRow>({ rows, nameHeader, renderName, series, bucketSeconds, getRowId, renderActions, ...rest }: Props<T>) {
+export function DependencyTable<T extends DependencyRow>({ rows, nameHeader, renderName, series, bucketSeconds, getRowId, renderActions, previous, ...rest }: Props<T>) {
   const styles = useStyles2(getStyles);
   const theme = useTheme2();
   const columns = useMemo(() => {
@@ -41,13 +53,26 @@ export function DependencyTable<T extends DependencyRow>({ rows, nameHeader, ren
       const pts = series?.get(name) ?? [];
       return { times: pts.map((p) => p.time), values: pts.map(pick) };
     };
-    const metric = (text: string, s: { times: number[]; values: Array<number | null> }, color: string) => (
+    const metric = (
+      text: string,
+      s: { times: number[]; values: Array<number | null> },
+      color: string,
+      row: T,
+      pick: (p: SeriesPoint) => number | null,
+      delta: { current: number | null; previous: number | null | undefined; higherIsWorse?: boolean }
+    ) => (
       <div className={styles.metric}>
-        <Spark times={s.times} values={s.values} color={color} />
-        <span className={styles.metricText}>{text}</span>
+        <Spark times={s.times} values={s.values} color={color} compare={compareSeries(previous?.series?.get(row.name), previous?.seconds ?? 0, pick)} />
+        <span className={styles.metricText}>
+          {text}
+          {previous && <MetricDelta {...delta} />}
+        </span>
       </div>
     );
     const minutes = bucketSeconds / 60;
+    const latencyOfPoint = (p: SeriesPoint) => (p.calls > 0 ? p.totalMs / p.calls : null);
+    const throughputOfPoint = (p: SeriesPoint) => p.calls / minutes;
+    const failureOfPoint = (p: SeriesPoint) => (p.calls > 0 ? p.failures / p.calls : null);
     return [
       {
         id: 'name',
@@ -63,8 +88,11 @@ export function DependencyTable<T extends DependencyRow>({ rows, nameHeader, ren
         cell: ({ row }: { row: { original: T } }) =>
           metric(
             formatDuration(row.original.latencyMs),
-            points(row.original.name, (p) => (p.calls > 0 ? p.totalMs / p.calls : null)),
-            theme.visualization.getColorByName('blue')
+            points(row.original.name, latencyOfPoint),
+            theme.visualization.getColorByName('blue'),
+            row.original,
+            latencyOfPoint,
+            { current: row.original.latencyMs, previous: previous?.rows.get(row.original.name)?.latencyMs, higherIsWorse: true }
           ),
       },
       {
@@ -75,8 +103,11 @@ export function DependencyTable<T extends DependencyRow>({ rows, nameHeader, ren
         cell: ({ row }: { row: { original: T } }) =>
           metric(
             formatThroughput(row.original.throughput),
-            points(row.original.name, (p) => p.calls / minutes),
-            theme.visualization.getColorByName('green')
+            points(row.original.name, throughputOfPoint),
+            theme.visualization.getColorByName('green'),
+            row.original,
+            throughputOfPoint,
+            { current: row.original.throughput, previous: previous?.rows.get(row.original.name)?.throughput }
           ),
       },
       {
@@ -87,8 +118,11 @@ export function DependencyTable<T extends DependencyRow>({ rows, nameHeader, ren
         cell: ({ row }: { row: { original: T } }) =>
           metric(
             formatRate(row.original.failureRate),
-            points(row.original.name, (p) => (p.calls > 0 ? p.failures / p.calls : null)),
-            theme.visualization.getColorByName('red')
+            points(row.original.name, failureOfPoint),
+            theme.visualization.getColorByName('red'),
+            row.original,
+            failureOfPoint,
+            { current: row.original.failureRate, previous: previous?.rows.get(row.original.name)?.failureRate, higherIsWorse: true }
           ),
       },
       {
@@ -102,7 +136,7 @@ export function DependencyTable<T extends DependencyRow>({ rows, nameHeader, ren
         ? [{ ...ROW_ACTIONS_COLUMN, cell: ({ row }: { row: { original: T } }) => <>{renderActions(row.original)}</> }]
         : []),
     ];
-  }, [series, bucketSeconds, nameHeader, renderName, renderActions, styles, theme]);
+  }, [series, bucketSeconds, nameHeader, renderName, renderActions, previous, styles, theme]);
   return (
     <InteractiveTable
       columns={columns}

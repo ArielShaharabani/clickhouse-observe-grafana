@@ -30,6 +30,7 @@ import {
   TxnSort,
 } from '../transactionsTable';
 import { ROW_ACTIONS_COLUMN, RowActions } from './RowActions';
+import { compareSeries } from '../comparisonDelta';
 import { Spark, SPARK_COMPACT_WIDTH } from './Spark';
 import { LATENCY_AGGS, LatencyAgg, sourceNote } from './TransactionCharts';
 
@@ -40,6 +41,9 @@ interface Props {
   loading: boolean;
   source: SpanSource | undefined;
   spark: Map<string, TimePoint[]> | undefined;
+  /** Comparison: the previous period's sparkline points (dashed behind the current ones) and how far back it lies; 0 = off. */
+  previousSpark?: Map<string, TimePoint[]> | undefined;
+  comparisonSeconds: number;
   latencyAgg: LatencyAgg;
   transactionType: string;
   service: string;
@@ -93,9 +97,21 @@ export function TransactionsTable(p: Props) {
       const pts = p.spark?.get(name) ?? [];
       return { times: pts.map((t) => t.time), values: pts.map(pick) };
     };
-    const metric = (text: string, s: { times: number[]; values: Array<number | null> }, color: string) => (
+    const metric = (
+      text: string,
+      s: { times: number[]; values: Array<number | null> },
+      color: string,
+      name: string,
+      pick: (t: TimePoint) => number | null
+    ) => (
       <div className={styles.metric}>
-        <Spark times={s.times} values={s.values} color={color} width={SPARK_COMPACT_WIDTH} />
+        <Spark
+          times={s.times}
+          values={s.values}
+          color={color}
+          width={SPARK_COMPACT_WIDTH}
+          compare={compareSeries(p.previousSpark?.get(name), p.comparisonSeconds, pick)}
+        />
         <span className={styles.metricText}>{text}</span>
       </div>
     );
@@ -123,7 +139,7 @@ export function TransactionsTable(p: Props) {
         header: latencyColumn,
         sortDescFirst: true,
         cell: ({ row }: Cell) =>
-          metric(formatDuration(latencyOf(row.original, p.latencyAgg)), series(row.original.name, (t) => t.avgMs), theme.visualization.getColorByName('blue')),
+          metric(formatDuration(latencyOf(row.original, p.latencyAgg)), series(row.original.name, (t) => t.avgMs), theme.visualization.getColorByName('blue'), row.original.name, (t) => t.avgMs),
       },
       {
         id: 'tpm',
@@ -131,7 +147,7 @@ export function TransactionsTable(p: Props) {
         header: 'Throughput',
         sortDescFirst: true,
         cell: ({ row }: Cell) =>
-          metric(formatThroughput(row.original.tpm), series(row.original.name, (t) => t.tpm), theme.visualization.getColorByName('green')),
+          metric(formatThroughput(row.original.tpm), series(row.original.name, (t) => t.tpm), theme.visualization.getColorByName('green'), row.original.name, (t) => t.tpm),
       },
       {
         id: 'failureRate',
@@ -139,7 +155,7 @@ export function TransactionsTable(p: Props) {
         header: 'Failed transaction rate',
         sortDescFirst: true,
         cell: ({ row }: Cell) =>
-          metric(formatRate(row.original.failureRate), series(row.original.name, (t) => t.failureRate), theme.visualization.getColorByName('red')),
+          metric(formatRate(row.original.failureRate), series(row.original.name, (t) => t.failureRate), theme.visualization.getColorByName('red'), row.original.name, (t) => t.failureRate),
       },
       {
         id: 'impact',
@@ -163,7 +179,7 @@ export function TransactionsTable(p: Props) {
         ),
       },
     ];
-  }, [p.spark, p.latencyAgg, p.transactionType, p.service, latencyColumn, detailPath, location.search, styles, theme]);
+  }, [p.spark, p.previousSpark, p.comparisonSeconds, p.latencyAgg, p.transactionType, p.service, latencyColumn, detailPath, location.search, styles, theme]);
 
   return (
     <div className={styles.panel} data-testid="apm-transactions">

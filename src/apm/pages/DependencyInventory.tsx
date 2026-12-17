@@ -10,12 +10,15 @@ import { Alert, Icon, LoadingPlaceholder, Tooltip, useStyles2 } from '@grafana/u
 import { useLocation } from 'react-router-dom';
 import { useApm } from '../ApmContext';
 import { DependencyName } from '../components/DependencyName';
-import { DependencyTable } from '../components/DependencyTable';
+import { ComparisonSelect } from '../components/ComparisonSelect';
+import { DependencyTable, PreviousDependencies } from '../components/DependencyTable';
 import { RowActions } from '../components/RowActions';
 import { dependencyInventoryQuery, dependencySeriesQuery, DependencyRow } from '../contracts/dependencies';
 import { APPROXIMATE_NOTE, isProbeRange } from '../contracts/probe';
 import { useContract } from '../contracts/useContract';
 import { bucketSeconds, rangeSecondsOf, SPARKLINE_BUCKETS } from '../sql/buckets';
+import { APM_URL } from '../constants';
+import { comparisonOf, shiftRange } from './ServicePage';
 import { dependencyLink } from './dependencyLinks';
 
 /** Sparklines are fetched for the highest-impact dependencies only. */
@@ -44,7 +47,32 @@ export function DependencyInventory() {
     timeRange,
     refreshNonce
   );
-  useEffect(() => setLoading('dependencies', table.loading || spark.loading), [table.loading, spark.loading, setLoading]);
+  // The previous period: the same contracts on the shifted range (same duration, so the same probe mode); only when comparison is on.
+  const comparison = comparisonOf(search.get(APM_URL.comparison), timeRange);
+  const previousRange = useMemo(() => shiftRange(timeRange, comparison.seconds), [timeRange, comparison.seconds]);
+  const previousTable = useContract(
+    comparison.seconds > 0 ? dependencyInventoryQuery({ ...base, rangeSeconds }) : null,
+    config.datasourceUid,
+    previousRange,
+    refreshNonce
+  );
+  const previousSpark = useContract(
+    comparison.seconds > 0 && destinations.length > 0
+      ? dependencySeriesQuery({ ...base, bucketSeconds: bucket, by: 'dependency', scope: { destinations }, rangeSeconds })
+      : null,
+    config.datasourceUid,
+    previousRange,
+    refreshNonce
+  );
+  const previous = useMemo<PreviousDependencies | undefined>(
+    () =>
+      comparison.seconds > 0
+        ? { seconds: comparison.seconds, rows: new Map((previousTable.data ?? []).map((r) => [r.name, r])), series: previousSpark.data }
+        : undefined,
+    [comparison.seconds, previousTable.data, previousSpark.data]
+  );
+  const loading = table.loading || spark.loading || previousTable.loading || previousSpark.loading;
+  useEffect(() => setLoading('dependencies', loading), [loading, setLoading]);
   useEffect(() => () => setLoading('dependencies', false), [setLoading]);
 
   const renderName = useMemo(
@@ -85,8 +113,11 @@ export function DependencyInventory() {
         <Tooltip content={sourceNote}>
           <Icon name="info-circle" size="sm" aria-label={sourceNote} />
         </Tooltip>
+        <span className={styles.comparison}>
+          <ComparisonSelect />
+        </span>
       </div>
-      <DependencyTable rows={rows} nameHeader="Dependency" renderName={renderName} renderActions={renderActions} series={spark.data} bucketSeconds={bucket} />
+      <DependencyTable previous={previous} rows={rows} nameHeader="Dependency" renderName={renderName} renderActions={renderActions} series={spark.data} bucketSeconds={bucket} />
     </div>
   );
 }
@@ -99,6 +130,9 @@ export const getStyles = (theme: GrafanaTheme2) => ({
     color: ${theme.colors.text.secondary};
     font-size: ${theme.typography.bodySmall.fontSize};
     margin-bottom: ${theme.spacing(1)};
+  `,
+  comparison: css`
+    margin-left: auto;
   `,
   nameCell: css`
     display: inline-flex;
