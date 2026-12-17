@@ -114,6 +114,8 @@ export function ServiceOverview({ service, transactionType, comparisonSeconds }:
   const loading = probe.loading || series.loading || previous.loading || groups.loading || spark.loading;
   useEffect(() => setLoading('overview', loading), [loading, setLoading]);
   useEffect(() => () => setLoading('overview', false), [setLoading]);
+  // The Instances panel reports through `onLoading`; clear its key when the overview goes away mid-load.
+  useEffect(() => () => setLoading('instances', false), [setLoading]);
 
   const scope: ApmScope = { view, search: search.search, filters: search.filters, timeRange, service, transactionsOnly: true };
   const comparisonLabel = COMPARISONS.find((c) => c.seconds === comparisonSeconds && c.seconds > 0)?.label;

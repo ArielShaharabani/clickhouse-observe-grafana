@@ -146,7 +146,7 @@ function ApmShellBody({ children }: { children: React.ReactNode }) {
 
   return (
     <div className={styles.page} data-testid="apm-page">
-      <QueryProgress active={anyLoading} />
+      <QueryProgress active={anyLoading} variant="bar" />
       <FieldsContext.Provider value={discovery}>
         <QueryBar
           hideDataViewPicker
@@ -197,6 +197,8 @@ function ApmShellBody({ children }: { children: React.ReactNode }) {
       <div className={styles.navRow}>
         <ApmTabs />
         <div className={styles.env}>
+          {/* In the flow of the tab row: a slow query's chip never covers the tabs or controls. */}
+          <QueryProgress active={anyLoading} variant="inline" />
           <span className={styles.envLabel}>Environment</span>
           <Combobox
             aria-label="Environment"

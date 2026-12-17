@@ -47,6 +47,9 @@ export function useContract<T>(
   const to = String(timeRange.raw.to.valueOf());
   useEffect(() => {
     if (!query || !datasourceUid) {
+      // A request aborted because the query went away (a gated page) must not stay "loading" forever.
+      // eslint-disable-next-line react-hooks/set-state-in-effect
+      setState((s) => (s.loading ? { ...s, loading: false } : s));
       return undefined;
     }
     const abort = new AbortController();
