@@ -23,19 +23,27 @@ import { tableKey } from '../../state/sharedSearch';
 import { prefixRoute } from '../../utils/utils.routing';
 import { DEFAULT_LOGS_QUERY_STATE } from '../../types';
 import { ApmContext, ApmContextValue } from '../ApmContext';
+import { AlertsMenu } from '../alerts/AlertsMenu';
+import { HeaderMenu } from './HeaderMenu';
 import { APM_ROUTE, APM_URL, ENVIRONMENT_ALL } from '../constants';
 import { environmentCondition, environmentLabel, environmentsQuery } from '../contracts/environments';
 import { useContract } from '../contracts/useContract';
+import { ServiceGroupBar } from './ServiceGroupBar';
+import { groupById, groupCondition } from '../serviceGroups';
 import { resolveApmSettings, useApmSettings } from '../settings';
 import { useApmSearch } from '../state/useApmSearch';
+import { withVirtualFields } from '../virtualFields';
 
 /** Top-level APM pages, in tab order. */
+const SERVICE_GROUPS_TAB = 'service-groups';
+
 export const APM_TABS = [
   { id: 'services', label: 'Services', icon: 'list-ul' },
   { id: 'traces', label: 'Traces', icon: 'gf-traces' },
   { id: 'dependencies', label: 'Dependencies', icon: 'sitemap' },
   { id: 'databases', label: 'Databases', icon: 'database' },
   { id: 'service-map', label: 'Service map', icon: 'share-alt' },
+  { id: SERVICE_GROUPS_TAB, label: 'Service groups', icon: 'folder' },
 ] as const;
 
 export function ApmShell({ children }: { children: React.ReactNode }) {
@@ -59,6 +67,8 @@ export function ApmShell({ children }: { children: React.ReactNode }) {
   return <ApmShellBody>{children}</ApmShellBody>;
 }
 
+/** Pages without a service on screen: the services, traces, dependencies and service map lists. */
+const GLOBAL_PAGE = /\/apm\/(services|traces|dependencies|service-map)\/?$/;
 const SEARCH_PLACEHOLDER = 'Filter spans with KQL  ·  ServiceName:checkout  ·  ResourceAttributes.service.version:3.2.0';
 const SERVICE_SEARCH_PLACEHOLDER = 'Filter spans with KQL  ·  SpanName:"GET /api"  ·  ResourceAttributes.service.version:3.2.0';
 
@@ -72,11 +82,14 @@ function ApmShellBody({ children }: { children: React.ReactNode }) {
   // The Traces list shows an invalid query as its empty state (Kibana), not as an error bar.
   const { pathname } = useLocation();
   const onTracesList = /\/apm\/traces\/?$/.test(pathname);
+  const onGlobalPage = GLOBAL_PAGE.test(pathname);
   // A service page is already scoped to one service: its example filters on other fields.
   const searchPlaceholder = /\/apm\/services\/[^/]+/.test(pathname) ? SERVICE_SEARCH_PLACEHOLDER : SEARCH_PLACEHOLDER;
 
   const discovery = useFieldDiscovery(config, timeRange, { textIndexes: false });
-  const fieldIndex = useMemo(() => buildFieldIndex(discovery.fields), [discovery.fields]);
+  const fields = useMemo(() => withVirtualFields(discovery.fields), [discovery.fields]);
+  const fieldIndex = useMemo(() => buildFieldIndex(fields), [fields]);
+  const fieldsContext = useMemo(() => ({ ...discovery, fields }), [discovery, fields]);
   const { loadValues, loadMapKeys } = useAutocompleteSources({
     config,
     query: { ...DEFAULT_LOGS_QUERY_STATE, search: search.search, filters: search.filters },
@@ -87,9 +100,14 @@ function ApmShellBody({ children }: { children: React.ReactNode }) {
   // Search + pills + environment, compiled once per change. A query that does not parse is shown
   // under the bar and leaves the pages on their last good conditions.
   const [invalidQuery, setInvalidQuery] = useState<string | null>(null);
+  const group = groupById(settings.serviceGroups, search.get(APM_URL.serviceGroup));
   const compiled = useMemo(() => {
     try {
       const out = [...buildFilterConditions(search.filters, config, fieldIndex)];
+      // The open service group scopes every page (inventory, map...) like one more search term.
+      if (group) {
+        out.unshift(groupCondition(group, config, fieldIndex));
+      }
       if (search.search.trim()) {
         // Parenthesised: a top-level `a or b` compiles to `(a) OR (b)`, which must not bind to the
         // service / time conditions the contracts AND after it.
@@ -100,7 +118,7 @@ function ApmShellBody({ children }: { children: React.ReactNode }) {
     } catch (e) {
       return { conditions: null, error: e instanceof Error ? e.message : String(e) };
     }
-  }, [search.search, search.filters, search.environment, config, fieldIndex]);
+  }, [search.search, search.filters, search.environment, group, config, fieldIndex]);
   const [lastGood, setLastGood] = useState<string[]>([]);
   useEffect(() => {
     if (compiled.conditions) {
@@ -137,18 +155,19 @@ function ApmShellBody({ children }: { children: React.ReactNode }) {
       config,
       database,
       search,
+      fieldIndex,
       conditions: compiled.conditions ?? lastGood,
       queryError,
       refreshNonce,
       setLoading,
     }),
-    [activeView, config, database, search, compiled.conditions, lastGood, queryError, refreshNonce, setLoading]
+    [activeView, config, database, search, fieldIndex, compiled.conditions, lastGood, queryError, refreshNonce, setLoading]
   );
 
   return (
     <div className={styles.page} data-testid="apm-page">
       <QueryProgress active={anyLoading} variant="bar" />
-      <FieldsContext.Provider value={discovery}>
+      <FieldsContext.Provider value={fieldsContext}>
         <QueryBar
           hideDataViewPicker
           placeholder={searchPlaceholder}
@@ -195,6 +214,10 @@ function ApmShellBody({ children }: { children: React.ReactNode }) {
           {queryError}
         </Alert>
       )}
+      {/* ServiceGroupBar reads useApm(): it needs the provider (rendered bare, it failed the whole plugin load). */}
+      <ApmContext.Provider value={value}>
+        <ServiceGroupBar />
+      </ApmContext.Provider>
       <div className={styles.navRow}>
         <ApmTabs />
         <div className={styles.env}>
@@ -214,6 +237,13 @@ function ApmShellBody({ children }: { children: React.ReactNode }) {
               })
             }
           />
+          {/* Header Alerts menu on the global pages (APM-GLOBAL-02); service pages have their own. */}
+          {onGlobalPage && (
+            <ApmContext.Provider value={value}>
+              <AlertsMenu service="" environment={search.environment} transactionType="" />
+              <HeaderMenu />
+            </ApmContext.Provider>
+          )}
         </div>
       </div>
       <ApmContext.Provider value={value}>{children}</ApmContext.Provider>
@@ -241,11 +271,21 @@ function ApmTabs() {
           label={t.label}
           icon={t.icon}
           active={current === t.id}
-          onChangeTab={() => navigate({ pathname: prefixRoute(`${APM_ROUTE}/${t.id}`), search: location.search })}
+          onChangeTab={() => navigate({ pathname: prefixRoute(`${APM_ROUTE}/${t.id}`), search: tabSearch(t.id, location.search) })}
         />
       ))}
     </TabsBar>
   );
+}
+
+/** A tab click keeps the search context; the groups list drops the open group (Kibana). */
+function tabSearch(tab: string, search: string): string {
+  if (tab !== SERVICE_GROUPS_TAB) {
+    return search;
+  }
+  const params = new URLSearchParams(search);
+  params.delete(APM_URL.serviceGroup);
+  return params.toString();
 }
 
 function NoTracesView() {

@@ -72,7 +72,9 @@ export function useApmSearch(): ApmSearch {
     [update, timeRange]
   );
 
-  return {
+  // One stable object per URL state: a new object every render rebuilt every table's columns, which
+  // remounted their cells (an open row Actions menu closed at once) and re-ran memoised work.
+  return useMemo(() => ({
     search,
     filters,
     timeRange,
@@ -99,7 +101,7 @@ export function useApmSearch(): ApmSearch {
         sp.delete('filters');
       }),
     params,
-  };
+  }), [search, filters, timeRange, params, settings, update, setFilters]);
 }
 
 function setOrDelete(sp: URLSearchParams, key: string, value: string | undefined): void {

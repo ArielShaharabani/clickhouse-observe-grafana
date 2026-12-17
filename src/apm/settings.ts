@@ -10,6 +10,8 @@ import { createContext, useContext } from 'react';
 import { TRACES_TABLE, LOGS_TABLE } from './constants';
 import { DataView } from '../types';
 import { DEFAULT_LOG_ROLES, LogRoles } from './contracts/logs';
+import type { CustomLink } from './customLinks';
+import type { ServiceGroup } from './serviceGroups';
 
 export interface ApmSettings {
   /** Data view on the exporter's traces table. Unset = the first view on a table named otel_traces. */
@@ -25,6 +27,10 @@ export interface ApmSettings {
   defaultEnvironment?: string;
   /** Most services the inventory shows (Kibana apmMaxNumberOfServices); unset = DEFAULT_MAX_SERVICES. */
   maxServices?: number;
+  /** Saved service groups (Kibana service groups): KQL queries that scope the inventory and map. */
+  serviceGroups?: ServiceGroup[];
+  /** Custom links for the Investigate menu (Kibana custom links). */
+  customLinks?: CustomLink[];
 }
 
 export const DEFAULT_MAX_SERVICES = 1000;

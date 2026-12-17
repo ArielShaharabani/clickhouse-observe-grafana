@@ -70,7 +70,7 @@ function kqlIsToSql(node: KqlIs, config: SourceConfig, index?: FieldIndex): stri
     const resolved = resolveField(node.field, config, index);
     // Unresolved → direct column reference, same fallback kqlIsToSql/kqlRangeToSql use below.
     const expr = resolved?.sqlExpr ?? node.field;
-    return existsSql(maybeQuote(expr), resolved);
+    return existsSql(maybeQuote(expr, resolved), resolved);
   }
 
   // ── Named field ──────────────────────────────────────────────────────────
@@ -117,9 +117,9 @@ function valueSql(node: KqlIs, sqlExpr: string, kind: FieldKind, index?: FieldIn
   // A JSON path holding an array matches when any element does (Kibana's multi-value semantics);
   // `arr = 'x'` itself fails in ClickHouse ("Array does not start with '['").
   if (resolved?.array && node.isWildcard) {
-    return anyElementPredicate(maybeQuote(sqlExpr), quoteString(wildcardLike(val)), true);
+    return anyElementPredicate(maybeQuote(sqlExpr, resolved), quoteString(wildcardLike(val)), true);
   }
-  const listed = node.isWildcard ? undefined : listPredicate(maybeQuote(sqlExpr), resolved, [val], quoteString);
+  const listed = node.isWildcard ? undefined : listPredicate(maybeQuote(sqlExpr, resolved), resolved, [val], quoteString);
   if (listed) {
     return listed;
   }
@@ -128,7 +128,7 @@ function valueSql(node: KqlIs, sqlExpr: string, kind: FieldKind, index?: FieldIn
   // Check before isPhrase so "err*" with quotes can't override.
   if (node.isWildcard) {
     // A JSON path can be numeric / boolean, which ILIKE refuses ("Illegal type UInt32").
-    return ilikeSql(likeLhs(maybeQuote(sqlExpr), resolved ?? { kind }), wildcardLike(val), index);
+    return ilikeSql(likeLhs(maybeQuote(sqlExpr, resolved), resolved ?? { kind }), wildcardLike(val), index);
   }
 
   // Phrase — behavior is field-kind-dependent:
@@ -137,21 +137,21 @@ function valueSql(node: KqlIs, sqlExpr: string, kind: FieldKind, index?: FieldIn
   //                 are never typed as true/false/null — QuotedString always stays a string)
   if (node.isPhrase) {
     if (kind === 'text') {
-      return phraseMatch(maybeQuote(sqlExpr), val);
+      return phraseMatch(maybeQuote(sqlExpr, resolved), val);
     }
-    const intPhrase = integerEquals(maybeQuote(sqlExpr), resolved, val);
-    return intPhrase ?? `${equalsLhs(maybeQuote(sqlExpr), resolved)} = ${quoteString(val)}`;
+    const intPhrase = integerEquals(maybeQuote(sqlExpr, resolved), resolved, val);
+    return intPhrase ?? `${equalsLhs(maybeQuote(sqlExpr, resolved), resolved)} = ${quoteString(val)}`;
   }
 
   // Unquoted text column → substring contains (full-text behaviour).
   if (kind === 'text') {
-    return ilikeSql(maybeQuote(sqlExpr), '%' + escapeLike(val) + '%', index);
+    return ilikeSql(maybeQuote(sqlExpr, resolved), '%' + escapeLike(val) + '%', index);
   }
 
   // Unquoted exact / map / json column → equality, with true/false/null typed literals (the KQL
   // grammar's UnquotedLiteral converts these three exact-case sequences to typed nodes rather
   // than strings).
-  const col = maybeQuote(sqlExpr);
+  const col = maybeQuote(sqlExpr, resolved);
   if (comparesAsText(col, resolved)) {
     // A typed scalar JSON subcolumn compares as text, so true/false stay quoted literals.
     return val === 'null' ? `${nullLhs(col, resolved)} IS NULL` : `${equalsLhs(col, resolved)} = ${quoteString(val)}`;
@@ -192,7 +192,7 @@ function fieldWildcardSql(node: KqlIs, field: string, config: SourceConfig, inde
   const clauses = Array.from(matched.values()).map((f) => {
     const resolved = resolveField(f.sqlExpr, config, index);
     if (node.isExists) {
-      return existsSql(maybeQuote(f.sqlExpr), resolved);
+      return existsSql(maybeQuote(f.sqlExpr, resolved), resolved);
     }
     return valueSql(node, f.sqlExpr, resolved?.kind ?? 'exact', index, resolved ?? undefined);
   });
@@ -230,12 +230,12 @@ function kqlRangeToSql(node: KqlRange, config: SourceConfig, index?: FieldIndex)
   // Dynamic) or a non-numeric value then never matches — `toFloat64` read a missing Dynamic value
   // as 0 (so `< 100` matched every row without the path) and threw on text like 'dave'.
   const lhs = !isNumeric
-    ? maybeQuote(sqlExpr)
+    ? maybeQuote(sqlExpr, resolved)
     : kind === 'json'
-      ? numericLhs(maybeQuote(sqlExpr), resolved)
+      ? numericLhs(maybeQuote(sqlExpr, resolved), resolved)
       : kind === 'map'
-        ? `toFloat64(${maybeQuote(sqlExpr)})`
-        : maybeQuote(sqlExpr);
+        ? `toFloat64(${maybeQuote(sqlExpr, resolved)})`
+        : maybeQuote(sqlExpr, resolved);
   return `${lhs} ${op} ${sqlVal}`;
 }
 
@@ -299,6 +299,7 @@ function escapeRe2(s: string): string {
  * Quote a SQL expression only if it doesn't already contain special characters
  * that indicate it's already a complex expression (map accessor, function call, etc.).
  */
-function maybeQuote(expr: string): string {
-  return quoteIdentifier(expr);
+function maybeQuote(expr: string, resolved?: ResolvedField | null): string {
+  // The plugin's own computed fields (APM virtual fields) are code, not names: emit them as is.
+  return resolved?.trustedExpr ? `(${expr})` : quoteIdentifier(expr);
 }

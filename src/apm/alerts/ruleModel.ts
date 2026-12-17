@@ -6,6 +6,7 @@
 import {
   ALERT_DEFAULTS,
   ALERT_FOLDER_UID,
+  ALERT_GUIDE_ANNOTATION,
   ALERT_GROUP_PREFIX,
   ALERT_LABEL,
   ALERT_PARAMS_ANNOTATION,
@@ -34,21 +35,23 @@ export const KIND_LABEL: Record<AlertKind, string> = {
   latency: 'Latency threshold',
   failedRate: 'Failed transaction rate threshold',
   errorCount: 'Error count threshold',
+  baseline: 'Baseline deviation',
 };
 
 export const KIND_UNIT: Record<AlertKind, string> = {
   latency: ALERT_DEFAULTS.latency.unit,
   failedRate: ALERT_DEFAULTS.failedRate.unit,
   errorCount: ALERT_DEFAULTS.errorCount.unit,
+  baseline: ALERT_DEFAULTS.baseline.unit,
 };
 
 export function defaultParams(kind: AlertKind, ctx: { service: string; environment: string; transactionType: string }): RuleParams {
   return {
     kind,
-    name: `${KIND_LABEL[kind]} | ${ctx.service}`,
+    name: ruleName(kind, ctx.service),
     service: ctx.service,
     environment: ctx.environment,
-    transactionType: kind === 'errorCount' ? '' : ctx.transactionType,
+    transactionType: kind === 'errorCount' || kind === 'baseline' ? '' : ctx.transactionType,
     transactionName: '',
     aggregation: 'avg',
     threshold: ALERT_DEFAULTS[kind].threshold,
@@ -62,6 +65,11 @@ export function defaultParams(kind: AlertKind, ctx: { service: string; environme
     kqlCondition: '',
     tags: defaultTags(ctx.service),
   };
+}
+
+/** Kibana's default rule name; without a service (the global header menu) just the kind. */
+export function ruleName(kind: AlertKind, service: string): string {
+  return service ? `${KIND_LABEL[kind]} | ${service}` : KIND_LABEL[kind];
 }
 
 export function groupName(intervalMinutes: number): string {
@@ -93,6 +101,7 @@ export function buildRule(params: RuleParams, ctx: { datasourceUid: string; data
     annotations: {
       [ALERT_PARAMS_ANNOTATION]: JSON.stringify(params),
       [ALERT_SUMMARY_ANNOTATION]: summary(params),
+      ...(params.guide?.trim() ? { [ALERT_GUIDE_ANNOTATION]: params.guide } : {}),
       [ALERT_VALUE_ANNOTATION]: `{{ printf "%.2f" $values.${ALERT_REF.reduce}.Value }}`,
     },
     ...(params.contactPoint ? { notification_settings: { receiver: params.contactPoint } } : {}),
@@ -143,6 +152,9 @@ export function buildRule(params: RuleParams, ctx: { datasourceUid: string; data
 
 /** One-line description kept in the rule's summary annotation (and so in notifications). */
 export function summary(p: RuleParams): string {
+  if (p.kind === 'baseline') {
+    return `Baseline deviation of ${p.service} is above score ${p.threshold} (same hour of the previous days)`;
+  }
   const what =
     p.kind === 'latency' ? `Transaction latency (${p.aggregation})` : p.kind === 'failedRate' ? 'Failed transaction rate' : 'Error count';
   const filtered = p.kql ? ` (filter: ${p.kql})` : '';

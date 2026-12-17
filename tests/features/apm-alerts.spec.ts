@@ -22,6 +22,20 @@ test.describe('APM alerts', () => {
       await page.request.delete(`/api/v1/provisioning/alert-rules/${r.uid}`);
     }
   });
+  test('the header Alerts menu on the services list opens a rule flyout with a service picker', async ({ page }) => {
+    await page.goto(INVENTORY);
+    await expect(page.getByTestId('apm-header-menu')).toBeVisible();
+    await page.getByTestId('apm-alerts-menu').click();
+    await page.getByRole('menuitem', { name: 'Create error count rule' }).click();
+    const flyout = page.getByTestId('apm-rule-flyout');
+    await expect(flyout.getByRole('textbox', { name: 'Rule name' })).toHaveValue('Error count threshold');
+    await expect(page.getByTestId('apm-rule-save')).toBeDisabled();
+    // The picker lists every service in a scrolling list: type to filter it to one.
+    await flyout.locator('#apm-rule-service-select').fill('payment');
+    await page.getByRole('option', { name: 'payment' }).click();
+    await expect(flyout.getByRole('textbox', { name: 'Rule name' })).toHaveValue('Error count threshold | payment');
+    await expect(page.getByTestId('apm-rule-save')).toBeEnabled();
+  });
   test('creates a latency rule from the Alerts menu and lists it on the Alerts tab', async ({ page }) => {
     await page.goto(OVERVIEW);
     await page.getByTestId('apm-alerts-menu').click();

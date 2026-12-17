@@ -23,10 +23,12 @@ import { useNavigate } from 'react-router-dom';
 import { useApm } from '../ApmContext';
 import { APM_URL } from '../constants';
 import { useFiringAlerts } from '../alerts/useFiringAlerts';
+import { useBaseline } from '../baseline/useBaseline';
 import {
   isProbeRange,
   messagingConsumersQuery,
   ProbeCoverage,
+  RUM_LANGUAGE,
   serviceLanguagesQuery,
   serviceMapDependenciesQuery,
   serviceMapEdgesQuery,
@@ -38,6 +40,8 @@ import { rangeSecondsOf } from '../sql/buckets';
 import { buildFlow, findMatches, stepMatch } from '../serviceMap/flow/build';
 import { FindBox } from '../serviceMap/flow/controls/FindBox';
 import { FilterPanel } from '../serviceMap/flow/controls/FilterPanel';
+import { DiagnosticPanel } from '../serviceMap/flow/controls/DiagnosticPanel';
+import { HiddenNodes } from '../serviceMap/flow/controls/HiddenNodes';
 import { Legend } from '../serviceMap/flow/controls/Legend';
 import { MAX_DRAWN_NODES, SizeGate } from '../serviceMap/flow/controls/SizeGate';
 import { DependencyNode } from '../serviceMap/flow/nodes/DependencyNode';
@@ -58,7 +62,9 @@ import {
   nodeSetChangedALot,
   MAX_VISIBLE_ALL,
 } from '../serviceMap/filters';
+import { missingConnectionsHint } from '../serviceMap/diagnose';
 import { buildServiceGraph, ServiceGraph } from '../serviceMap/graph';
+import { dependencyIdsOf, hiddenFromUrl, hiddenLabel, hiddenToUrl, hideNodes } from '../serviceMap/hidden';
 import { alertsUrl, edgeDiscoverUrl, nodeUrls, UrlContext } from '../serviceMap/urls';
 
 export const DEFAULT_HOPS = 1;
@@ -180,14 +186,17 @@ export function ServiceMapGraph({
   const full = useMemo(() => buildServiceGraph(allEdges, extras), [allEdges, extras]);
   const alertCounts = useFiringAlerts(refreshNonce, search.environment);
   const scoped = useMemo(() => buildServiceGraph(allEdges, { ...extras, focus, hops }), [allEdges, extras, focus, hops]);
+  const hiddenText = compact ? undefined : search.get(APM_URL.mapHidden);
+  const hidden = useMemo(() => hiddenFromUrl(hiddenText), [hiddenText]);
+  const visible = useMemo(() => hideNodes(scoped, hidden), [scoped, hidden]);
   const urlFilters = filtersFromUrl((key) => search.get(key));
   const filterText = filtersKey(urlFilters);
   const filters = useMemo(() => urlFilters, [filterText]); // eslint-disable-line react-hooks/exhaustive-deps -- keyed by its text
   const [revealedFor, setRevealedFor] = useState<string | undefined>();
   const revealKey = [focus ?? '', hops, filterText].join('|');
   const filtered = useMemo(
-    () => applyMapFilters(scoped, filters, { alertCounts, showHiddenDependencies: revealedFor === revealKey }),
-    [scoped, filters, alertCounts, revealedFor, revealKey]
+    () => applyMapFilters(visible, filters, { alertCounts, showHiddenDependencies: revealedFor === revealKey }),
+    [visible, filters, alertCounts, revealedFor, revealKey]
   );
   const graph = filtered.graph;
   const serviceNames = useMemo(
@@ -205,6 +214,64 @@ export function ServiceMapGraph({
       shown={filtered.shown}
       total={filtered.total}
     />
+  );
+  const hideIds = (ids: string[]) => search.setApm({ [APM_URL.mapHidden]: hiddenToUrl([...new Set([...hidden, ...ids])]) });
+  const restoreIds = (ids: string[]) =>
+    search.setApm({ [APM_URL.mapHidden]: hiddenToUrl(hidden.filter((id) => !ids.includes(id))) });
+  const hiddenPanel = (
+    <HiddenNodes
+      hidden={hidden.map((id) => ({ id, name: hiddenLabel(scoped, id) }))}
+      onRestore={(id) => restoreIds([id])}
+      onRestoreAll={() => restoreIds(hidden)}
+    />
+  );
+  // Missing connections: findings come from the whole graph, the browser services the map leaves out and the hidden nodes.
+  const rumNames = useMemo(
+    () => Object.keys(languages.data ?? {}).filter((n) => languages.data?.[n] === RUM_LANGUAGE),
+    [languages.data]
+  );
+  const diagnoseInput = useMemo(
+    () => ({ graph: full, rum: new Set(rumNames), hidden }),
+    [full, rumNames, hidden]
+  );
+  const [diagnosing, setDiagnosing] = useState<{ service: string } | undefined>();
+  const diagnosticPanel = diagnosing && (
+    <DiagnosticPanel
+      input={diagnoseInput}
+      serviceNames={[...new Set([...serviceNames, ...rumNames])].sort((a, b) => a.localeCompare(b))}
+      initialSource={diagnosing.service}
+      onClose={() => setDiagnosing(undefined)}
+    />
+  );
+  const diagnoseButton = (
+    <Button
+      size="sm"
+      variant="secondary"
+      fill="text"
+      icon="question-circle"
+      tooltip="Open diagnostic tool"
+      onClick={() => setDiagnosing({ service: focus ?? '' })}
+      data-testid="apm-map-diagnose"
+    >
+      Missing connections?
+    </Button>
+  );
+  const [linkCopied, setLinkCopied] = useState(false);
+  const copyLink = () => {
+    void navigator.clipboard?.writeText(window.location.href).then(() => setLinkCopied(true));
+  };
+  const copyButton = (
+    <Button
+      size="sm"
+      variant="secondary"
+      fill="text"
+      icon="link"
+      tooltip="Copy a link to this map: range, filters, focus and hidden nodes"
+      onClick={copyLink}
+      data-testid="apm-map-copy-link"
+    >
+      {linkCopied ? 'Link copied' : 'Copy link'}
+    </Button>
   );
   const [forcedFor, setForcedFor] = useState<string | undefined>();
   const forced = forcedFor === (focus ?? '');
@@ -237,8 +304,13 @@ export function ServiceMapGraph({
     return (
       <div data-testid="apm-map">
         {filteredOut && panel}
+        {hiddenPanel}
+        <div className={styles.caption}>{diagnoseButton}</div>
+        {diagnosticPanel}
         <div className={styles.empty} data-testid="apm-map-empty">
-          {filters.alertsOnly && filteredOut
+          {hidden.length > 0 && visible.nodes.length === 0 && scoped.nodes.length > 0
+            ? 'All nodes are hidden. Restore them from the list above.'
+            : filters.alertsOnly && filteredOut
             ? 'No services with active alerts in this map.'
             : filteredOut
             ? 'No nodes match the filters.'
@@ -252,6 +324,8 @@ export function ServiceMapGraph({
   return (
     <div className={edges.loading ? styles.stale : styles.root} data-testid="apm-map">
       {edges.data && !compact && panel}
+      {!compact && hiddenPanel}
+      {!compact && diagnosticPanel}
       {!compact && (
       <div className={styles.caption}>
         {graph.nodes.length} services and dependencies, {graph.edges.length} connections
@@ -260,6 +334,8 @@ export function ServiceMapGraph({
         </Tooltip>
         {dependencies.loading && <span data-testid="apm-map-deps-loading">Loading dependencies...</span>}
         {dependencies.error && <span title={dependencies.error}>Dependencies unavailable</span>}
+        {diagnoseButton}
+        {copyButton}
       </div>
       )}
       {!compact && filtered.cut > 0 && filters.maxVisible !== null && (
@@ -294,6 +370,9 @@ export function ServiceMapGraph({
               urlContext={urlContext}
               alertCounts={alertCounts}
               compact={compact}
+              onHide={compact ? undefined : hideIds}
+              hintFor={(name) => missingConnectionsHint(name, diagnoseInput)}
+              onDiagnose={(service) => setDiagnosing({ service })}
             />
           </ReactFlowProvider>
         )
@@ -318,6 +397,11 @@ interface CanvasProps {
   urlContext: UrlContext;
   alertCounts: ReadonlyMap<string, number>;
   compact: boolean;
+  /** Hide nodes by id (absent = no Hide buttons). */
+  onHide?: (ids: string[]) => void;
+  /** Why a service shows no connections; undefined when it has some. */
+  hintFor: (service: string) => string | undefined;
+  onDiagnose: (service: string) => void;
 }
 
 function Canvas({
@@ -333,6 +417,9 @@ function Canvas({
   urlContext,
   alertCounts,
   compact,
+  onHide,
+  hintFor,
+  onDiagnose,
 }: CanvasProps) {
   const fitOptions = compact ? COMPACT_FIT_OPTIONS : FIT_OPTIONS;
   const navigate = useNavigate();
@@ -345,6 +432,7 @@ function Canvas({
   const [openPopover, setPopover] = useState<Popover | undefined>();
   const [findText, setFindText] = useState('');
   const [step, setStep] = useState(0);
+  const baseline = useBaseline(!compact);
   const [legendOpen, setLegendOpen] = useState(false);
   const [showLabels, setShowLabels] = useState(false);
   const fullscreen = useFullscreen(wrapper);
@@ -370,9 +458,9 @@ function Canvas({
         position: positions[n.id] ?? n.position,
         measured: sizes[n.id],
         selected: popover?.kind === 'node' && popover.id === n.id,
-        data: { ...n.data, matched: matchedIds.has(n.id), alerts: alertCounts.get(n.data.node.name) ?? 0 },
+        data: { ...n.data, matched: matchedIds.has(n.id), alerts: alertCounts.get(n.data.node.name) ?? 0, baseline: baseline.get(n.data.node.name) },
       })),
-    [base.nodes, positions, sizes, matchedIds, popover, alertCounts]
+    [base.nodes, positions, sizes, matchedIds, popover, alertCounts, baseline]
   );
   const edges = useMemo(
     () =>
@@ -624,6 +712,16 @@ function Canvas({
               graph={graph}
               scale={base.scale}
               links={nodeUrls(graph, urlContext)(shown.node)}
+              onHide={
+                onHide &&
+                ((ids) => {
+                  onHide(ids);
+                  setPopover(undefined);
+                })
+              }
+              dependencyIds={dependencyIdsOf(graph, shown.node.id)}
+              connectionsHint={shown.node.kind === 'service' ? hintFor(shown.node.name) : undefined}
+              onDiagnose={() => onDiagnose(shown.node!.name)}
               alerts={
                 shown.node.kind === 'service'
                   ? { count: alertCounts.get(shown.node.name) ?? 0, href: alertsUrl(shown.node.name, urlContext.search) }

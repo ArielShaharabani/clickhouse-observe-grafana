@@ -1,6 +1,6 @@
 import { WindowUnit } from './constants';
 
-export type AlertKind = 'latency' | 'failedRate' | 'errorCount';
+export type AlertKind = 'latency' | 'failedRate' | 'errorCount' | 'baseline';
 export type LatencyAggregation = 'avg' | 'p95' | 'p99';
 /** Kibana's "Group alerts by" fields. */
 export type GroupByField = 'service.name' | 'service.environment' | 'transaction.type' | 'transaction.name';
@@ -31,6 +31,10 @@ export interface RuleParams {
   kqlCondition?: string;
   /** Rule tags (Kibana: `apm`, `service.name:<service>` by default). */
   tags?: string[];
+  /** Markdown runbook shown with the alert (Kibana: investigation guide); kept in the rule's description annotation. */
+  guide?: string;
+  /** Dashboards related to the rule (Kibana: related dashboards). */
+  dashboards?: Array<{ uid: string; title: string }>;
 }
 
 /** A rule as the Alerts tab shows it. */

@@ -45,6 +45,10 @@ test.describe('APM logs', () => {
     await page.goto(`${APM}/services/frontend/logs?${LAB}&mode=patterns`);
     await page.getByRole('button', { name: 'Filter out pattern' }).first().click();
     await expect(page.getByText(/NOT pattern:/)).toBeVisible();
+    // The filter is in the URL: a reload keeps it.
+    await expect(page).toHaveURL(/lpat=/);
+    await page.reload();
+    await expect(page.getByText(/NOT pattern:/)).toBeVisible();
   });
 
   test('trace page Logs tab and span flyout Logs tab use the logs view', async ({ page }) => {

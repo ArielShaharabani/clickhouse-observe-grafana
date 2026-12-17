@@ -10,6 +10,20 @@ Versions track the plugin's release history. `Unreleased` collects commits not y
 
 ---
 
+## [0.88.0] — 2026-12-17
+
+APM: the last Kibana-parity gaps (a static audit of 167 Kibana APM behaviours finds 145 done; the rest are open product decisions or deliberate deviations).
+
+- Baseline deviation replaces Kibana's ML anomaly detection: an inventory Health column, map node rings, an optional expected band on the overview charts, and a "Baseline deviation" alert rule. Each service's latency, throughput and failure rate are compared with the same hours on previous days (median and MAD); levels warning, minor, major, critical.
+- Service groups: saved KQL scopes with their own cards; opening one scopes the inventory and the service map. Editing is Admin-only.
+- Custom links: URL templates with {{service.name}}, {{trace.id}} and other placeholders, set in the plugin settings, shown in the Investigate menu.
+- Header Alerts menu and settings menu on the global pages; rule investigation guide and related dashboards; a service Dashboards tab (dashboards tagged with the service).
+- Search: span.destination.service.resource suggests and filters destinations on every APM page; the log pattern filter is kept in the URL; partial-bucket warnings on every chart that ends now.
+- Service map: hide a node or its dependencies, a "Missing connections?" diagnostic, mini charts in popovers, Copy link.
+- Fixes: row Actions menus stayed open only for a moment; waterfall failure badge and View error no longer clip; one time range across APM, Discover and Visualize; charts say Loading instead of "No data" while queries run.
+
+---
+
 ## [0.87.0] — 2026-12-17
 
 APM: a Kibana-APM replacement on OpenTelemetry data in ClickHouse (Services, Traces, Dependencies, Databases, Service map), brought to Kibana parity and tuned against HyperDX on the same data.

@@ -5,6 +5,7 @@
  */
 import type { Edge, Node } from '@xyflow/react';
 import type { GraphEdge, GraphNode, ServiceGraph } from '../graph';
+import type { ServiceHealth } from '../../baseline/model';
 
 /** React Flow node types registered by the canvas. */
 export const MAP_NODE_TYPE = { service: 'service', dependency: 'dependency', group: 'group' } as const;
@@ -37,6 +38,8 @@ export type MapNodeData = {
   matched?: boolean;
   /** Firing alerts of this service (absent or 0 = none): red badge on the node. */
   alerts?: number;
+  /** Baseline deviation of this service (baseline/model.ts); a ring in its severity colour from warning up. */
+  baseline?: ServiceHealth;
 };
 
 export type MapEdgeData = {
@@ -66,6 +69,14 @@ export interface NodePopoverProps {
   graph: ServiceGraph;
   scale: MapScale;
   links: MapLinks;
+  /** Hide the given node ids from the map (the node itself, or its dependencies); absent = no Hide buttons. */
+  onHide?: (ids: string[]) => void;
+  /** The dependencies this node calls (ids): enables "Hide dependencies". */
+  dependencyIds?: string[];
+  /** Why this service shows no connections (diagnose.ts); absent = it has some. */
+  connectionsHint?: string;
+  /** Opens the "Missing connections?" diagnostic on this service. */
+  onDiagnose?: () => void;
   onClose: () => void;
 }
 

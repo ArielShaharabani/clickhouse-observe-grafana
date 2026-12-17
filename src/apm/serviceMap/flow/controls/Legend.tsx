@@ -3,6 +3,7 @@ import React from 'react';
 import { css } from '@emotion/css';
 import { GrafanaTheme2 } from '@grafana/data';
 import { Checkbox, Icon, useStyles2, useTheme2 } from '@grafana/ui';
+import { BASELINE_LEVELS, BASELINE_RING_FROM_SCORE } from '../../../baseline/model';
 import { HEALTH_LABELS, HEALTH_LEVELS, healthColor } from '../style';
 
 export interface LegendProps {
@@ -45,6 +46,13 @@ export function Legend({ open, onToggle, showLabels, onShowLabels }: LegendProps
               <span className={styles.dot} style={{ background: healthColor(theme, level) }} /> {HEALTH_LABELS[level]}
             </div>
           ))}
+          <div className={styles.title}>Baseline deviation</div>
+          {BASELINE_LEVELS.filter((l) => l.minScore >= BASELINE_RING_FROM_SCORE).map((level) => (
+            <div key={level.id} className={styles.row} data-testid="apm-map-legend-baseline">
+              <span className={styles.dot} style={{ background: level.color }} /> {level.label}
+            </div>
+          ))}
+          <div className={styles.row}>No ring: low, or not enough history</div>
           <Checkbox
             label="Calls and latency on connections"
             value={showLabels}

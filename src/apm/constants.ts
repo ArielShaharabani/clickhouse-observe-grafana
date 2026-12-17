@@ -72,6 +72,8 @@ export const ENVIRONMENT_ALL = 'ENVIRONMENT_ALL';
 
 /** APM-only URL keys, beside the shared q / filters / from / to / ds (decision D7). */
 export const APM_URL = {
+  /** Service group scoping the inventory and the map (id of a saved group; absent = all services). */
+  serviceGroup: 'sgroup',
   environment: 'env',
   transactionType: 'type',
   transactionName: 'txn',
@@ -124,8 +126,12 @@ export const APM_URL = {
   mapText: 'mtext',
   /** Service map: most nodes drawn (absent = 50, `all` = no cap). */
   mapMaxVisible: 'mmax',
+  /** Service map: ids of the nodes the user hid (comma list, each id URI-encoded); absent = none. */
+  mapHidden: 'mhide',
   /** Logs tab: events (default, absent) | patterns (APM-LOGS-02). */
   logMode: 'mode',
+  /** Logs tab: pattern filters as JSON [[pattern, exclude]] (APM-LOGS-04). */
+  logPatterns: 'lpat',
   /** Traces list: sort column (Kibana's sortField) and direction (asc | desc); absent = impact desc. */
   sortField: 'sortField',
   sortDirection: 'sortDirection',

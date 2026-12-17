@@ -4,7 +4,7 @@
  * events (Grafana's Logs panel) or log patterns. "Open in Discover" carries the same scope to the
  * logs data view for everything else (columns, field stats, saved searches).
  */
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import { css } from '@emotion/css';
 import { GrafanaTheme2 } from '@grafana/data';
 import { locationService } from '@grafana/runtime';
@@ -32,6 +32,7 @@ import {
 import { useContract } from '../contracts/useContract';
 import { bucketSeconds, CHART_BUCKETS, rangeSecondsOf } from '../sql/buckets';
 import { useLogsScope } from '../state/useLogsScope';
+import { parsePatternFilters, PatternFilter, serializePatternFilters, withoutPatternFilter, withPatternFilter } from '../logPatternFilters';
 import { srOnly } from '../../components/a11y/dialog';
 
 type LogsMode = 'events' | 'patterns';
@@ -49,11 +50,12 @@ export function ServiceLogsTab({ service }: { service: string }) {
   const mode: LogsMode = search.get(APM_URL.logMode) === 'patterns' ? 'patterns' : 'events';
   const { timeRange } = search;
   const bucket = bucketSeconds(rangeSecondsOf(timeRange), CHART_BUCKETS);
-  // Pattern filters (row actions) narrow volume, events and patterns alike; they are not in the URL.
-  const [patternFilters, setPatternFilters] = useState<Array<{ pattern: string; exclude: boolean }>>([]);
+  // Pattern filters (row actions) narrow volume, events and patterns alike; they are kept in the URL.
+  const patternFilters = useMemo(() => parsePatternFilters(search.get(APM_URL.logPatterns)), [search]);
+  const setPatternFilters = (next: PatternFilter[]) => search.setApm({ [APM_URL.logPatterns]: serializePatternFilters(next) });
   const [detail, setDetail] = useState<LogPattern | undefined>();
   const onFilter = (pattern: string, exclude: boolean) =>
-    setPatternFilters((cur) => [...cur.filter((f) => f.pattern !== pattern), { pattern, exclude }]);
+    setPatternFilters(withPatternFilter(patternFilters, { pattern, exclude }));
   const view = logs.view;
   const conditions = view
     ? [...logs.conditions, ...patternFilters.map((f) => patternCondition(view, f.pattern, f.exclude))]
@@ -110,7 +112,7 @@ export function ServiceLogsTab({ service }: { service: string }) {
             color={f.exclude ? 'orange' : 'blue'}
             text={`${f.exclude ? 'NOT pattern' : 'Pattern'}: ${f.pattern.slice(0, 40)}`}
             icon="times"
-            onClick={() => setPatternFilters((cur) => cur.filter((x) => x !== f))}
+            onClick={() => setPatternFilters(withoutPatternFilter(patternFilters, f.pattern))}
           />
         ))}
         <ScopeNotes searchError={logs.searchError} droppedPills={logs.droppedPills} />

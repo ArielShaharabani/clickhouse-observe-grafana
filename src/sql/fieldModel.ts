@@ -15,6 +15,8 @@ export interface FieldModel {
    *  entries so it survives the columnCache and stays available for parseTupleElements() even on
    *  a cache hit, where the original system.columns rows aren't re-fetched. */
   rawType?: string;
+  /** Set only by the plugin's own computed fields (e.g. APM virtual fields): sqlExpr is code, emitted as is, never quoted as a name. */
+  trustedExpr?: boolean;
 }
 
 /** Strip ClickHouse type wrappers and infer a semantic FieldType. */

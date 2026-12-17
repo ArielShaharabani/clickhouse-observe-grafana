@@ -21,6 +21,9 @@ export const POPOVER_LABEL = {
   focus: 'Focus map',
   discover: 'Open in Discover',
   close: 'Close',
+  hide: 'Hide node',
+  hideDependencies: 'Hide its dependencies',
+  diagnose: 'Missing connections?',
 } as const;
 
 export const NODE_KIND_LABEL: Record<NodeKind, string> = {

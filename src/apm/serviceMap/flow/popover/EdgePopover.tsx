@@ -3,7 +3,9 @@ import React from 'react';
 import { IconButton, LinkButton, useStyles2 } from '@grafana/ui';
 import { EdgePopoverProps } from '../model';
 import { StatList, useEscape } from './NodePopover';
+import { MiniCharts } from './MiniCharts';
 import { popoverStyles } from './Popover.styles';
+import { edgeSparkScope } from './sparkScope';
 import { approximateNote, callStats, edgeAriaLabel, NOTE_TWO_WAY, POPOVER_LABEL } from './stats';
 
 const ARROW_ONE_WAY = '→';
@@ -30,6 +32,7 @@ export function EdgePopover({ edge, source, target, scale, discover, onClose }: 
         />
       </div>
       <StatList stats={callStats(edge.calls, edge.failed, edge.latencyMs, scale, edge.quantiles)} />
+      <MiniCharts scope={edgeSparkScope(source, target)} />
       {approximateNote(scale) && <p className={styles.note}>{approximateNote(scale)}</p>}
       {edge.bidirectional && <p className={styles.note}>{NOTE_TWO_WAY}</p>}
       <div className={styles.actions}>

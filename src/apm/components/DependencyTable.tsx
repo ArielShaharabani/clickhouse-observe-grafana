@@ -50,6 +50,12 @@ interface Props<T extends DependencyRow> {
 export function DependencyTable<T extends DependencyRow>({ rows, nameHeader, renderName, series, bucketSeconds, getRowId, renderActions, previous, controlledSort, ...rest }: Props<T>) {
   const styles = useStyles2(getStyles);
   const theme = useTheme2();
+  // Built on its own (renderActions is stable): its cell keeps one identity when the other columns rebuild, so an
+  // open row Actions menu is not remounted and closed.
+  const actionsColumn = useMemo(
+    () => (renderActions ? { ...ROW_ACTIONS_COLUMN, cell: ({ row }: { row: { original: T } }) => <>{renderActions(row.original)}</> } : undefined),
+    [renderActions]
+  );
   const columns = useMemo(() => {
     const points = (name: string, pick: (p: SeriesPoint) => number | null) => {
       const pts = series?.get(name) ?? [];
@@ -134,11 +140,11 @@ export function DependencyTable<T extends DependencyRow>({ rows, nameHeader, ren
         sortDescFirst: true,
         cell: ({ row }: { row: { original: T } }) => <ImpactBar impact={row.original.impact} />,
       },
-      ...(renderActions
-        ? [{ ...ROW_ACTIONS_COLUMN, cell: ({ row }: { row: { original: T } }) => <>{renderActions(row.original)}</> }]
+      ...(actionsColumn
+        ? [actionsColumn]
         : []),
     ];
-  }, [series, bucketSeconds, nameHeader, renderName, renderActions, previous, styles, theme]);
+  }, [series, bucketSeconds, nameHeader, renderName, actionsColumn, previous, styles, theme]);
   return (
     <InteractiveTable
       columns={columns}

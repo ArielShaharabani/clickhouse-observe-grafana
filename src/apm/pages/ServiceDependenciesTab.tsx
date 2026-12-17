@@ -91,6 +91,7 @@ export function ServiceDependenciesTab({ service }: { service: string }) {
   return (
     <div className={styles.page} data-testid="apm-service-dependencies">
       <ApmChart
+        partialWarning
         data-testid="apm-time-spent"
         title="Time spent by dependency"
         series={lines}

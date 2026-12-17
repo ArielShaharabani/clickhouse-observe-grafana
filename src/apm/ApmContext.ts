@@ -3,6 +3,7 @@
  * search context and the WHERE conditions compiled from it.
  */
 import { createContext, useContext } from 'react';
+import { FieldIndex } from '../sql/fields';
 import { DataView, SourceConfig } from '../types';
 import { ApmSearch } from './state/useApmSearch';
 
@@ -14,6 +15,8 @@ export interface ApmContextValue {
   /** Database of the exporter tables (traces, logs and metrics share it). */
   database: string;
   search: ApmSearch;
+  /** The traces view's discovered fields, for compiling KQL outside the search bar (service groups). */
+  fieldIndex: FieldIndex;
   /**
    * Conditions from the search bar, filter pills and environment select, without the time range.
    * Raw-span column names; resource-only conditions also fit the spanmetrics tables (sql/source.ts).
