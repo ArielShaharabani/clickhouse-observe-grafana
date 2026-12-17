@@ -26,6 +26,7 @@ import { useContract } from '../contracts/useContract';
 import { dependencyDiscoverUrl } from '../dependencyHandoff';
 import { formatDuration } from '../format';
 import { ApmScope, discoverSpansUrl } from '../handoff';
+import { InvestigateMenu } from '../components/InvestigateMenu';
 import { dependencyLink } from './dependencyLinks';
 import { getStyles as getDetailStyles } from './DependencyDetail';
 
@@ -142,6 +143,12 @@ export function OperationDetail({ name, spanName }: { name: string; spanName: st
                   >
                     Open full trace in Discover
                   </LinkButton>
+                  <InvestigateMenu
+                    traceId={sample.traceId}
+                    service={sample.service}
+                    start={sample.time}
+                    end={sample.time + sample.durationMs}
+                  />
                 </>
               )}
             </div>

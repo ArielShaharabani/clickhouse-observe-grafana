@@ -20,6 +20,7 @@ import { formatDuration, NOT_AVAILABLE } from '../format';
 import { ApmScope, discoverSpansUrl } from '../handoff';
 import { useLogsScope } from '../state/useLogsScope';
 import { useTraceLogCounts } from '../state/useTraceLogCounts';
+import { InvestigateMenu } from './InvestigateMenu';
 import { TraceLogs } from './TraceLogs';
 import { TraceWaterfall } from './TraceWaterfall';
 import { pluralize } from './waterfall/spanInfo';
@@ -108,6 +109,13 @@ export function TraceSamples({ samples, loading, index, scope, filtered }: Props
               >
                 Open full trace in Discover
               </Button>
+              <InvestigateMenu
+                traceId={sample.traceId}
+                resource={info?.resource}
+                service={scope.service}
+                start={logWindow.start}
+                end={logWindow.end}
+              />
             </>
           ) : (
             <Button size="sm" variant="secondary" icon="sitemap" disabled>
