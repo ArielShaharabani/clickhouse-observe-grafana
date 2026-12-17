@@ -16,7 +16,7 @@ import { locationService } from '@grafana/runtime';
 import { Link, useLocation } from 'react-router-dom';
 import { prefixRoute } from '../../utils/utils.routing';
 import { useApm } from '../ApmContext';
-import { ApmChart, ApmSeries, ApmValueFormat } from '../components/ApmChart';
+import { ApmChart, ApmChartGroup, ApmSeries, ApmValueFormat } from '../components/ApmChart';
 import { OverviewLogCharts } from '../components/OverviewLogCharts';
 import { useDeployments } from '../components/useDeployments';
 import { InstancesPanel } from '../components/InstancesPanel';
@@ -140,7 +140,7 @@ export function ServiceOverview({ service, transactionType, comparisonSeconds }:
   const chart = (kind: ApmChartKind, title: string, format: ApmValueFormat, pick: (p: TimePoint) => number | null, name: string, color: string, help?: string) => {
     const lines: ApmSeries[] = [{ name, color, points: current.map((p) => ({ time: p.time, value: pick(p) })) }];
     if (comparisonLabel) {
-      lines.push({ name: comparisonLabel, color: theme.colors.text.disabled, points: before.map((p) => ({ time: p.time, value: pick(p) })) });
+      lines.push({ name: comparisonLabel, color: theme.colors.text.disabled, dashed: true, points: before.map((p) => ({ time: p.time, value: pick(p) })) });
     }
     return (
       <ApmChart
@@ -175,7 +175,7 @@ export function ServiceOverview({ service, transactionType, comparisonSeconds }:
           onChange={(o) => search.setApm({ [APM_URL.latencyAgg]: o.value === 'avg' ? undefined : o.value })}
         />
       </div>
-      <div className={styles.charts}>
+      <ApmChartGroup className={styles.charts}>
         {chart('latency', 'Latency', 'duration', latencyPick, latencyName, theme.visualization.getColorByName('blue'))}
         {chart('throughput', 'Throughput (tpm)', 'tpm', (p) => p.tpm, 'Throughput', theme.visualization.getColorByName('green'), THROUGHPUT_HELP)}
         {chart(
@@ -187,7 +187,7 @@ export function ServiceOverview({ service, transactionType, comparisonSeconds }:
           theme.visualization.getColorByName('red'),
           FAILED_HELP
         )}
-      </div>
+      </ApmChartGroup>
       {settings.logsOverviewCharts && <OverviewLogCharts service={service} />}
       <OverviewPanels service={service} />
       <TransactionsPanel
