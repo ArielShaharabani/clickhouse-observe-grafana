@@ -6,19 +6,16 @@
 import React, { useMemo, useState } from 'react';
 import { css } from '@emotion/css';
 import { GrafanaTheme2 } from '@grafana/data';
-import { Button, Combobox, Input, RadioButtonGroup, Switch, Tooltip, useStyles2 } from '@grafana/ui';
+import { Button, Combobox, Input, RadioButtonGroup, Switch, useStyles2 } from '@grafana/ui';
 import { useApm } from '../ApmContext';
 import { DEFAULT_HOPS, ServiceMapGraph } from '../components/ServiceMapGraph';
 import { APM_URL } from '../constants';
-import { DEFAULT_SAMPLE_PERCENT, isProbeRange, MAP_SAMPLE_PERCENTS, sampleEveryOf } from '../contracts/serviceMap';
-import { rangeSecondsOf } from '../sql/buckets';
+import { DEFAULT_SAMPLE_PERCENT, MAP_SAMPLE_PERCENTS, sampleEveryOf } from '../contracts/serviceMap';
 import { directionOf, LAYOUT_VERTICAL, LayoutToggle } from '../serviceMap/flow/controls/LayoutToggle';
 import { ServiceGraph } from '../serviceMap/graph';
 
 const MAX_HOPS = 10;
 const SAMPLE_OPTIONS = MAP_SAMPLE_PERCENTS.map((v) => ({ label: `${v}%`, value: v }));
-const PROBE_SAMPLING_NOTE =
-  'Ranges over 3 hours count every span and learn destinations from short windows, so sampling does not apply.';
 
 export function ServiceMapPage() {
   const styles = useStyles2(getStyles);
@@ -28,8 +25,6 @@ export function ServiceMapPage() {
   const direction = directionOf(search.get(APM_URL.mapLayout));
   const percent = samplePercentOf(search.get(APM_URL.mapSample));
   const alertsOnly = search.get(APM_URL.mapAlertsOnly) === 'true';
-  // Long ranges use the probe query (every span counted, destinations learned from short windows).
-  const probe = isProbeRange(rangeSecondsOf(search.timeRange));
   // The field may be empty while typing; a valid number applies at once, the rest on blur.
   const [typedHops, setTypedHops] = useState<string | undefined>();
   const applyHops = (text: string) => search.setApm({ [APM_URL.mapHops]: String(hopsOf(text)) });
@@ -93,18 +88,13 @@ export function ServiceMapPage() {
         <label className={styles.label} htmlFor="apm-map-sample">
           Sampling
         </label>
-        <Tooltip content={PROBE_SAMPLING_NOTE} show={probe ? undefined : false}>
-          <div>
-            <RadioButtonGroup
-              id="apm-map-sample"
-              aria-label="Share of traces counted"
-              options={SAMPLE_OPTIONS}
-              value={percent}
-              disabled={probe}
-              onChange={(v) => search.setApm({ [APM_URL.mapSample]: v === DEFAULT_SAMPLE_PERCENT ? undefined : String(v) })}
-            />
-          </div>
-        </Tooltip>
+        <RadioButtonGroup
+          id="apm-map-sample"
+          aria-label="Share of traces counted"
+          options={SAMPLE_OPTIONS}
+          value={percent}
+          onChange={(v) => search.setApm({ [APM_URL.mapSample]: v === DEFAULT_SAMPLE_PERCENT ? undefined : String(v) })}
+        />
         <label className={styles.label} htmlFor="apm-map-alerts-only">
           Only services with active alerts
         </label>
