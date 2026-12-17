@@ -41,9 +41,46 @@ export function cleanDefaultTimeRange(raw: unknown): DefaultTimeRangeSetting {
   return { from: f, to: t };
 }
 
-/** The setting resolved to a TimeRange now (relative bounds are evaluated at call time). */
+/**
+ * The range last used on any page of the app in this browser tab (Kibana keeps one time range across
+ * apps): APM -> Discover / Visualize opens on the same range instead of the admin default.
+ */
+const LAST_RANGE_KEY = 'clickhouse-observe.lastTimeRange';
+
+/** Records a page's URL range (`from` / `to` as written in the URL: `now-1h` or epoch ms). */
+export function rememberTimeRange(from: string | null, to: string | null): void {
+  if (!from || !to) {
+    return;
+  }
+  const value = { from: urlBoundToSetting(from), to: urlBoundToSetting(to) };
+  // cleanDefaultTimeRange hands back the FALLBACK object itself only for an invalid range.
+  if (cleanDefaultTimeRange(value) === FALLBACK) {
+    return;
+  }
+  try {
+    sessionStorage.setItem(LAST_RANGE_KEY, JSON.stringify(value));
+  } catch {
+    // storage unavailable (private mode): the admin default applies
+  }
+}
+
+function rememberedTimeRange(): DefaultTimeRangeSetting | undefined {
+  try {
+    const raw = sessionStorage.getItem(LAST_RANGE_KEY);
+    return raw ? (JSON.parse(raw) as DefaultTimeRangeSetting) : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+/** URL bounds are relative expressions or epoch ms; the setting format takes expressions or ISO dates. */
+function urlBoundToSetting(bound: string): string {
+  return /^\d{10,}$/.test(bound) ? new Date(Number(bound)).toISOString() : bound;
+}
+
+/** The setting resolved to a TimeRange now (relative bounds are evaluated at call time); the range last used in this tab wins. */
 export function resolveDefaultTimeRange(setting: DefaultTimeRangeSetting = FALLBACK): TimeRange {
-  const s = cleanDefaultTimeRange(setting);
+  const s = cleanDefaultTimeRange(rememberedTimeRange() ?? setting);
   const { timeZone, fiscalYearStartMonth } = getTimeZoneSettings();
   const from = dateMath.parse(s.from, false, timeZone, fiscalYearStartMonth) ?? dateTime(Date.now() - 3600 * 1000);
   const to = dateMath.parse(s.to, true, timeZone, fiscalYearStartMonth) ?? dateTime(Date.now());

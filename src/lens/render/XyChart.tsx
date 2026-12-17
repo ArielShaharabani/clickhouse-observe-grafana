@@ -14,7 +14,7 @@ import { IconButton, useStyles2, useTheme2 } from '@grafana/ui';
 import { LensResult } from '../compile';
 import { moveMenuFocus, usePopoverDialog } from '../../components/a11y/dialog';
 import { ChartType, MetricDim, XySubType } from '../state';
-import { formatOf, formatValue } from '../metricOptions';
+import { formatOf, formatValue, ValueFormat } from '../metricOptions';
 import {
   AxisScale,
   axisOf,
@@ -36,6 +36,9 @@ import { truncateLabel } from './labels';
 import { formatAxisNumber, formatNumber } from '../../utils/axisNumber';
 
 export { formatAxisNumber, formatNumber };
+
+/** Dash pattern of `dashedSeries`. */
+const DASHED_SERIES = '5 4';
 
 export interface XySelection {
   xIndex: number;
@@ -66,6 +69,17 @@ interface Props {
   timeRange?: { from: number; to: number };
   /** Legend ⋮ → colour: a `#rrggbb`, or undefined to go back to the automatic colour. */
   onSeriesColor?: (seriesName: string, color: string | undefined) => void;
+  /** Time cursor shared with sibling charts (APM-OVR-04): `time` is where another chart is hovered, `onTime` reports this chart's hover. */
+  cursorSync?: CursorSync;
+  /** Line / area series (by name) drawn dashed, e.g. a comparison period. */
+  dashedSeries?: string[];
+  /** Opt-in: the tooltip of the last bucket, when it is still incomplete, ends with this warning (APM-OVR-04). */
+  partialLastNote?: string;
+}
+
+export interface CursorSync {
+  time: number | null;
+  onTime: (time: number | null) => void;
 }
 
 /** Rows came back but no series has a finite value (NaN / inf only): the chart would be empty with no reason. */
@@ -91,6 +105,11 @@ export function catAxisWidth(result: LensResult, width: number): number {
   return Math.round(Math.max(48, Math.min(longest * 6.6 + 14, Math.max(48, width * 0.35), 260)));
 }
 const HEIGHT_MIN = 200;
+/** Value tick label width: ~px per character at the 11 px tick font, plus the gap to the axis. */
+const TICK_CHAR_PX = 6.5;
+const TICK_PAD = 10;
+/** More decimals tried when value ticks round to the same label (0.1% 0.1% 0.1%). */
+const MAX_EXTRA_DECIMALS = 3;
 
 const fmt = formatNumber;
 
@@ -188,6 +207,23 @@ export function timeSlots(result: LensResult, bucketMs: number | undefined, hori
 }
 
 /** The start of every slot: the buckets' own, and the empty ones spread evenly between their neighbours. */
+/** The X index nearest to a time shared by a sibling chart, or -1 (no time, not a time axis, or off this chart). */
+export function syncedIndex(result: LensResult, time: number | null, bucketMs: number | undefined): number {
+  if (time === null || !result.xIsTime || result.xs.length === 0) {
+    return -1;
+  }
+  let best = -1;
+  let bestD = Infinity;
+  result.xs.forEach((x, xi) => {
+    const d = Math.abs(Number(x) - time);
+    if (d < bestD) {
+      best = xi;
+      bestD = d;
+    }
+  });
+  return bestD <= (bucketMs ?? 0) / 2 || bestD === 0 ? best : -1;
+}
+
 export function slotStarts(xs: LensResult['xs'], slots: number[]): number[] {
   const out: number[] = [];
   slots.forEach((s, i) => {
@@ -226,6 +262,9 @@ export function XyChart({
   layers,
   timeRange,
   onSeriesColor,
+  cursorSync,
+  dashedSeries,
+  partialLastNote,
 }: Props) {
   const styles = useStyles2(getStyles);
   const { timeZone } = useTimeZoneSettings(); // axis, tooltip and annotation times follow the chosen zone
@@ -244,6 +283,17 @@ export function XyChart({
   const suppressClick = useRef(false);
   // Crosshair tooltip: the hovered (or focused) X position and series, and where to show it.
   const [hover, setHover] = useState<{ xi: number; si: number | null; px: number; py: number } | null>(null);
+
+  // Report this chart's own hover to the sibling charts (not the cursor they show for each other).
+  const onTime = cursorSync?.onTime;
+  const hoverTime = hover ? Number(result.xs[hover.xi]) : null;
+  const reported = useRef<number | null>(null);
+  useEffect(() => {
+    if (reported.current !== hoverTime) {
+      reported.current = hoverTime;
+      onTime?.(hoverTime);
+    }
+  }, [hoverTime, onTime]);
 
   useEffect(() => {
     const el = boxRef.current;
@@ -278,7 +328,6 @@ export function XyChart({
   });
   const color = (i: number) => colors[i];
   const fmtOf = (si: number, v: number) => formatValue(v, formatOf(metricOf(si)), fmt);
-  const axisFmtOf = (si: number, v: number) => formatValue(v, formatOf(metricOf(si)), formatAxisNumber);
   const visible = result.series.map((s) => !hidden.has(s.name));
   // Line has no stacking (as in Kibana): a sub-type kept from Bar / Area doesn't change it.
   // A log axis is not stacked (segment heights would say nothing): the series are drawn unstacked.
@@ -371,10 +420,9 @@ export function XyChart({
 
   const W = Math.max(size.w, 0);
   const H = Math.max(size.h, HEIGHT_MIN);
-  const plotW = Math.max(1, W - m.left - m.right);
   const plotH = Math.max(1, H - m.top - m.bottom);
   // Value axes: nice bounds and ticks (0–140 by 20, 0–500 by 100); whole numbers only for counts.
-  const valueLen = horizontal ? plotW : plotH;
+  const valueLen = horizontal ? Math.max(1, W - m.left - m.right) : plotH;
   const allInts = (sd: 'left' | 'right') =>
     result.series.every((s, si) => sides[si] !== sd || [...s.points.values()].every((v) => Number.isInteger(v)));
   const tickOpts = (sd: 'left' | 'right') => ({
@@ -393,14 +441,26 @@ export function XyChart({
     percent,
     tickOpts('right')
   );
+  const valueTickVals = valueTicks(lo, hi, leftScale);
+  const leftFmtWith = (extraDecimals: number) => (v: number) =>
+    percent
+      ? `${Math.round(v)}%`
+      : firstOn('left') >= 0
+        ? formatValue(v, withExtraDecimals(formatOf(metricOf(firstOn('left'))), extraDecimals), formatAxisNumber)
+        : formatAxisNumber(v);
+  const leftTickLabels = distinctTickLabels(valueTickVals, leftFmtWith);
+  // Vertical charts: the value gutter fits its widest tick label (a fixed 52 px cut "953.7 MiB" to "53.7 MiB").
+  if (!horizontal && ax.left.ticks) {
+    const widest = Math.max(0, ...leftTickLabels.map((l) => l?.length ?? 0));
+    m.left = Math.max(m.left, Math.ceil(widest * TICK_CHAR_PX) + TICK_PAD + (titles.left ? TITLE : 0));
+  }
+  const plotW = Math.max(1, W - m.left - m.right);
   // Value → pixel along the value axis (y for vertical charts, x for horizontal bars).
   const vPos = (v: number, a: number, b: number, sc: AxisScale) =>
     horizontal ? m.left + scalePos(v, a, b, sc) * plotW : m.top + plotH - scalePos(v, a, b, sc) * plotH;
   const y = (v: number) => vPos(v, lo, hi, leftScale);
   const yR = (v: number) => vPos(v, loR, hiR, rightScale);
   const ys = (si: number) => (sides[si] === 'right' ? yR : y);
-  const leftFmt = (v: number) =>
-    percent ? `${Math.round(v)}%` : firstOn('left') >= 0 ? axisFmtOf(firstOn('left'), v) : formatAxisNumber(v);
   // A time axis with fixed-length buckets and gaps (Include empty rows off): each bucket sits at its true
   // time slot, so axis, ticks, shading and brush agree and the gap is visible.
   const tSlots = timeSlots(result, bucketMs, horizontal);
@@ -412,6 +472,9 @@ export function XyChart({
   const axisXs = tSlots ? slotStarts(result.xs, tSlots) : result.xs;
   // Category centre along the category axis (x for vertical charts, y for horizontal bars).
   const cx0 = (xi: number) => (horizontal ? m.top + band * slotOf(xi) + band / 2 : m.left + band * slotOf(xi) + band / 2);
+  // A sibling chart's hover shows here as the same crosshair and tooltip (nearest bucket within one bucket).
+  const syncXi = hover ? -1 : syncedIndex(result, cursorSync?.time ?? null, bucketMs);
+  const hv = hover ?? (syncXi >= 0 && !horizontal ? { xi: syncXi, si: null, px: cx0(syncXi), py: m.top + 12 } : null);
   const spanMs =
     result.xIsTime && result.xs.length > 1 ? Number(result.xs[result.xs.length - 1]) - Number(result.xs[0]) : 0;
   const labelEvery = Math.max(
@@ -558,7 +621,6 @@ export function XyChart({
   const inside = lg.position === 'inside';
   const sideLegend = !inside && (lg.alignment === 'left' || lg.alignment === 'right');
 
-  const valueTickVals = valueTicks(lo, hi, leftScale);
   const rightTickVals = valueTicks(loR, hiR, rightScale);
   const catTick = (xi: number) =>
     truncateLabel(xText(result, xi, spanMs), horizontal ? catTicksDepth : Math.max(60, band * labelEvery));
@@ -769,6 +831,7 @@ export function XyChart({
       .filter((r) => r.v !== null);
     const shown = rows.slice(0, MAX_TOOLTIP_ROWS);
     const flip = h.px > W / 2;
+    const lastIsPartial = partial.some((p) => p.xi === h.xi && p.xi === result.xs.length - 1 && tEnd > (timeRange?.to ?? tEnd));
     return (
       <div
         role="tooltip"
@@ -796,6 +859,11 @@ export function XyChart({
         ))}
         {rows.length > shown.length && (
           <div className={styles.tooltipMore}>+{formatNumber(rows.length - shown.length)} more</div>
+        )}
+        {partialLastNote && lastIsPartial && (
+          <div className={styles.tooltipMore} data-testid="lens-tooltip-partial">
+            {partialLastNote}
+          </div>
         )}
       </div>
     );
@@ -947,6 +1015,7 @@ export function XyChart({
                       <line x1={m.left} x2={m.left + plotW} y1={p} y2={p} className={styles.grid} />
                     ))}
                   {ax.left.ticks &&
+                    leftTickLabels[k] !== null &&
                     (hasLeft || !hasRight || horizontal) &&
                     (horizontal ? (
                       <text
@@ -957,7 +1026,7 @@ export function XyChart({
                         className={styles.tick}
                         data-testid="lens-value-tick"
                       >
-                        {leftFmt(v)}
+                        {leftTickLabels[k]}
                       </text>
                     ) : (
                       <text
@@ -968,7 +1037,7 @@ export function XyChart({
                         className={styles.tick}
                         data-testid="lens-value-tick"
                       >
-                        {leftFmt(v)}
+                        {leftTickLabels[k]}
                       </text>
                     ))}
                 </g>
@@ -1163,12 +1232,12 @@ export function XyChart({
               />
             ))}
             {/* Hovered X: a shaded band for bars, a crosshair for lines. */}
-            {hover &&
+            {hv &&
               (chartType === 'bar' ? (
                 horizontal ? (
                   <rect
                     x={m.left}
-                    y={m.top + band * slotOf(hover.xi)}
+                    y={m.top + band * slotOf(hv.xi)}
                     width={plotW}
                     height={band}
                     className={styles.hoverBand}
@@ -1176,7 +1245,7 @@ export function XyChart({
                   />
                 ) : (
                   <rect
-                    x={m.left + band * slotOf(hover.xi)}
+                    x={m.left + band * slotOf(hv.xi)}
                     y={m.top}
                     width={band}
                     height={plotH}
@@ -1186,8 +1255,8 @@ export function XyChart({
                 )
               ) : (
                 <line
-                  x1={cx0(hover.xi)}
-                  x2={cx0(hover.xi)}
+                  x1={cx0(hv.xi)}
+                  x2={cx0(hv.xi)}
                   y1={m.top}
                   y2={m.top + plotH}
                   className={styles.crosshair}
@@ -1284,21 +1353,21 @@ export function XyChart({
                   return (
                     <g key={si}>
                       {chartType === 'area' && <path d={area} fill={color(si)} opacity={0.35} pointerEvents="none" />}
-                      <path d={line} fill="none" stroke={color(si)} strokeWidth={2} pointerEvents="none" />
+                      <path d={line} fill="none" stroke={color(si)} strokeWidth={2} strokeDasharray={dashedSeries?.includes(s.name) ? DASHED_SERIES : undefined} pointerEvents="none" />
                       {/* Plain lines (Kibana): a point shows on hover / focus, or when it has no neighbour to join. */}
                       {pts.map((p, xi) => {
                         if (!p) {
                           return null;
                         }
-                        const shown = hover?.xi === xi || (!pts[xi - 1] && !pts[xi + 1]);
+                        const shown = hv?.xi === xi || (!pts[xi - 1] && !pts[xi + 1]);
                         return (
                           <circle
                             key={xi}
                             cx={p[0]}
                             cy={p[1]}
-                            r={hover?.xi === xi ? 4 : 3}
+                            r={hv?.xi === xi ? 4 : 3}
                             fill={color(si)}
-                            stroke={hover?.xi === xi ? theme.colors.background.primary : undefined}
+                            stroke={hv?.xi === xi ? theme.colors.background.primary : undefined}
                             opacity={shown ? 1 : 0}
                             role="button"
                             tabIndex={0}
@@ -1331,7 +1400,7 @@ export function XyChart({
             )}
           </svg>
         )}
-        {hover && !brush && tooltipEl(hover)}
+        {hv && !brush && tooltipEl(hv)}
         {inside && legendEl}
       </div>
       {!inside && (lg.alignment === 'bottom' || lg.alignment === 'right') && legendEl}
@@ -1692,3 +1761,36 @@ function LegendMenu({
     </div>
   );
 }
+
+/**
+ * Value tick labels without repeats: more decimals while neighbours read the same (a narrow range in
+ * a 1-decimal percent); then every 2nd / 3rd ... tick only (fractional ticks on a whole-number
+ * format), so each label stays at its own value. Skipped ticks are null.
+ */
+export function distinctTickLabels(vals: number[], fmtWith: (extraDecimals: number) => (v: number) => string): Array<string | null> {
+  let labels = vals.map(fmtWith(0));
+  for (let extra = 1; extra <= MAX_EXTRA_DECIMALS && hasRepeats(labels); extra++) {
+    labels = vals.map(fmtWith(extra));
+  }
+  for (let stride = 1; stride < labels.length; stride++) {
+    const kept = labels.map((l, i) => (i % stride === 0 ? l : null));
+    if (!hasRepeats(kept.filter((l): l is string => l !== null))) {
+      return kept;
+    }
+  }
+  return labels.map((l, i) => (i === 0 ? l : null));
+}
+
+function hasRepeats(labels: string[]): boolean {
+  return labels.some((l, i) => i > 0 && l === labels[i - 1]);
+}
+
+/** The format with more decimals (formats that have decimals); others unchanged. */
+function withExtraDecimals(f: ValueFormat | undefined, extra: number): ValueFormat | undefined {
+  if (!f || extra === 0 || !DECIMAL_FORMATS.has(f.id)) {
+    return f;
+  }
+  return { ...f, decimals: (f.decimals ?? 2) + extra };
+}
+
+const DECIMAL_FORMATS = new Set<ValueFormat['id']>(['number', 'percent', 'bytes', 'bits']);

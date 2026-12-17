@@ -31,9 +31,14 @@ export interface QueryProgressProps {
   onCancel?: () => void;
   /** Delay before the "Still running" chip appears. */
   slowAfterMs?: number;
+  /**
+   * `overlay` (default): bar + chip floating under the toolbar. `bar`: the bar only. `inline`: the chip
+   * only, in the normal flow (a toolbar row places it where it covers nothing).
+   */
+  variant?: 'overlay' | 'bar' | 'inline';
 }
 
-export function QueryProgress({ active, onCancel, slowAfterMs = SLOW_QUERY_MS }: QueryProgressProps) {
+export function QueryProgress({ active, onCancel, slowAfterMs = SLOW_QUERY_MS, variant = 'overlay' }: QueryProgressProps) {
   const styles = useStyles2(getStyles);
   // Whole seconds since this run started; reset on every idle ↔ running edge (adjusted during
   // render, React's "storing information from previous renders" pattern).
@@ -57,17 +62,18 @@ export function QueryProgress({ active, onCancel, slowAfterMs = SLOW_QUERY_MS }:
   }, [active]);
 
   const elapsed = seconds * 1000;
-  const slow = active && elapsed >= slowAfterMs;
+  const slow = active && elapsed >= slowAfterMs && variant !== 'bar';
+  const inline = variant === 'inline';
 
   return (
-    <div className={styles.root}>
-      {active && (
+    <div className={inline ? styles.inlineRoot : styles.root}>
+      {active && !inline && (
         <div className={styles.bar} role="progressbar" aria-label="Loading results" data-testid="query-progress-bar">
           <div className={styles.barFill} />
         </div>
       )}
       {slow && (
-        <div className={styles.chip} role="status" data-testid="query-progress-slow">
+        <div className={inline ? styles.inlineChip : styles.chip} role="status" data-testid="query-progress-slow">
           <Icon name="fa fa-spinner" size="sm" />
           <span>Still running · {formatElapsed(elapsed)}</span>
           {onCancel && (
@@ -87,7 +93,7 @@ export function QueryProgress({ active, onCancel, slowAfterMs = SLOW_QUERY_MS }:
         </div>
       )}
       {!active && cancelled && (
-        <div className={styles.chip} role="status" data-testid="query-progress-cancelled">
+        <div className={inline ? styles.inlineChip : styles.chip} role="status" data-testid="query-progress-cancelled">
           <Icon name="info-circle" size="sm" />
           <span>Query cancelled. Results are not up to date; refresh to run it again.</span>
           <Button
@@ -162,5 +168,18 @@ const getStyles = (theme: GrafanaTheme2) => ({
     button {
       pointer-events: auto;
     }
+  `,
+  inlineRoot: css`
+    display: flex;
+    align-items: center;
+    min-width: 0;
+  `,
+  inlineChip: css`
+    display: flex;
+    align-items: center;
+    gap: ${theme.spacing(1)};
+    white-space: nowrap;
+    font-size: ${theme.typography.bodySmall.fontSize};
+    color: ${theme.colors.text.secondary};
   `,
 });

@@ -76,6 +76,13 @@ describe('formatValue', () => {
     expect(formatValue(3.14159, { id: 'custom', pattern: '0.00 req/s' }, dflt)).toBe('3.14 req/s');
     expect(formatValue(0.5, { id: 'custom', pattern: '0%' }, dflt)).toBe('50%');
   });
+  it('drops trailing zeros of optional (#) decimals only', () => {
+    expect(formatValue(2000, { id: 'custom', pattern: '0,0.##' }, dflt)).toBe('2,000');
+    expect(formatValue(1.5, { id: 'custom', pattern: '0,0.##' }, dflt)).toBe('1.5');
+    expect(formatValue(1.256, { id: 'custom', pattern: '0,0.##' }, dflt)).toBe('1.26');
+    expect(formatValue(2, { id: 'custom', pattern: '0.0#' }, dflt)).toBe('2.0');
+    expect(formatValue(2000, { id: 'custom', pattern: '0,0.00' }, dflt)).toBe('2,000.00');
+  });
   it('validates custom patterns', () => {
     expect(patternError('0,0.00')).toBeNull();
     expect(patternError('abc')).not.toBeNull();

@@ -10,6 +10,22 @@ Versions track the plugin's release history. `Unreleased` collects commits not y
 
 ---
 
+## [0.87.0] — 2026-12-17
+
+APM: a Kibana-APM replacement on OpenTelemetry data in ClickHouse (Services, Traces, Dependencies, Databases, Service map), brought to Kibana parity and tuned against HyperDX on the same data.
+
+- Services: inventory with health, sparklines, comparison deltas (Day / Week before), active-alert column, name search, row Actions menu (open, Discover, logs, create a prefilled rule, show in map). One row per service, typed by its busiest transaction type.
+- Service page: Overview charts with a shared crosshair and dashed comparison, errors and dependencies tables, a mini service map, instances; Transactions, Dependencies, Errors, Metrics (runtime, database, messaging, SDK health), Infrastructure, Logs and Alerts tabs. Header badges for language, SDK, container, host and instances.
+- Traces: trace list with sparklines, waterfall with critical path, async-span markers, span flyout (overview, attributes, events and links, logs, formatted SQL) and an Investigate menu (trace, container, pod and host logs; instance metrics; map; Discover).
+- Databases: queries grouped by normalised statement with latency, calls and failures, the traces behind each, and links into Discover.
+- Service map: draggable React Flow map with focus and hops, filters (kind, health, alerts, services, name), Max visible, sampling, popovers with latency percentiles, CPU and memory.
+- Alerts: latency, failed-rate and error-count rules on Grafana Alerting with KQL filter, group-by, tags, a preview chart, active and recovered alerts with details.
+- Performance: ranges over 3 hours use a probe mode (destinations learned from short windows, volumes counted on key columns): 24-hour pages load in 0.2–3.8 s instead of 6–28 s. Numbers above 3 hours are approximate and marked.
+- Discover and Visualize: the time range carries over from APM (the range last used in the tab); logs link to their trace in APM, with a trace summary in the log flyout; inbound span ids filter Discover.
+- Fixes: panels say Loading until their first answer, the "Still running" chip stops when queries finish, waterfall labels no longer run over span names, and many smaller layout and data fixes.
+
+---
+
 ## [0.86.1] — 2026-12-14
 
 - Saving from Visualize and Discover follows Grafana's dashboard and folder permissions instead of the org role. A Viewer who has Editor permission on a dashboard or folder can now save there. Before, every save was blocked for them.

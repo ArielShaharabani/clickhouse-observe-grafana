@@ -20,7 +20,7 @@
       "large": "img/logo.svg"
     },
     "screenshots": [],
-    "version": "0.86.1",
+    "version": "0.87.0",
     "updated": "%TODAY%"
   },
   "includes": [
@@ -39,6 +39,14 @@
       "addToNav": true,
       "defaultNav": false,
       "icon": "chart-line"
+    },
+    {
+      "type": "page",
+      "name": "APM",
+      "path": "/a/poortuna-clickhouse-observe-app/apm",
+      "addToNav": true,
+      "defaultNav": false,
+      "icon": "gf-traces"
     },
     {
       "type": "page",

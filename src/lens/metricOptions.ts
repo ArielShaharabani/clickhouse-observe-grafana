@@ -210,7 +210,22 @@ function custom(v: number, pattern: string): string {
       tag = hit[1];
     }
   }
-  return `${prefix}${fixed(x, frac?.length ?? 0, intPart.includes(','))}${tag}${pct ? '%' : ''}${suffix}`;
+  const body = optionalDecimals(fixed(x, frac?.length ?? 0, intPart.includes(',')), frac ?? '');
+  return `${prefix}${body}${tag}${pct ? '%' : ''}${suffix}`;
+}
+
+/** `#` decimals are optional (`0,0.##`: 2,000 / 1.5 / 1.25); `0` decimals always show. */
+function optionalDecimals(s: string, frac: string): string {
+  const required = frac.replace(/#+$/, '').length;
+  const dot = s.indexOf('.');
+  if (dot < 0 || required === frac.length) {
+    return s;
+  }
+  let end = s.length;
+  while (end > dot + 1 + required && s[end - 1] === '0') {
+    end--;
+  }
+  return end === dot + 1 ? s.slice(0, dot) : s.slice(0, end);
 }
 
 /** Display text of a metric value. No format = the chart's default number display. */

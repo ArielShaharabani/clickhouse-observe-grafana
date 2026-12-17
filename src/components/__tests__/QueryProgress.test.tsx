@@ -16,6 +16,23 @@ describe('QueryProgress', () => {
   beforeEach(() => jest.useFakeTimers());
   afterEach(() => jest.useRealTimers());
 
+  it('variant bar shows no chip; variant inline shows the chip only, and it goes away when the query ends', () => {
+    const { rerender } = render(<QueryProgress active slowAfterMs={1000} variant="bar" />);
+    act(() => {
+      jest.advanceTimersByTime(2000);
+    });
+    expect(screen.getByRole('progressbar')).toBeInTheDocument();
+    expect(screen.queryByTestId('query-progress-slow')).toBeNull();
+    rerender(<QueryProgress active slowAfterMs={1000} variant="inline" />);
+    act(() => {
+      jest.advanceTimersByTime(2000);
+    });
+    expect(screen.queryByRole('progressbar')).toBeNull();
+    expect(screen.getByTestId('query-progress-slow')).toBeInTheDocument();
+    rerender(<QueryProgress active={false} slowAfterMs={1000} variant="inline" />);
+    expect(screen.queryByTestId('query-progress-slow')).toBeNull();
+  });
+
   it('renders nothing visible while idle', () => {
     render(<QueryProgress active={false} />);
     expect(screen.queryByRole('progressbar')).toBeNull();

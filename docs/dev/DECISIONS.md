@@ -919,3 +919,14 @@ Pins: the clickhouse datasource plugin 4.20.0 and `clickhouse-server:26.3-alpine
 ## Round 8 (Visualize audit fixes)
 
 Day+ buckets follow the user's zone (supersedes server-zone midnight); panels bake the zone at save. W1 limit 50,000 in the app, 10,000 in panels. Accepted: integers over 2^53 (JS numbers), automatic range labels / series order / heat map table row order / infinity in panels, Grafana-only percentage tooltips and reference lines, auto day+ panel buckets an hour off after DST, midnight-DST zones in panels, Discover's histogram stays UTC, abbreviations / durations in tables and gauges use Grafana's spelling.
+
+## D96 — APM as a third area of Observe (APM build plan, 2026-12-16)
+Plan doc: https://claude.ai/artifact/SJcaLRdeDPf2HaxA8UDEPY ; feature list with the user's priorities: https://claude.ai/artifact/WxAFprSavAMhvfag9injqv ; spec: `docs/spec/apm/`.
+- **Option B:** APM pages inside the app (`/apm/*`, nav entry "APM"), plain React + @grafana/ui like Discover/Visualize (D3), Grafana panels through `PanelRenderer` where one fits (time series, node graph, traces). Frontend-only (D2).
+- **Data:** the user's OTel collector (ClickHouse exporter + spanmetrics + service graph connectors, 72 h TTL). APM reads raw spans through an ordinary **traces data view** (Configuration → APM; automatic = first shared view on `otel_traces`), so KQL, pills, autocomplete and field discovery are Discover's. The shell (`src/apm/components/ApmShell.tsx`) makes that view the active one.
+- **Contracts:** one builder per spec id (`DC-*`) returning `{id, source, sql, map}`; `useContract` runs it through `runQueryRows` (new QueryOp `apm`, refId = spec id). Components never build SQL.
+- **Source choice** (`src/apm/sql/source.ts`): spanmetrics when the bucket is ≥ 60 s and every condition reads only `ServiceName` / `ResourceAttributes` (both exist on the metrics tables), service graph only without filters, raw spans otherwise. Detection = raw-only column names in the compiled SQL with string literals stripped.
+- **Spanmetrics deltas** (`src/apm/sql/spanmetrics.ts`): one read of the duration histogram (Count = calls, Sum = ms, buckets, `status.code` = failures); per-series deltas with `lagInFrame` over `Attributes, ResourceAttributes, StartTimeUnix`, 120 s lookback, a flush at T assigned to T − 30 s. Bucket arrays cast to Array(Int64) (if() refuses mixed array types).
+- **Failure rule:** status Error only, on both sources, so numbers do not jump when a filter moves a panel from SM to raw (HTTP 5xx with status Unset stays a success; Kibana's `event.outcome` differs here).
+- **Enum spellings** differ per table (raw `Server`/`Error`, spanmetrics `SPAN_KIND_SERVER`/`STATUS_CODE_ERROR`): `src/apm/constants.ts`.
+- `QueryBar` got two optional props (`hideDataViewPicker`, `placeholder`); Discover and Visualize unchanged.

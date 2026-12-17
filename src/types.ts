@@ -261,6 +261,8 @@ export interface AppJsonData {
   ai?: AiProviderConfig;
   /** Range Discover and Visualize open on when the URL has none (Kibana's timepicker:timeDefaults). */
   defaultTimeRange?: { from: string; to: string };
+  /** APM pages: which data views back them (src/apm/settings.ts). */
+  apm?: { tracesViewId?: string; logsViewId?: string; logsSpanIdColumn?: string; logsSeverityNumberColumn?: string; logsOverviewCharts?: boolean; defaultEnvironment?: string; maxServices?: number };
 }
 
 export interface SavedSearch {

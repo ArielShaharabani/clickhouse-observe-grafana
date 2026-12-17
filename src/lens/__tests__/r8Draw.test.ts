@@ -1,5 +1,5 @@
 import { LensResult, uniqueMetricLabels } from '../compile';
-import { nothingFinite, slotStarts, stackValues, timeSlots } from '../render/XyChart';
+import { nothingFinite, slotStarts, syncedIndex, stackValues, timeSlots } from '../render/XyChart';
 import { gaugeSpec } from '../render/gaugeSpec';
 import { formatMetricValue, metricTiles } from '../render/MetricTiles';
 import { truncateLabel } from '../render/labels';
@@ -107,4 +107,13 @@ describe('R8 draw: L6 equal metric labels', () => {
 it('slot starts cover the gaps, so times and positions agree over the whole axis', () => {
   const H = 3_600_000;
   expect(slotStarts([0, H, 4 * H], [0, 1, 4])).toEqual([0, H, 2 * H, 3 * H, 4 * H]);
+});
+
+it('a time shared by a sibling chart maps to the nearest bucket within half a bucket', () => {
+  const H = 3_600_000;
+  const r = res([0, H, 2 * H]);
+  expect(syncedIndex(r, H + 1000, H)).toBe(1);
+  expect(syncedIndex(r, null, H)).toBe(-1);
+  expect(syncedIndex(r, 10 * H, H)).toBe(-1);
+  expect(syncedIndex({ ...r, xIsTime: false }, H, H)).toBe(-1);
 });
