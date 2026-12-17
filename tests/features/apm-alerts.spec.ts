@@ -24,6 +24,7 @@ test.describe('APM alerts', () => {
   });
   test('the header Alerts menu on the services list opens a rule flyout with a service picker', async ({ page }) => {
     await page.goto(INVENTORY);
+    await expect(page.getByTestId('apm-header-menu')).toBeVisible();
     await page.getByTestId('apm-alerts-menu').click();
     await page.getByRole('menuitem', { name: 'Create error count rule' }).click();
     const flyout = page.getByTestId('apm-rule-flyout');

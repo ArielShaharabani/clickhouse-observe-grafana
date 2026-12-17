@@ -24,6 +24,7 @@ import { prefixRoute } from '../../utils/utils.routing';
 import { DEFAULT_LOGS_QUERY_STATE } from '../../types';
 import { ApmContext, ApmContextValue } from '../ApmContext';
 import { AlertsMenu } from '../alerts/AlertsMenu';
+import { HeaderMenu } from './HeaderMenu';
 import { APM_ROUTE, APM_URL, ENVIRONMENT_ALL } from '../constants';
 import { environmentCondition, environmentLabel, environmentsQuery } from '../contracts/environments';
 import { useContract } from '../contracts/useContract';
@@ -225,6 +226,7 @@ function ApmShellBody({ children }: { children: React.ReactNode }) {
           {onGlobalPage && (
             <ApmContext.Provider value={value}>
               <AlertsMenu service="" environment={search.environment} transactionType="" />
+              <HeaderMenu />
             </ApmContext.Provider>
           )}
         </div>
