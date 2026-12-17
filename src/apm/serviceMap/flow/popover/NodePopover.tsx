@@ -1,14 +1,28 @@
 /** Click popover of a map node (Kibana APM-DEPMAP-09): stats, group members and the hand-off buttons. */
-import React, { useEffect } from 'react';
+import React, { useEffect, useMemo } from 'react';
 import { IconButton, LinkButton, useStyles2 } from '@grafana/ui';
+import { useApm } from '../../../ApmContext';
+import { serviceResourcesQuery } from '../../../contracts/mapResources';
+import { metricConditions } from '../../../contracts/metrics';
+import { useContract } from '../../../contracts/useContract';
 import { NodePopoverProps } from '../model';
 import { popoverStyles } from './Popover.styles';
-import { approximateNote, callStats, nodeAriaLabel, nodeNotes, nodeSubtitle, POPOVER_LABEL, StatLine } from './stats';
+import {
+  approximateNote,
+  callStats,
+  nodeAriaLabel,
+  nodeNotes,
+  nodeSubtitle,
+  POPOVER_LABEL,
+  resourceStats,
+  StatLine,
+} from './stats';
 
 export function NodePopover({ node, scale, links, alerts, onClose }: NodePopoverProps) {
   const styles = useStyles2(popoverStyles);
   useEscape(onClose);
   const isGroup = node.kind === 'group';
+  const resources = useServiceResources(node.kind === 'service' ? node.name : undefined);
   return (
     <div className={styles.card} role="dialog" aria-label={nodeAriaLabel(node.name)} data-testid="apm-map-node-popover">
       <div className={styles.header}>
@@ -33,7 +47,12 @@ export function NodePopover({ node, scale, links, alerts, onClose }: NodePopover
           </ul>
         </>
       ) : (
-        <StatList stats={callStats(node.calls, node.failed, node.latencyMs, scale, node.quantiles)} />
+        <StatList
+          stats={[
+            ...callStats(node.calls, node.failed, node.latencyMs, scale, node.quantiles),
+            ...resourceStats(resources),
+          ]}
+        />
       )}
       {!!alerts?.count && (
         <p className={styles.note} data-testid="apm-map-popover-alerts">
@@ -65,6 +84,16 @@ export function NodePopover({ node, scale, links, alerts, onClose }: NodePopover
       </div>
     </div>
   );
+}
+
+/** CPU and memory of a service from the latest minutes of its metrics; loads once, when the popover opens. */
+function useServiceResources(service: string | undefined) {
+  const { config, database, conditions, search, refreshNonce } = useApm();
+  const fits = useMemo(() => metricConditions(conditions), [conditions]);
+  const query = service
+    ? serviceResourcesQuery({ database, service, conditions: fits, instances: [], bucketSeconds: 0, split: false })
+    : null;
+  return useContract(query, config.datasourceUid, search.timeRange, refreshNonce).data;
 }
 
 export function StatList({ stats }: { stats: StatLine[] }) {

@@ -19,6 +19,7 @@ import {
   useReactFlow,
 } from '@xyflow/react';
 import '@xyflow/react/dist/style.css';
+import { useNavigate } from 'react-router-dom';
 import { useApm } from '../ApmContext';
 import { APM_URL } from '../constants';
 import { useFiringAlerts } from '../alerts/useFiringAlerts';
@@ -29,6 +30,7 @@ import {
   serviceLanguagesQuery,
   serviceMapDependenciesQuery,
   serviceMapEdgesQuery,
+  serviceMapNeighboursQuery,
   withoutRum,
 } from '../contracts/serviceMap';
 import { useContract } from '../contracts/useContract';
@@ -74,6 +76,9 @@ const FIT_PADDING = {
   bottom: `${MINIMAP_HEIGHT + MINIMAP_MARGIN}px`,
 } as const;
 const MINIMAP_NODE_STROKE = 3;
+/** Compact canvas (overview and transaction cards): a small fixed height, no find box, legend or minimap. */
+export const COMPACT_HEIGHT = 300;
+const COMPACT_FIT_PADDING = 0.15;
 const FIT_MS = 200;
 const FOCUS_ZOOM = 1.2;
 const POPOVER_WIDTH = 340;
@@ -88,6 +93,7 @@ const NODE_TYPES = {
 };
 const EDGE_TYPES = { [MAP_EDGE_TYPE]: MapEdge };
 const FIT_OPTIONS = { padding: FIT_PADDING, minZoom: FIT_MIN_ZOOM, duration: FIT_MS };
+const COMPACT_FIT_OPTIONS = { padding: COMPACT_FIT_PADDING, minZoom: FIT_MIN_ZOOM, duration: FIT_MS };
 type XY = { x: number; y: number };
 type Size = { width: number; height: number };
 const NO_POSITIONS: Record<string, XY> = {};
@@ -100,6 +106,12 @@ export interface ServiceMapGraphProps {
   sampleEvery?: number;
   /** Reports the whole graph (the page's focus select lists its services). */
   onGraph?: (graph: ServiceGraph) => void;
+  /**
+   * A small card canvas of `focus` and its neighbours (needs `focus`): data from the service-scoped query
+   * (DC-MAP-06) instead of the whole map; no find box, legend, minimap or filters; nodes do not drag;
+   * a click goes to that service or dependency.
+   */
+  compact?: boolean;
 }
 
 /** `layout` ties a popover to the drawing it was opened on: a new drawing closes it. */
@@ -111,6 +123,7 @@ export function ServiceMapGraph({
   direction = 'LR',
   sampleEvery = 1,
   onGraph,
+  compact = false,
 }: ServiceMapGraphProps) {
   const styles = useStyles2(getStyles);
   const { config, database, conditions, search, view, refreshNonce, setLoading } = useApm();
@@ -120,8 +133,19 @@ export function ServiceMapGraph({
   const probe = isProbeRange(rangeSeconds);
   const mapInput = { database, tracesTable: config.logsTable, conditions, sampleEvery, rangeSeconds };
   // Two requests in parallel: services, edges and node stats draw first; dependencies join when they arrive.
-  const edges = useContract(serviceMapEdgesQuery(mapInput), config.datasourceUid, timeRange, refreshNonce);
-  const dependencies = useContract(serviceMapDependenciesQuery(mapInput), config.datasourceUid, timeRange, refreshNonce);
+  const scopedQuery = compact && focus !== undefined;
+  const edges = useContract(
+    scopedQuery ? serviceMapNeighboursQuery({ ...mapInput, service: focus }) : serviceMapEdgesQuery(mapInput),
+    config.datasourceUid,
+    timeRange,
+    refreshNonce
+  );
+  const dependencies = useContract(
+    scopedQuery ? null : serviceMapDependenciesQuery(mapInput),
+    config.datasourceUid,
+    timeRange,
+    refreshNonce
+  );
   // Language icons (and the browser services to leave out) and topic -> consumer edges: small side
   // queries that start once the edges are in, so they never compete with them.
   const tables = { database, tracesTable: config.logsTable };
@@ -195,6 +219,13 @@ export function ServiceMapGraph({
     );
   }
   if (edges.data && graph.nodes.length === 0) {
+    if (compact) {
+      return (
+        <div className={styles.empty} data-testid="apm-map-empty">
+          No connections found
+        </div>
+      );
+    }
     const filteredOut = scoped.nodes.length > 0;
     return (
       <div data-testid="apm-map">
@@ -213,7 +244,8 @@ export function ServiceMapGraph({
   }
   return (
     <div className={edges.loading ? styles.stale : styles.root} data-testid="apm-map">
-      {edges.data && panel}
+      {edges.data && !compact && panel}
+      {!compact && (
       <div className={styles.caption}>
         {graph.nodes.length} services and dependencies, {graph.edges.length} connections
         <Tooltip content={sourceNote(sampleEvery, probe, edges.data?.probe)}>
@@ -222,7 +254,8 @@ export function ServiceMapGraph({
         {dependencies.loading && <span data-testid="apm-map-deps-loading">Loading dependencies...</span>}
         {dependencies.error && <span title={dependencies.error}>Dependencies unavailable</span>}
       </div>
-      {filtered.cut > 0 && filters.maxVisible !== null && (
+      )}
+      {!compact && filtered.cut > 0 && filters.maxVisible !== null && (
         <div className={styles.caption} data-testid="apm-map-cap-note">
           Showing the {filters.maxVisible} most-called nodes; {filtered.cut} more {filtered.cut === 1 ? 'is' : 'are'}{' '}
           hidden.
@@ -236,7 +269,7 @@ export function ServiceMapGraph({
           </Button>
         </div>
       )}
-      {graph.nodes.length > MAX_DRAWN_NODES && !forced ? (
+      {graph.nodes.length > MAX_DRAWN_NODES && !forced && !compact ? (
         <SizeGate count={graph.nodes.length} onShow={() => setForcedFor(focus ?? '')} />
       ) : (
         graph.nodes.length > 0 && (
@@ -253,6 +286,7 @@ export function ServiceMapGraph({
               rangeSeconds={rangeSeconds}
               urlContext={urlContext}
               alertCounts={alertCounts}
+              compact={compact}
             />
           </ReactFlowProvider>
         )
@@ -276,6 +310,7 @@ interface CanvasProps {
   rangeSeconds: number;
   urlContext: UrlContext;
   alertCounts: ReadonlyMap<string, number>;
+  compact: boolean;
 }
 
 function Canvas({
@@ -290,7 +325,10 @@ function Canvas({
   rangeSeconds,
   urlContext,
   alertCounts,
+  compact,
 }: CanvasProps) {
+  const fitOptions = compact ? COMPACT_FIT_OPTIONS : FIT_OPTIONS;
+  const navigate = useNavigate();
   const styles = useStyles2(getStyles);
   const theme = useTheme2();
   const flow = useReactFlow();
@@ -369,7 +407,7 @@ function Canvas({
   const resetLayout = () => {
     setMoved({ scope, pos: {} });
     userMovedView.current = false;
-    setTimeout(() => flow.fitView(FIT_OPTIONS), 0);
+    setTimeout(() => flow.fitView(fitOptions), 0);
   };
 
   // Fit the whole map when the drawing changes, unless only its data changed and the user has moved the view.
@@ -391,11 +429,11 @@ function Canvas({
       return undefined;
     }
     userMovedView.current = false;
-    const t = setTimeout(() => flow.fitView(FIT_OPTIONS), 0);
+    const t = setTimeout(() => flow.fitView(fitOptions), 0);
     return () => clearTimeout(t);
-  }, [base.nodes, flow, scope, filterKey]);
+  }, [base.nodes, flow, scope, filterKey, fitOptions]);
 
-  useFindShortcut(findInput);
+  useFindShortcut(findInput, !compact);
 
   const goToMatch = useCallback(
     (index: number) => {
@@ -446,6 +484,13 @@ function Canvas({
       setPopover({ ...openPopover, y });
     }
   }, [openPopover]);
+  // Compact: a click goes to the service or dependency (the focused service is the page it is on).
+  const openNode = (id: string) => {
+    const node = graph.nodes.find((n) => n.id === id);
+    if (node && node.kind !== 'group' && node.name !== focus) {
+      navigate(nodeUrls(graph, urlContext)(node).details);
+    }
+  };
   const onKeyDown = (e: React.KeyboardEvent) => {
     if (e.key === 'Escape') {
       setPopover(undefined);
@@ -453,6 +498,10 @@ function Canvas({
     }
     const el = e.target as HTMLElement;
     if (e.key === 'Enter' && el.classList?.contains('react-flow__node') && el.dataset.id) {
+      if (compact) {
+        openNode(el.dataset.id);
+        return;
+      }
       const r = el.getBoundingClientRect();
       openAt('node', el.dataset.id, r.right, r.top);
     }
@@ -462,7 +511,7 @@ function Canvas({
   return (
     <div
       ref={wrapper}
-      className={fullscreen.active ? styles.canvasFull : styles.canvas}
+      className={fullscreen.active ? styles.canvasFull : compact ? styles.canvasCompact : styles.canvas}
       role="region"
       aria-label={`Service map with ${graph.nodes.length} services and dependencies.`}
       onKeyDown={onKeyDown}
@@ -474,7 +523,9 @@ function Canvas({
         nodeTypes={NODE_TYPES}
         edgeTypes={EDGE_TYPES}
         colorMode={theme.isDark ? 'dark' : 'light'}
-        nodesDraggable
+        nodesDraggable={!compact}
+        zoomOnScroll={!compact}
+        preventScrolling={!compact}
         onNodesChange={onNodesChange}
         onNodeDragStart={() => setPopover(undefined)}
         onMoveStart={(event) => {
@@ -485,16 +536,23 @@ function Canvas({
         minZoom={MIN_ZOOM}
         maxZoom={MAX_ZOOM}
         fitView
-        fitViewOptions={FIT_OPTIONS}
+        fitViewOptions={fitOptions}
         proOptions={{ hideAttribution: true }}
-        onNodeClick={(ev, n) =>
-          n.id === MORE_DEPENDENCIES_ID ? onExpandHidden() : openAt('node', n.id, ev.clientX, ev.clientY)
-        }
-        onEdgeClick={(ev, e) => openAt('edge', e.id, ev.clientX, ev.clientY)}
+        onNodeClick={(ev, n) => {
+          if (compact) {
+            openNode(n.id);
+          } else if (n.id === MORE_DEPENDENCIES_ID) {
+            onExpandHidden();
+          } else {
+            openAt('node', n.id, ev.clientX, ev.clientY);
+          }
+        }}
+        onEdgeClick={(ev, e) => !compact && openAt('edge', e.id, ev.clientX, ev.clientY)}
         onPaneClick={() => setPopover(undefined)}
       >
         <Background />
-        <Controls showInteractive={false} fitViewOptions={FIT_OPTIONS}>
+        <Controls showInteractive={false} fitViewOptions={fitOptions}>
+          {!compact && (<>
           <ControlButton
             onClick={resetLayout}
             title="Reset layout"
@@ -510,7 +568,9 @@ function Canvas({
           >
             <Icon name={fullscreen.active ? 'compress-arrows' : 'expand-arrows-alt'} />
           </ControlButton>
+          </>)}
         </Controls>
+        {!compact && (
         <MiniMap
           pannable
           zoomable
@@ -520,7 +580,9 @@ function Canvas({
           style={{ background: theme.colors.background.primary, width: MINIMAP_WIDTH, height: MINIMAP_HEIGHT }}
           ariaLabel="Service map minimap. Use to navigate and zoom the map."
         />
+        )}
       </ReactFlow>
+      {!compact && (<>
       <div className={styles.topLeft}>
         <FindBox
           ref={findInput}
@@ -542,7 +604,8 @@ function Canvas({
           onShowLabels={setShowLabels}
         />
       </div>
-      {shown && popover && (
+      </>)}
+      {!compact && shown && popover && (
         <div
           ref={popoverBox}
           className={styles.popover}
@@ -617,8 +680,11 @@ function minimapColor(theme: GrafanaTheme2, n: MapFlowNode): string {
 }
 
 /** Ctrl/Cmd+K focuses the find box instead of the browser's or Grafana's own handler. */
-function useFindShortcut(input: React.RefObject<HTMLInputElement>) {
+function useFindShortcut(input: React.RefObject<HTMLInputElement>, enabled: boolean) {
   useEffect(() => {
+    if (!enabled) {
+      return undefined;
+    }
     const onKey = (e: KeyboardEvent) => {
       if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k') {
         e.preventDefault();
@@ -629,7 +695,7 @@ function useFindShortcut(input: React.RefObject<HTMLInputElement>) {
     };
     window.addEventListener('keydown', onKey, true);
     return () => window.removeEventListener('keydown', onKey, true);
-  }, [input]);
+  }, [input, enabled]);
 }
 
 function useFullscreen(el: React.RefObject<HTMLElement>): { active: boolean; toggle: () => void } {
@@ -686,6 +752,10 @@ const getStyles = (theme: GrafanaTheme2) => {
       color: ${theme.colors.text.secondary};
     `,
     canvas,
+    canvasCompact: css`
+      ${canvas};
+      height: ${COMPACT_HEIGHT}px;
+    `,
     canvasFull: css`
       ${canvas};
       height: 100vh;

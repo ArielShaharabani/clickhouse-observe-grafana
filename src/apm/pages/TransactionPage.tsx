@@ -13,6 +13,7 @@ import { prefixRoute } from '../../utils/utils.routing';
 import { useApm } from '../ApmContext';
 import { APM_ROUTE, APM_URL } from '../constants';
 import { FailedCorrelationsTab, LatencyCorrelationsTab } from '../components/correlations/CorrelationTabs';
+import { MapPanel } from '../components/overview/MapPanel';
 import { LatencyDistribution } from '../components/LatencyDistribution';
 import { TraceSamples } from '../components/TraceSamples';
 import { TransactionCharts } from '../components/TransactionCharts';
@@ -28,6 +29,7 @@ const DETAIL_TABS = [
   { id: 'failed', label: 'Failed transaction correlations' },
 ] as const;
 const LOADING_KEY = 'transaction';
+const MAP_TEST_ID = 'apm-transaction-map';
 
 export function TransactionPage({ service, transactionType }: { service: string; transactionType: string }) {
   const styles = useStyles2(getStyles);
@@ -97,6 +99,7 @@ export function TransactionPage({ service, transactionType }: { service: string;
         hasNonSmRoots={probe.data}
         onLoading={setChartsLoading}
       />
+      <MapPanel service={service} testId={MAP_TEST_ID} />
       <TabsBar>
         {DETAIL_TABS.map((t) => (
           <Tab key={t.id} label={t.label} active={tab === t.id} onChangeTab={() => search.setApm({ [APM_URL.detailTab]: t.id === 'samples' ? undefined : t.id })} />

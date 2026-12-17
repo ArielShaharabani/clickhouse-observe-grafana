@@ -38,6 +38,14 @@ test.describe('APM transactions', () => {
     await expect(page.getByText('No transactions found')).toBeVisible();
   });
 
+  test('the detail page shows a compact service map of the service', async ({ page }) => {
+    await page.goto(`${APP}/services/${SERVICE}/transactions/view?${QS}&type=request&txn=GET`);
+    const map = page.getByTestId('apm-transaction-map');
+    await expect(map).toBeVisible();
+    await expect(map.locator('.react-flow__node').first()).toBeVisible();
+    await expect(map.locator('.react-flow__minimap')).toHaveCount(0);
+  });
+
   test('the sample pager walks the samples and keeps the index in the URL', async ({ page }) => {
     await page.goto(`${APP}/services/${SERVICE}/transactions/view?${QS}&type=request&txn=GET`);
     await expect(page.getByTestId('apm-sample-counter')).toContainText('1 of');

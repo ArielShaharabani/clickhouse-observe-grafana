@@ -16,6 +16,11 @@ test.describe('APM overview panels', () => {
     await expect(page.getByTestId('apm-overview-errors')).toBeVisible();
     await expect(page.getByTestId('apm-overview-dependencies')).toBeVisible();
     await expect(page.getByTestId('apm-overview-map')).toBeVisible();
+    // The map card is a real one-hop canvas (compact: no find box or minimap).
+    const map = page.getByTestId('apm-overview-map');
+    await expect(map.locator('.react-flow__node').first()).toBeVisible();
+    await expect(map.getByTestId('apm-map-find')).toHaveCount(0);
+    await expect(map.locator('.react-flow__minimap')).toHaveCount(0);
   });
 
   test('View errors opens the Errors tab', async ({ page }) => {
