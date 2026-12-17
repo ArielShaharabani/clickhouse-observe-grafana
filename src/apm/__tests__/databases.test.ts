@@ -1,3 +1,4 @@
+import { createHash } from 'crypto';
 import {
   dbQueriesQuery,
   dbQuerySamplesQuery,
@@ -235,5 +236,23 @@ describe('links', () => {
   it('leaves out a namespace list that is too long', () => {
     const many = Array.from({ length: 20 }, (_, i) => `n${i}`);
     expect(dbQueryKql('postgresql', 'SELECT 1', { namespaces: many })).not.toContain('db.namespace');
+  });
+});
+
+describe('queries list probe mode (DC-DB-01)', () => {
+  it('keeps the exact SQL byte for byte up to 3 h (sha256 prefix of the SQL before the probe existed)', () => {
+    const sql = dbQueriesQuery({ ...base, rangeSeconds: 3 * 3600 }).sql;
+    expect(createHash('sha256').update(sql).digest('hex').slice(0, 16)).toBe('20ee5641c722c573');
+    expect(dbQueriesQuery({ ...base, rangeSeconds: 600 }).sql).toBe(sql);
+  });
+
+  it('above 3 h learns statements from windows and counts the range without reading attributes', () => {
+    const sql = dbQueriesQuery({ ...base, rangeSeconds: 24 * 3600 }).sql;
+    const [routes, volume] = sql.split('), volume AS (');
+    expect(routes).toContain('normalizeQuery');
+    expect(routes).toContain('INTERVAL 17244 SECOND');
+    expect(volume).not.toContain('SpanAttributes');
+    expect(volume).toContain('GROUP BY svc, spanName');
+    expect(sql).toContain("WHERE r.dbsys != ''");
   });
 });

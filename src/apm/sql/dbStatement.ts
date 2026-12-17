@@ -83,6 +83,10 @@ export interface DbSpanInput {
   extra?: string[];
   /** Raw columns to select besides the standard ones (`Timestamp`, `TraceId`...). */
   columns?: string[];
+  /** Probe mode: a time predicate replacing the whole range (a few short windows); see contracts/probe.ts. */
+  windowSql?: string;
+  /** Probe mode: keep client spans that name no database too (`dbsys` = ''), so their share of a span name is known. */
+  anyDatabase?: boolean;
 }
 
 /**
@@ -91,9 +95,9 @@ export interface DbSpanInput {
  */
 export function dbSpansSql(input: DbSpanInput): string {
   const where = [
-    'Timestamp >= $__fromTime AND Timestamp <= $__toTime',
+    input.windowSql ?? 'Timestamp >= $__fromTime AND Timestamp <= $__toTime',
     `SpanKind = ${quoteString(RAW_KIND.client)}`,
-    `(${attr(ATTR.system)} != '' OR ${attr(ATTR.systemName)} != '')`,
+    ...(input.anyDatabase ? [] : [`(${attr(ATTR.system)} != '' OR ${attr(ATTR.systemName)} != '')`]),
     ...input.conditions,
   ];
   const extra = (input.columns ?? []).map((c) => `, ${c}`).join('');

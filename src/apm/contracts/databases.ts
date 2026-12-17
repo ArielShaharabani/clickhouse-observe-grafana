@@ -9,7 +9,7 @@
  * (DC-DB-02) and every other panel filters spans by `stmt IN (...)`, never by normalising spans.
  */
 import { quoteIdentifier, quoteString } from '../../sql/queryBuilder';
-import { RAW_STATUS_ERROR } from '../constants';
+import { RAW_KIND, RAW_STATUS_ERROR } from '../constants';
 import {
   commandNorm,
   COMMAND_SYSTEMS,
@@ -30,6 +30,7 @@ import {
   ROOT_LOOKBEHIND_MINUTES,
 } from '../sql/dbStatement';
 import { SeriesPoint } from './dependencies';
+import { isProbeRange, probeWindowsSql } from './probe';
 import { toMillis } from './rows';
 import { ContractQuery, Row } from './useContract';
 
@@ -64,7 +65,9 @@ export function dbQueriesQuery(input: DbBase & { rangeSeconds: number }): Contra
   return {
     id: 'DC-DB-01',
     source: 'raw',
-    sql: `SELECT ${DB_SYSTEM}, ${DB_NAMESPACE}, ${queryHash('norm')} AS hash, any(norm) AS normText,
+    sql: isProbeRange(input.rangeSeconds)
+      ? dbQueriesProbeSql(input)
+      : `SELECT ${DB_SYSTEM}, ${DB_NAMESPACE}, ${queryHash('norm')} AS hash, any(norm) AS normText,
     if(${DB_SYSTEM} IN (${commands}), any(norm), substring(argMax(${DB_STATEMENT}, n), 1, ${LIST_STATEMENT_CHARS})) AS statement,
     sum(n) AS calls, sum(bad) AS failed, sum(t) AS sumUs, quantileMerge(0.95)(q) AS p95Ns,
     groupUniqArray(5)(svc) AS services
@@ -82,6 +85,61 @@ ORDER BY sumUs DESC
 LIMIT ${MAX_DB_QUERIES}`,
     map: (rows) => withShare(rows.map((r) => toQueryRow(r, input.rangeSeconds))),
   };
+}
+
+/**
+ * DC-DB-01 on long ranges (contracts/probe.ts): the exact list normalises every statement of the range
+ * (24 h: 22 s, 13.7 M rows). Here the (database, namespace, normalised statement) of each client
+ * `(service, span name)` and their shares come from the probe windows; calls, failures, time and p95
+ * are counted over the whole range on ordering-key columns and split by share. The p95 is the
+ * call-weighted mean of the span names' p95.
+ */
+function dbQueriesProbeSql(input: DbBase & { rangeSeconds: number }): string {
+  const table = `${quoteIdentifier(input.database)}.${quoteIdentifier(input.tracesTable)}`;
+  const probeSpans = dbSpansSql({
+    ...input,
+    columns: ['SpanName'],
+    windowSql: probeWindowsSql(input.rangeSeconds),
+    anyDatabase: true,
+  });
+  const norm = normalisedStatement(DB_STATEMENT, DB_SYSTEM);
+  const commands = COMMAND_SYSTEMS.map(quoteString).join(', ');
+  const where = [
+    'Timestamp >= $__fromTime AND Timestamp <= $__toTime',
+    `SpanKind = ${quoteString(RAW_KIND.client)}`,
+    ...input.conditions,
+  ];
+  return `WITH routes AS (
+  SELECT svc, spanName, ${DB_SYSTEM}, ${DB_NAMESPACE}, hash, normText, statement, cnt / sum(cnt) OVER (PARTITION BY svc, spanName) AS w
+  FROM (
+    SELECT svc, spanName, ${DB_SYSTEM}, ${DB_NAMESPACE}, ${queryHash('norm')} AS hash, any(norm) AS normText,
+      if(${DB_SYSTEM} IN (${commands}), any(norm), substring(argMax(${DB_STATEMENT}, n), 1, ${LIST_STATEMENT_CHARS})) AS statement, sum(n) AS cnt
+    FROM (
+      SELECT svc, spanName, ${DB_SYSTEM}, ${DB_NAMESPACE}, ${DB_STATEMENT}, n, ${norm} AS norm
+      FROM (
+        SELECT svc, SpanName AS spanName, ${DB_SYSTEM}, ${DB_NAMESPACE}, ${DB_STATEMENT}, count() AS n
+        FROM (${probeSpans})
+        GROUP BY svc, spanName, ${DB_SYSTEM}, ${DB_NAMESPACE}, ${DB_STATEMENT}
+      )
+    )
+    GROUP BY svc, spanName, ${DB_SYSTEM}, ${DB_NAMESPACE}, cityHash64(norm)
+  )
+), volume AS (
+  SELECT ServiceName AS svc, SpanName AS spanName, count() AS vCalls, countIf(${DB_FAILED}) AS vBad,
+    sum(Duration) / 1000 AS vUs, quantile(0.95)(Duration) AS vP95
+  FROM ${table}
+  WHERE ${where.join('\n    AND ')}
+  GROUP BY svc, spanName
+)
+SELECT r.${DB_SYSTEM} AS ${DB_SYSTEM}, r.${DB_NAMESPACE} AS ${DB_NAMESPACE}, r.hash AS hash, any(r.normText) AS normText,
+    argMax(r.statement, v.vCalls * r.w) AS statement,
+    sum(v.vCalls * r.w) AS calls, sum(v.vBad * r.w) AS failed, sum(v.vUs * r.w) AS sumUs,
+    sum(v.vP95 * v.vCalls * r.w) / calls AS p95Ns, groupUniqArray(5)(v.svc) AS services
+FROM volume AS v INNER JOIN routes AS r ON v.svc = r.svc AND v.spanName = r.spanName
+WHERE r.${DB_SYSTEM} != ''
+GROUP BY r.${DB_SYSTEM}, r.${DB_NAMESPACE}, r.hash
+ORDER BY sumUs DESC
+LIMIT ${MAX_DB_QUERIES}`;
 }
 
 export interface DbQueryStatements {
