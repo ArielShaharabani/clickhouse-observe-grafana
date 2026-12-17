@@ -20,6 +20,8 @@ import {
 } from '@xyflow/react';
 import '@xyflow/react/dist/style.css';
 import { useApm } from '../ApmContext';
+import { onlyAlerting } from '../alerts/serviceAlerts';
+import { useFiringAlerts } from '../alerts/useFiringAlerts';
 import {
   isProbeRange,
   messagingConsumersQuery,
@@ -42,7 +44,7 @@ import { NodePopover } from '../serviceMap/flow/popover/NodePopover';
 import { MAP_EDGE_TYPE, MAP_NODE_TYPE, MapDirection, MapFlowNode } from '../serviceMap/flow/model';
 import { healthColor, healthOf } from '../serviceMap/flow/style';
 import { buildServiceGraph, ServiceGraph } from '../serviceMap/graph';
-import { edgeDiscoverUrl, nodeUrls, UrlContext } from '../serviceMap/urls';
+import { alertsUrl, edgeDiscoverUrl, nodeUrls, UrlContext } from '../serviceMap/urls';
 
 export const DEFAULT_HOPS = 1;
 const LOADING_KEY = 'service-map';
@@ -83,6 +85,8 @@ export interface ServiceMapGraphProps {
   direction?: MapDirection;
   /** Keep one trace in this many (1 = all); see contracts/serviceMap.ts. */
   sampleEvery?: number;
+  /** Draw only the services that have firing alerts. */
+  alertsOnly?: boolean;
   /** Reports the whole graph (the page's focus select lists its services). */
   onGraph?: (graph: ServiceGraph) => void;
 }
@@ -95,6 +99,7 @@ export function ServiceMapGraph({
   hops = DEFAULT_HOPS,
   direction = 'LR',
   sampleEvery = 1,
+  alertsOnly = false,
   onGraph,
 }: ServiceMapGraphProps) {
   const styles = useStyles2(getStyles);
@@ -125,10 +130,12 @@ export function ServiceMapGraph({
     [languages.data, consumers.data, edges.data]
   );
   const full = useMemo(() => buildServiceGraph(edges.data?.edges ?? [], extras), [edges.data, extras]);
-  const graph = useMemo(
+  const alertCounts = useFiringAlerts(refreshNonce, search.environment);
+  const scoped = useMemo(
     () => buildServiceGraph(edges.data?.edges ?? [], { ...extras, focus, hops }),
     [edges.data, extras, focus, hops]
   );
+  const graph = useMemo(() => (alertsOnly ? onlyAlerting(scoped, alertCounts) : scoped), [scoped, alertsOnly, alertCounts]);
   const [forcedFor, setForcedFor] = useState<string | undefined>();
   const forced = forcedFor === (focus ?? '');
 
@@ -151,7 +158,9 @@ export function ServiceMapGraph({
   if (edges.data && graph.nodes.length === 0) {
     return (
       <div className={styles.empty} data-testid="apm-map-empty">
-        {focus && full.nodes.length > 0
+        {alertsOnly && scoped.nodes.length > 0
+          ? 'No services with active alerts in this map.'
+          : focus && full.nodes.length > 0
           ? `No service named "${focus}" in this map.`
           : 'No services available. We can’t find any services to map within the selected time range, search and environment.'}
       </div>
@@ -178,6 +187,7 @@ export function ServiceMapGraph({
               approximate={probe}
               rangeSeconds={rangeSeconds}
               urlContext={urlContext}
+              alertCounts={alertCounts}
             />
           </ReactFlowProvider>
         )
@@ -194,9 +204,10 @@ interface CanvasProps {
   approximate: boolean;
   rangeSeconds: number;
   urlContext: UrlContext;
+  alertCounts: ReadonlyMap<string, number>;
 }
 
-function Canvas({ graph, focus, direction, sampleEvery, approximate, rangeSeconds, urlContext }: CanvasProps) {
+function Canvas({ graph, focus, direction, sampleEvery, approximate, rangeSeconds, urlContext, alertCounts }: CanvasProps) {
   const styles = useStyles2(getStyles);
   const theme = useTheme2();
   const flow = useReactFlow();
@@ -231,9 +242,9 @@ function Canvas({ graph, focus, direction, sampleEvery, approximate, rangeSecond
         position: positions[n.id] ?? n.position,
         measured: sizes[n.id],
         selected: popover?.kind === 'node' && popover.id === n.id,
-        data: { ...n.data, matched: matchedIds.has(n.id) },
+        data: { ...n.data, matched: matchedIds.has(n.id), alerts: alertCounts.get(n.data.node.name) ?? 0 },
       })),
-    [base.nodes, positions, sizes, matchedIds, popover]
+    [base.nodes, positions, sizes, matchedIds, popover, alertCounts]
   );
   const edges = useMemo(
     () =>
@@ -431,6 +442,11 @@ function Canvas({ graph, focus, direction, sampleEvery, approximate, rangeSecond
               graph={graph}
               scale={base.scale}
               links={nodeUrls(graph, urlContext)(shown.node)}
+              alerts={
+                shown.node.kind === 'service'
+                  ? { count: alertCounts.get(shown.node.name) ?? 0, href: alertsUrl(shown.node.name, urlContext.search) }
+                  : undefined
+              }
               onClose={() => setPopover(undefined)}
             />
           ) : (

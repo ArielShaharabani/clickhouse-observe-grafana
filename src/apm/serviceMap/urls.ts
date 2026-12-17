@@ -40,6 +40,11 @@ export function serviceUrl(service: string, search: string): string {
   return `${prefixRoute(`${APM_ROUTE}/services/${encodeURIComponent(service)}/overview`)}?${keep(search).toString()}`;
 }
 
+/** The service's Alerts tab. */
+export function alertsUrl(service: string, search: string): string {
+  return `${prefixRoute(`${APM_ROUTE}/services/${encodeURIComponent(service)}/alerts`)}?${keep(search).toString()}`;
+}
+
 export function dependencyUrl(dependency: string, search: string): string {
   const params = keep(search);
   params.set(APM_URL.dependency, dependency);

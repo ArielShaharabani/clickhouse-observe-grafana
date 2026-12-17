@@ -35,6 +35,8 @@ export type MapNodeData = {
   focused: boolean;
   /** Find box match (phase 2) is outlined differently. */
   matched?: boolean;
+  /** Firing alerts of this service (absent or 0 = none): red badge on the node. */
+  alerts?: number;
 };
 
 export type MapEdgeData = {
@@ -59,6 +61,8 @@ export interface MapLinks {
 
 export interface NodePopoverProps {
   node: GraphNode;
+  /** Firing alerts of the service (0 = none) and the link to its Alerts tab. */
+  alerts?: { count: number; href: string };
   graph: ServiceGraph;
   scale: MapScale;
   links: MapLinks;
