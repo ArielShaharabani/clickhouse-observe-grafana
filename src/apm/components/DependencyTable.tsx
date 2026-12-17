@@ -9,6 +9,7 @@ import { GrafanaTheme2 } from '@grafana/data';
 import { Icon, InteractiveTable, Tooltip, useStyles2, useTheme2 } from '@grafana/ui';
 import { DependencyRow, SeriesPoint } from '../contracts/dependencies';
 import { formatDuration, formatRate, formatThroughput } from '../format';
+import { ROW_ACTIONS_COLUMN } from './RowActions';
 import { Spark } from './Spark';
 
 export const DEPENDENCY_PAGE_SIZE = 25;
@@ -27,10 +28,12 @@ interface Props<T extends DependencyRow> {
   bucketSeconds: number;
   /** Row key: defaults to the name. */
   getRowId?: (row: T) => string;
+  /** The row's actions menu (a last, narrow column); absent = no column. */
+  renderActions?: (row: T) => React.ReactNode;
   'data-testid'?: string;
 }
 
-export function DependencyTable<T extends DependencyRow>({ rows, nameHeader, renderName, series, bucketSeconds, getRowId, ...rest }: Props<T>) {
+export function DependencyTable<T extends DependencyRow>({ rows, nameHeader, renderName, series, bucketSeconds, getRowId, renderActions, ...rest }: Props<T>) {
   const styles = useStyles2(getStyles);
   const theme = useTheme2();
   const columns = useMemo(() => {
@@ -95,8 +98,11 @@ export function DependencyTable<T extends DependencyRow>({ rows, nameHeader, ren
         sortDescFirst: true,
         cell: ({ row }: { row: { original: T } }) => <ImpactBar impact={row.original.impact} />,
       },
+      ...(renderActions
+        ? [{ ...ROW_ACTIONS_COLUMN, cell: ({ row }: { row: { original: T } }) => <>{renderActions(row.original)}</> }]
+        : []),
     ];
-  }, [series, bucketSeconds, nameHeader, renderName, styles, theme]);
+  }, [series, bucketSeconds, nameHeader, renderName, renderActions, styles, theme]);
   return (
     <InteractiveTable
       columns={columns}

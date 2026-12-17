@@ -8,7 +8,7 @@ import React, { useCallback, useEffect, useMemo } from 'react';
 import { css } from '@emotion/css';
 import { GrafanaTheme2 } from '@grafana/data';
 import { locationService } from '@grafana/runtime';
-import { Alert, Button, Icon, IconButton, Combobox, InteractiveTable, Pagination, Tooltip, useStyles2, useTheme2 } from '@grafana/ui';
+import { Alert, Button, Icon, Combobox, InteractiveTable, Pagination, Tooltip, useStyles2, useTheme2 } from '@grafana/ui';
 import { Link, useLocation } from 'react-router-dom';
 import { prefixRoute } from '../../utils/utils.routing';
 import { useApm } from '../ApmContext';
@@ -30,6 +30,7 @@ import {
   TRACE_SORT_FIELD_OF_COLUMN,
   TraceSort,
 } from '../tracesTable';
+import { ROW_ACTIONS_COLUMN, RowActions } from '../components/RowActions';
 import { RuntimeIcon } from '../components/RuntimeIcon';
 import { rangeSecondsOf } from '../sql/buckets';
 
@@ -146,7 +147,7 @@ export function TracesPage() {
 function useTraceColumns() {
   const styles = useStyles2(getStyles);
   const theme = useTheme2();
-  const { view, search } = useApm();
+  const { search } = useApm();
   const location = useLocation();
   return useMemo(() => {
     const servicePath = (service: string) => `${APM_ROUTE}/services/${encodeURIComponent(service)}`;
@@ -220,23 +221,14 @@ function useTraceColumns() {
         ),
       },
       {
-        id: 'actions',
-        header: '',
-        disableSortBy: true,
+        ...ROW_ACTIONS_COLUMN,
         cell: ({ row }: { row: { original: TraceGroup } }) => {
           const g = row.original;
-          return (
-            <IconButton
-              name="compass"
-              size="sm"
-              tooltip="Explore traces in Discover"
-              onClick={() => locationService.push(exploreTracesUrl({ view, search: search.search, filters: search.filters, timeRange: search.timeRange }, g))}
-            />
-          );
+          return <RowActions target={{ kind: 'transaction', service: g.service, name: g.name, transactionType: g.transactionType }} />;
         },
       },
     ];
-  }, [styles, theme, view, search, location.search]);
+  }, [styles, theme, search, location.search]);
 }
 
 const getStyles = (theme: GrafanaTheme2) => ({

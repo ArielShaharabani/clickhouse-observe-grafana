@@ -29,7 +29,7 @@ import {
   txnColumnOfField,
   TxnSort,
 } from '../transactionsTable';
-import { HandoffButtons } from './HandoffButtons';
+import { ROW_ACTIONS_COLUMN, RowActions } from './RowActions';
 import { Spark, SPARK_COMPACT_WIDTH } from './Spark';
 import { LATENCY_AGGS, LatencyAgg, sourceNote } from './TransactionCharts';
 
@@ -157,13 +157,13 @@ export function TransactionsTable(p: Props) {
         ),
       },
       {
-        id: 'actions',
-        header: '',
-        disableSortBy: true,
-        cell: ({ row }: Cell) => <HandoffButtons scope={{ ...p.scope, transactionName: row.original.name }} />,
+        ...ROW_ACTIONS_COLUMN,
+        cell: ({ row }: Cell) => (
+          <RowActions target={{ kind: 'transaction', service: p.service, name: row.original.name, transactionType: p.transactionType }} />
+        ),
       },
     ];
-  }, [p.spark, p.latencyAgg, p.transactionType, p.scope, latencyColumn, detailPath, location.search, styles, theme]);
+  }, [p.spark, p.latencyAgg, p.transactionType, p.service, latencyColumn, detailPath, location.search, styles, theme]);
 
   return (
     <div className={styles.panel} data-testid="apm-transactions">

@@ -3,20 +3,18 @@
  * cache, queue, external host) with latency, throughput, failed rate and impact, a sparkline each.
  * A name opens the dependency page; Discover is one click away on the exit spans.
  */
-import React, { useEffect, useMemo } from 'react';
+import React, { useCallback, useEffect, useMemo } from 'react';
 import { css } from '@emotion/css';
 import { GrafanaTheme2 } from '@grafana/data';
-import { Alert, Icon, IconButton, LoadingPlaceholder, Tooltip, useStyles2 } from '@grafana/ui';
-import { locationService } from '@grafana/runtime';
+import { Alert, Icon, LoadingPlaceholder, Tooltip, useStyles2 } from '@grafana/ui';
 import { useLocation } from 'react-router-dom';
 import { useApm } from '../ApmContext';
 import { DependencyName } from '../components/DependencyName';
 import { DependencyTable } from '../components/DependencyTable';
+import { RowActions } from '../components/RowActions';
 import { dependencyInventoryQuery, dependencySeriesQuery, DependencyRow } from '../contracts/dependencies';
 import { APPROXIMATE_NOTE, isProbeRange } from '../contracts/probe';
 import { useContract } from '../contracts/useContract';
-import { dependencyDiscoverUrl } from '../dependencyHandoff';
-import { ApmScope } from '../handoff';
 import { bucketSeconds, rangeSecondsOf, SPARKLINE_BUCKETS } from '../sql/buckets';
 import { dependencyLink } from './dependencyLinks';
 
@@ -29,11 +27,10 @@ export const DEPENDENCY_SOURCE_NOTE =
 export function DependencyInventory() {
   const styles = useStyles2(getStyles);
   const location = useLocation();
-  const { config, view, database, conditions, search, refreshNonce, setLoading } = useApm();
+  const { config, database, conditions, search, refreshNonce, setLoading } = useApm();
   const { timeRange } = search;
   const rangeSeconds = rangeSecondsOf(timeRange);
   const base = { database, tracesTable: config.logsTable, conditions };
-  const scope: ApmScope = { view, search: search.search, filters: search.filters, timeRange };
   const table = useContract(dependencyInventoryQuery({ ...base, rangeSeconds }), config.datasourceUid, timeRange, refreshNonce);
   const rows = useMemo(() => [...(table.data ?? [])].sort((a, b) => b.impact - a.impact), [table.data]);
   const bucket = bucketSeconds(rangeSeconds, SPARKLINE_BUCKETS);
@@ -56,18 +53,12 @@ export function DependencyInventory() {
         return (
           <span className={styles.nameCell}>
             <DependencyName name={row.name} type={row.type} subtype={row.subtype} to={dependencyLink(location.search, 'overview', row.name)} />
-            <IconButton
-              name="compass"
-              size="sm"
-              tooltip="Open the exit spans in Discover"
-              onClick={() => locationService.push(dependencyDiscoverUrl(scope, row.name))}
-            />
           </span>
         );
       },
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-    [location.search, styles, view, search.search, search.filters, timeRange]
+    [location.search, styles]
   );
+  const renderActions = useCallback((row: DependencyRow) => <RowActions target={{ kind: 'dependency', name: row.name }} />, []);
 
   if (table.error) {
     return (
@@ -95,7 +86,7 @@ export function DependencyInventory() {
           <Icon name="info-circle" size="sm" aria-label={sourceNote} />
         </Tooltip>
       </div>
-      <DependencyTable rows={rows} nameHeader="Dependency" renderName={renderName} series={spark.data} bucketSeconds={bucket} />
+      <DependencyTable rows={rows} nameHeader="Dependency" renderName={renderName} renderActions={renderActions} series={spark.data} bucketSeconds={bucket} />
     </div>
   );
 }
