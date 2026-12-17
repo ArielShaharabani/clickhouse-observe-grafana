@@ -67,7 +67,7 @@ export function InvestigateMenu({ traceId, resource, service, start, end, spanId
             <Menu.Item
               key={item.id}
               label={item.label}
-              data-testid={`apm-investigate-${item.id}`}
+              testId={`apm-investigate-${item.id}`}
               onClick={() => locationService.push(href(item.target))}
             />
           ))}
