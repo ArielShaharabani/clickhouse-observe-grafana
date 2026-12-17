@@ -105,7 +105,7 @@ test('filter panel: hiding databases removes a postgresql node and Reset brings 
   await expect(postgres.first()).toBeVisible();
   const before = await count.innerText();
   await page.getByRole('button', { name: 'Filters', exact: true }).click();
-  await page.getByLabel('Databases').uncheck();
+  await page.getByTestId('apm-map-filters').getByText('Databases', { exact: true }).click();
   await expect(page).toHaveURL(/mkinds=/);
   await expect(postgres).toHaveCount(0);
   await expect(count).not.toHaveText(before);

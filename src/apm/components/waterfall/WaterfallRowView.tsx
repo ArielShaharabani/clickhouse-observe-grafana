@@ -20,6 +20,15 @@ const MIN_BAR_PX = 2;
 const BAR_HEIGHT = 16;
 const PATH_HEIGHT = 8;
 const MARK_SIZE = 8;
+/** The label (duration, failure badge, View error) goes right of a bar that ends before this share of the axis... */
+const LABEL_RIGHT_LIMIT = 0.8;
+/** ...else left of it when the bar starts after this share (room for the label, about 190 px at 1280 px)... */
+const LABEL_LEFT_ROOM = 0.3;
+/** ...else inside the bar's right end. */
+interface LabelPlacement {
+  inside: boolean;
+  style: React.CSSProperties;
+}
 
 interface Props {
   row: WaterfallRow;
@@ -61,6 +70,7 @@ export function WaterfallRowView({
   const location = useLocation();
   const pct = (us: number) => (axisUs > 0 ? `${(us / axisUs) * 100}%` : '0%');
   const left = Math.max(0, row.offset + row.skew);
+  const placement = labelPosition(left, row.durationUs, axisUs);
   const hasChildren = row.childIds.length > 0;
   const label = `View details for ${row.name}`;
   return (
@@ -150,7 +160,7 @@ export function WaterfallRowView({
         {marks?.map((m, i) => (
           <span key={i} className={styles.mark} style={{ left: pct(m.at) }} data-testid="apm-waterfall-error-mark" />
         ))}
-        <span className={styles.label} style={labelPosition(left, row.durationUs, axisUs)}>
+        <span className={cx(styles.label, placement.inside && styles.labelInside)} style={placement.style}>
           {formatDuration(row.durationUs / 1000)}
           {row.outcome === 'failure' && <Badge color="red" text="failure" className={styles.badge} />}
           {row.errorCount > 0 && (
@@ -174,12 +184,18 @@ function dbPreview(statement: string): string {
   return statement.replace(/\s+/g, ' ').trim();
 }
 
-function labelPosition(leftUs: number, durationUs: number, axisUs: number): React.CSSProperties {
+export function labelPosition(leftUs: number, durationUs: number, axisUs: number): LabelPlacement {
+  const start = axisUs > 0 ? leftUs / axisUs : 0;
   const end = axisUs > 0 ? (leftUs + durationUs) / axisUs : 0;
-  if (end > 0.8) {
-    return { right: `${(1 - (axisUs > 0 ? leftUs / axisUs : 0)) * 100}%`, paddingRight: 6 };
+  if (end <= LABEL_RIGHT_LIMIT) {
+    return { inside: false, style: { left: `${end * 100}%`, paddingLeft: 6 } };
   }
-  return { left: `${end * 100}%`, paddingLeft: 6 };
+  if (start >= LABEL_LEFT_ROOM) {
+    return { inside: false, style: { right: `${(1 - start) * 100}%`, paddingRight: 6 } };
+  }
+  // A long bar from near the start: no room on either side (the label ran over the name column), so it sits
+  // inside the bar's right end.
+  return { inside: true, style: { right: `${(1 - end) * 100}%`, marginRight: 4 } };
 }
 
 function withAlpha(hex: string, alpha: number): string {
@@ -275,6 +291,15 @@ function getStyles(theme: GrafanaTheme2) {
       gap: theme.spacing(0.5),
       whiteSpace: 'nowrap',
       fontSize: theme.typography.bodySmall.fontSize,
+    }),
+    labelInside: css({
+      height: 'auto',
+      top: '50%',
+      transform: 'translateY(-50%)',
+      padding: theme.spacing(0, 0.5),
+      borderRadius: theme.shape.radius.default,
+      background: theme.colors.background.primary,
+      boxShadow: theme.shadows.z1,
     }),
     viewError: css({ marginLeft: theme.spacing(1), color: theme.colors.error.text }),
     badge: css({ marginLeft: theme.spacing(0.5) }),

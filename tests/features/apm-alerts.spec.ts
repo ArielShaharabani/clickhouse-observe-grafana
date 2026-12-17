@@ -38,7 +38,8 @@ test.describe('APM alerts', () => {
     await expect(page.getByTestId('apm-rule-chart')).toBeVisible();
     await expect(flyout.getByRole('textbox', { name: 'KQL filter' })).toHaveValue('');
     await expect(flyout.getByText('service.name:payment')).toBeVisible();
-    await expect(flyout.getByText('transaction.type')).toBeVisible();
+    // Group-by: a multi-select (its chips collapse to +N when all four fields are chosen).
+    await expect(flyout.locator('#apm-rule-groupby')).toBeVisible();
     // An unparsable KQL filter blocks saving; clearing it re-enables it.
     await flyout.getByRole('textbox', { name: 'KQL filter' }).fill('SpanName:(');
     await expect(page.getByTestId('apm-rule-save')).toBeDisabled();
