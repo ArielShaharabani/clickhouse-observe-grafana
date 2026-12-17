@@ -182,6 +182,8 @@ interface LogDetailDrawerProps {
   onViewSingleDocument?: () => void;
   /** DISC-DOC-02 "View surrounding documents" action. Omit to hide it (no timestamp, raw SQL). */
   onViewSurrounding?: () => void;
+  /** Extra content under the header toolbar (the APM links and trace summary). Omit to hide. */
+  apmSlot?: React.ReactNode;
 }
 
 type DrawerTab = 'table' | 'json';
@@ -222,6 +224,7 @@ export function LogDetailDrawer({
   navLabel,
   onViewSurrounding,
   onViewSingleDocument,
+  apmSlot,
 }: LogDetailDrawerProps) {
   const styles = useStyles2(getStyles);
   // Focus moves into the panel when it opens (Escape and ←/→ then work at once); the grid gives
@@ -555,6 +558,7 @@ export function LogDetailDrawer({
           )}
           <IconButton name="times" size="lg" tooltip="Close" aria-label="Close log detail" onClick={onClose} />
         </div>
+        {apmSlot}
         <TabsBar>
           <Tab
             label="Table"
