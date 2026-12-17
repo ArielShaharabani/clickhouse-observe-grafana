@@ -214,7 +214,10 @@ function ApmShellBody({ children }: { children: React.ReactNode }) {
           {queryError}
         </Alert>
       )}
-      <ServiceGroupBar />
+      {/* ServiceGroupBar reads useApm(): it needs the provider (rendered bare, it failed the whole plugin load). */}
+      <ApmContext.Provider value={value}>
+        <ServiceGroupBar />
+      </ApmContext.Provider>
       <div className={styles.navRow}>
         <ApmTabs />
         <div className={styles.env}>
