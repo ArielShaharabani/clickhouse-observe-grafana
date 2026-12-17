@@ -20,10 +20,10 @@ const MIN_BAR_PX = 2;
 const BAR_HEIGHT = 16;
 const PATH_HEIGHT = 8;
 const MARK_SIZE = 8;
-/** The label (duration, failure badge, View error) goes right of a bar that ends before this share of the axis... */
-const LABEL_RIGHT_LIMIT = 0.8;
-/** ...else left of it when the bar starts after this share (room for the label, about 190 px at 1280 px)... */
-const LABEL_LEFT_ROOM = 0.3;
+/** The duration label goes right of a bar that ends before this share of the axis... */
+const LABEL_RIGHT_LIMIT = 0.88;
+/** ...else left of it when the bar starts after this share (room for "999 ms", about 50 px at 1280 px)... */
+const LABEL_LEFT_ROOM = 0.12;
 /** ...else inside the bar's right end. */
 interface LabelPlacement {
   inside: boolean;
@@ -136,6 +136,22 @@ export function WaterfallRowView({
             <Icon name="file-alt" size="sm" />
           </span>
         )}
+        {/* Failure and View error live in the name column (as in Kibana): on the timeline they clipped at the
+            bar's edge; here the span name truncates to make room. */}
+        {(row.outcome === 'failure' || row.errorCount > 0) && (
+          <span className={styles.errorCell}>
+            {row.outcome === 'failure' && <Badge color="red" text="failure" />}
+            {row.errorCount > 0 && (
+              <Link
+                className={styles.viewError}
+                to={viewErrorLink(row.service, traceId, row.id, location.search)}
+                onClick={(e) => e.stopPropagation()}
+              >
+                View error
+              </Link>
+            )}
+          </span>
+        )}
       </div>
       <div className={styles.timeCol}>
         <div
@@ -162,16 +178,6 @@ export function WaterfallRowView({
         ))}
         <span className={cx(styles.label, placement.inside && styles.labelInside)} style={placement.style}>
           {formatDuration(row.durationUs / 1000)}
-          {row.outcome === 'failure' && <Badge color="red" text="failure" className={styles.badge} />}
-          {row.errorCount > 0 && (
-            <Link
-              className={styles.viewError}
-              to={viewErrorLink(row.service, traceId, row.id, location.search)}
-              onClick={(e) => e.stopPropagation()}
-            >
-              View error
-            </Link>
-          )}
         </span>
       </div>
     </div>
@@ -301,7 +307,14 @@ function getStyles(theme: GrafanaTheme2) {
       background: theme.colors.background.primary,
       boxShadow: theme.shadows.z1,
     }),
-    viewError: css({ marginLeft: theme.spacing(1), color: theme.colors.error.text }),
-    badge: css({ marginLeft: theme.spacing(0.5) }),
+    viewError: css({ color: theme.colors.error.text, whiteSpace: 'nowrap' }),
+    errorCell: css({
+      display: 'inline-flex',
+      alignItems: 'center',
+      gap: theme.spacing(0.5),
+      flexShrink: 0,
+      marginLeft: theme.spacing(0.5),
+      fontSize: theme.typography.bodySmall.fontSize,
+    }),
   };
 }
