@@ -1,6 +1,6 @@
 /** Value formatting of the Metrics / Infrastructure tables (same formatter as Visualize). */
 import { formatValue, ValueFormat } from '../../lens/metricOptions';
-import { NOT_AVAILABLE } from '../format';
+import { formatDuration, NOT_AVAILABLE } from '../format';
 
 export type CellFormat = 'bytes' | 'percent' | 'number' | 'cores';
 
@@ -16,6 +16,14 @@ export function formatCell(v: number | null | undefined, format: CellFormat): st
     return NOT_AVAILABLE;
   }
   return format === 'number' ? formatPlain(v) : formatValue(v, FORMATS[format], String);
+}
+
+/** A stat tile's value in the panel's format (`seconds` panels are drawn as a duration). */
+export function formatTile(v: number | null | undefined, format: string): string {
+  if (format === 'seconds') {
+    return v === null || v === undefined ? NOT_AVAILABLE : formatDuration(v * 1000);
+  }
+  return formatCell(v, format === 'bytes' || format === 'percent' ? format : 'number');
 }
 
 /** Counts without decimals, fractions with up to 2 (3 below 1) and no trailing zeros. */

@@ -6,11 +6,11 @@ import React, { useMemo } from 'react';
 import { css } from '@emotion/css';
 import { dateTime, GrafanaTheme2 } from '@grafana/data';
 import { locationService } from '@grafana/runtime';
-import { IconButton, Spinner, useStyles2, useTheme2 } from '@grafana/ui';
+import { Badge, IconButton, Spinner, useStyles2, useTheme2 } from '@grafana/ui';
 import { useApm } from '../ApmContext';
 import { panelQuery, PanelSeries } from '../contracts/metrics';
 import { useContract } from '../contracts/useContract';
-import { PanelDef } from '../metrics/panels';
+import { ESTIMATED_NOTE, isEstimated, PanelDef } from '../metrics/panels';
 import { discoverMetricUrl, FIDELITY_NOTE, MetricsHandoffScope, missingViewHint, visualizeMetricUrl } from '../metrics/handoff';
 import { MAX_SPLIT_INSTANCES, MetricsScope } from '../sql/metrics';
 import { ApmChart, ApmSeries } from './ApmChart';
@@ -64,6 +64,7 @@ export function MetricPanel({ def, scope, handoff, height }: Props) {
         note={`${def.note} ${SOURCE_NOTE}`}
         actions={
           <>
+            {isEstimated(def) && <Badge text="estimated" color="orange" tooltip={ESTIMATED_NOTE} data-testid="apm-metric-estimated" />}
             <IconButton
               name="chart-line"
               size="sm"
