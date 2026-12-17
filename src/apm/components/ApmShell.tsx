@@ -260,6 +260,8 @@ const getStyles = (theme: GrafanaTheme2) => ({
     display: flex;
     align-items: flex-end;
     justify-content: space-between;
+    /* Narrow screens: the environment select wraps under the tabs instead of squeezing them. */
+    flex-wrap: wrap-reverse;
     gap: ${theme.spacing(2)};
     border-bottom: 1px solid ${theme.colors.border.weak};
   `,

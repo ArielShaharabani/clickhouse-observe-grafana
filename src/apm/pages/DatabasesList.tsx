@@ -285,6 +285,9 @@ const getStyles = (theme: GrafanaTheme2) => ({
     color: ${theme.colors.text.secondary};
     font-size: ${theme.typography.bodySmall.fontSize};
     white-space: nowrap;
+    /* Truncates inside the query column (it ran over the Calls column at phone width). */
+    overflow: hidden;
+    text-overflow: ellipsis;
   `,
   calls: css`
     display: flex;
