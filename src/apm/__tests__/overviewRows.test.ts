@@ -1,7 +1,16 @@
 import { DependencyRow } from '../contracts/dependencies';
 import { ErrorGroup } from '../contracts/errors';
 import { ErrorLogGroup } from '../contracts/logs';
-import { mapNeighbours, topDependencies, topErrorRows } from '../components/overview/overviewRows';
+import {
+  byImpact,
+  mapNeighbours,
+  nextSort,
+  pageOf,
+  searchErrorRows,
+  sortRows,
+  topDependencies,
+  topErrorRows,
+} from '../components/overview/overviewRows';
 import { GraphEdge, GraphNode, ServiceGraph } from '../serviceMap/graph';
 
 const group = (id: string, occurrences: number, lastSeen = 1): ErrorGroup => ({
@@ -78,5 +87,42 @@ describe('mapNeighbours', () => {
   });
   it('is empty for an unknown service', () => {
     expect(mapNeighbours({ nodes: [], edges: [] }, 'x')).toEqual({ upstream: [], downstream: [] });
+  });
+});
+
+describe('overview table helpers', () => {
+  const rows = topErrorRows([group('a', 3, 10), group('b', 9, 5), group('c', 1, 20)], []);
+
+  it('nextSort starts a new column most first, then flips', () => {
+    const s = nextSort({ key: 'occurrences', direction: 'desc' }, 'lastSeen');
+    expect(s).toEqual({ key: 'lastSeen', direction: 'desc' });
+    expect(nextSort(s, 'lastSeen').direction).toBe('asc');
+  });
+
+  it('sortRows sorts both ways and keeps nulls last', () => {
+    const items = [{ v: 2 }, { v: null }, { v: 5 }];
+    expect(sortRows(items, (i) => i.v, 'desc').map((i) => i.v)).toEqual([5, 2, null]);
+    expect(sortRows(items, (i) => i.v, 'asc').map((i) => i.v)).toEqual([2, 5, null]);
+    expect(sortRows(rows, (r) => r.lastSeen, 'desc').map((r) => r.key)).toEqual(['c', 'a', 'b']);
+  });
+
+  it('searchErrorRows matches message or type, case-insensitively', () => {
+    expect(searchErrorRows(rows, 'BOOM b').map((r) => r.key)).toEqual(['b']);
+    expect(searchErrorRows(rows, 'err')).toHaveLength(3);
+    expect(searchErrorRows(rows, '  ')).toHaveLength(3);
+    expect(searchErrorRows(rows, 'nope')).toEqual([]);
+  });
+
+  it('pageOf pages by five and clamps the page', () => {
+    const many = Array.from({ length: 12 }, (_, i) => i);
+    expect(pageOf(many, 1).rows).toEqual([0, 1, 2, 3, 4]);
+    expect(pageOf(many, 3)).toMatchObject({ rows: [10, 11], page: 3, pages: 3 });
+    expect(pageOf(many, 9).page).toBe(3);
+    expect(pageOf([], 1)).toEqual({ rows: [], page: 1, pages: 1 });
+  });
+
+  it('byImpact orders by impact, ties by time spent', () => {
+    const d = (name: string, impact: number, totalMs: number) => ({ name, impact, totalMs }) as DependencyRow;
+    expect(byImpact([d('a', 1, 1), d('b', 5, 1), d('c', 5, 9)]).map((r) => r.name)).toEqual(['c', 'b', 'a']);
   });
 });

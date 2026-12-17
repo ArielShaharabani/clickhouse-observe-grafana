@@ -9,12 +9,12 @@ import { MapPanel } from './MapPanel';
 
 const STACK_BELOW_PX = 1200;
 
-export function OverviewPanels({ service }: { service: string }) {
+export function OverviewPanels({ service, comparisonSeconds }: { service: string; comparisonSeconds: number }) {
   const styles = useStyles2(getStyles);
   return (
     <div className={styles.row} data-testid="apm-overview-panels">
-      <ErrorsPanel service={service} />
-      <DependenciesPanel service={service} />
+      <ErrorsPanel service={service} comparisonSeconds={comparisonSeconds} />
+      <DependenciesPanel service={service} comparisonSeconds={comparisonSeconds} />
       <MapPanel service={service} />
     </div>
   );
