@@ -114,3 +114,39 @@ test('filter panel: hiding databases removes a postgresql node and Reset brings 
   await expect(postgres.first()).toBeVisible();
   await expect(count).toHaveText(before);
 });
+
+test('popover Hide removes the node, lists it in the URL and Show all restores it', async ({ page }) => {
+  await page.goto(MAP);
+  await mapReady(page);
+  const nodes = page.locator('.react-flow__node');
+  const before = await nodes.count();
+  await nodes.first().click();
+  await page.getByTestId('apm-map-popover-hide').click();
+  await expect(page).toHaveURL(/mhide=/);
+  await expect(page.getByTestId('apm-map-hidden')).toBeVisible();
+  await expect(nodes).toHaveCount(before - 1);
+  await page.getByTestId('apm-map-hidden-all').click();
+  await expect(page).not.toHaveURL(/mhide=/);
+  await expect(nodes).toHaveCount(before);
+});
+
+test('Missing connections? opens the diagnostic tool', async ({ page }) => {
+  await page.goto(MAP);
+  await mapReady(page);
+  await page.getByTestId('apm-map-diagnose').click();
+  await expect(page.getByTestId('apm-map-diagnostic')).toBeVisible();
+  await expect(page.getByTestId('apm-map-diagnostic-findings')).toContainText('Select the service');
+});
+
+test('a service popover loads its latency, throughput and failure charts', async ({ page }) => {
+  await page.goto(`${MAP}&focus=checkout&hops=1`);
+  await mapReady(page);
+  await page.locator('.react-flow__node').filter({ hasText: 'checkout' }).first().click();
+  await expect(page.getByTestId('apm-map-popover-charts')).toBeVisible();
+  await expect(page.getByTestId('apm-map-popover-chart-latency')).toBeVisible();
+});
+
+test('Copy link is offered next to the map caption', async ({ page }) => {
+  await page.goto(MAP);
+  await expect(page.getByTestId('apm-map-copy-link')).toBeVisible();
+});

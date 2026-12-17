@@ -126,6 +126,8 @@ export const APM_URL = {
   mapText: 'mtext',
   /** Service map: most nodes drawn (absent = 50, `all` = no cap). */
   mapMaxVisible: 'mmax',
+  /** Service map: ids of the nodes the user hid (comma list, each id URI-encoded); absent = none. */
+  mapHidden: 'mhide',
   /** Logs tab: events (default, absent) | patterns (APM-LOGS-02). */
   logMode: 'mode',
   /** Logs tab: pattern filters as JSON [[pattern, exclude]] (APM-LOGS-04). */

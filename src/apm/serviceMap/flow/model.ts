@@ -69,6 +69,14 @@ export interface NodePopoverProps {
   graph: ServiceGraph;
   scale: MapScale;
   links: MapLinks;
+  /** Hide the given node ids from the map (the node itself, or its dependencies); absent = no Hide buttons. */
+  onHide?: (ids: string[]) => void;
+  /** The dependencies this node calls (ids): enables "Hide dependencies". */
+  dependencyIds?: string[];
+  /** Why this service shows no connections (diagnose.ts); absent = it has some. */
+  connectionsHint?: string;
+  /** Opens the "Missing connections?" diagnostic on this service. */
+  onDiagnose?: () => void;
   onClose: () => void;
 }
 
