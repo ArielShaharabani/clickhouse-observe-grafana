@@ -55,3 +55,19 @@ export function sortServices(rows: ServiceRow[], sort: ServiceSort, alerts: Aler
     return x === y ? 0 : x > y ? sign : -sign;
   });
 }
+
+/** Name search of the inventory (Kibana's "Search services by name"): case-insensitive substring; blank keeps all. */
+export function filterServices(rows: ServiceRow[], text: string | undefined): ServiceRow[] {
+  const needle = text?.trim().toLowerCase();
+  return needle ? rows.filter((r) => r.service.toLowerCase().includes(needle)) : rows;
+}
+
+/** The Environment cell: a single name shows as text, several as an "N environments" badge (names in its tooltip). */
+export function environmentsLabel(environments: string[]): { text: string; names: string[] | undefined } {
+  if (environments.length === 0) {
+    return { text: 'Not defined', names: undefined };
+  }
+  return environments.length === 1
+    ? { text: environments[0], names: undefined }
+    : { text: `${environments.length} environments`, names: [...environments].sort() };
+}

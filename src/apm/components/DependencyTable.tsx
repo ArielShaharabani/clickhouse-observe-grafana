@@ -42,10 +42,12 @@ interface Props<T extends DependencyRow> {
   renderActions?: (row: T) => React.ReactNode;
   /** Comparison: absent = off. */
   previous?: PreviousDependencies;
+  /** Sort kept by the page (URL state): the rows arrive sorted and paged, the table only reports header clicks. */
+  controlledSort?: { id: string; desc: boolean; onSort: (sortBy: Array<{ id: string; desc?: boolean }>) => void };
   'data-testid'?: string;
 }
 
-export function DependencyTable<T extends DependencyRow>({ rows, nameHeader, renderName, series, bucketSeconds, getRowId, renderActions, previous, ...rest }: Props<T>) {
+export function DependencyTable<T extends DependencyRow>({ rows, nameHeader, renderName, series, bucketSeconds, getRowId, renderActions, previous, controlledSort, ...rest }: Props<T>) {
   const styles = useStyles2(getStyles);
   const theme = useTheme2();
   const columns = useMemo(() => {
@@ -142,8 +144,9 @@ export function DependencyTable<T extends DependencyRow>({ rows, nameHeader, ren
       columns={columns}
       data={rows}
       getRowId={getRowId ?? ((r: T) => r.name)}
-      pageSize={DEPENDENCY_PAGE_SIZE}
-      initialSortBy={[{ id: 'impact', desc: true }]}
+      pageSize={controlledSort ? undefined : DEPENDENCY_PAGE_SIZE}
+      initialSortBy={[controlledSort ?? { id: 'impact', desc: true }].map(({ id, desc }) => ({ id, desc }))}
+      fetchData={controlledSort ? ({ sortBy }) => controlledSort.onSort(sortBy) : undefined}
       {...rest}
     />
   );

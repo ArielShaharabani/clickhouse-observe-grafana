@@ -4,11 +4,11 @@
  * Timeline (TraceWaterfall) / Metadata / Logs tabs. The waterfall is not requested until a sample
  * exists.
  */
-import React from 'react';
+import React, { useState } from 'react';
 import { css } from '@emotion/css';
 import { dateTimeFormatTimeAgo, GrafanaTheme2 } from '@grafana/data';
 import { locationService } from '@grafana/runtime';
-import { Badge, Button, IconButton, Tab, TabsBar, useStyles2 } from '@grafana/ui';
+import { Badge, Button, Drawer, IconButton, Tab, TabsBar, useStyles2 } from '@grafana/ui';
 import { Link } from 'react-router-dom';
 import { prefixRoute } from '../../utils/utils.routing';
 import { makeFilter } from '../../sql/filters';
@@ -66,6 +66,8 @@ export function TraceSamples({ samples, loading, index, scope, filtered }: Props
   const tab = (tabs.find((t) => t.id === search.get(APM_URL.sampleTab)) ?? tabs[0]).id;
   const go = (i: number) => search.setApm({ [APM_URL.sampleIndex]: i === 0 ? undefined : String(i), [APM_URL.spanId]: undefined });
   const info = detail.data ?? undefined;
+  const [fullTrace, setFullTrace] = useState(false);
+  const [fullSpanId, setFullSpanId] = useState<string | undefined>(undefined);
 
   if (samples && total === 0) {
     return (
@@ -93,14 +95,9 @@ export function TraceSamples({ samples, loading, index, scope, filtered }: Props
         <div className={styles.actions}>
           {sample ? (
             <>
-              <Link
-                className={styles.link}
-                to={{ pathname: prefixRoute(`${APM_ROUTE}/traces/${sample.traceId}`), search: traceSearch(search.params, sample) }}
-              >
-                <Button size="sm" variant="secondary" icon="sitemap">
-                  View full trace
-                </Button>
-              </Link>
+              <Button size="sm" variant="secondary" icon="sitemap" onClick={() => setFullTrace(true)} data-testid="apm-view-full-trace">
+                View full trace
+              </Button>
               <Button
                 size="sm"
                 variant="secondary"
@@ -124,6 +121,30 @@ export function TraceSamples({ samples, loading, index, scope, filtered }: Props
           )}
         </div>
       </div>
+      {sample && fullTrace && (
+        <Drawer title="Full trace" size="md" onClose={() => setFullTrace(false)}>
+          <div className={styles.fullTrace} data-testid="apm-full-trace-flyout">
+            <div className={styles.fullTraceActions}>
+              <Button size="sm" variant="secondary" icon="compass" onClick={() => locationService.push(discoverSpansUrl(traceScope(scope, sample.traceId)))}>
+                Open in Discover
+              </Button>
+              <Link className={styles.link} to={{ pathname: prefixRoute(`${APM_ROUTE}/traces/${sample.traceId}`), search: traceSearch(search.params, sample) }}>
+                <Button size="sm" variant="secondary" icon="apps">
+                  Open in APM
+                </Button>
+              </Link>
+            </div>
+            <TraceWaterfall
+              traceId={sample.traceId}
+              timeRange={search.timeRange}
+              focusSpanId={sample.spanId}
+              scrollToFocus
+              selectedSpanId={fullSpanId}
+              onSelectSpan={setFullSpanId}
+            />
+          </div>
+        </Drawer>
+      )}
       {sample && <SummaryLine sample={sample} detail={info} />}
       <TabsBar>
         {tabs.map((t) => (
@@ -298,6 +319,15 @@ const getStyles = (theme: GrafanaTheme2) => ({
   `,
   link: css`
     text-decoration: none;
+  `,
+  fullTrace: css`
+    display: flex;
+    flex-direction: column;
+    gap: ${theme.spacing(1.5)};
+  `,
+  fullTraceActions: css`
+    display: flex;
+    gap: ${theme.spacing(1)};
   `,
   summary: css`
     display: flex;

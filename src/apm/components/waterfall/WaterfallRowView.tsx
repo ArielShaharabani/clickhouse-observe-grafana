@@ -34,6 +34,8 @@ interface Props {
   marks: ErrorMark[] | undefined;
   /** Logs of this span (the trace's log counts); the glyph shows when above 0. */
   logCount?: number;
+  /** The span outlives its parent (async work): a marker beside the name. */
+  isAsync?: boolean;
   traceId: string;
   onToggle: () => void;
   onSelect: () => void;
@@ -50,6 +52,7 @@ export function WaterfallRowView({
   showPath,
   marks,
   logCount,
+  isAsync,
   traceId,
   onToggle,
   onSelect,
@@ -106,6 +109,11 @@ export function WaterfallRowView({
         {row.dbStatement && (
           <span className={styles.preview} title={row.dbStatement} data-testid="apm-waterfall-db-preview">
             {dbPreview(row.dbStatement)}
+          </span>
+        )}
+        {isAsync && (
+          <span className={styles.logs} title="Async: this span ends after its parent" data-testid="apm-waterfall-async-marker">
+            <Icon name="clock-nine" size="sm" />
           </span>
         )}
         <span className={styles.service}>{row.service}</span>

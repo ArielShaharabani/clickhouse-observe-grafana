@@ -72,4 +72,9 @@ test.describe('APM transactions', () => {
     await page.getByTestId('apm-trace-sample').getByRole('tab', { name: 'Logs' }).click();
     await expect(page).toHaveURL(/stab=logs/);
   });
+  test('View full trace opens the Full trace flyout', async ({ page }) => {
+    await page.goto(`${APP}/services/${SERVICE}/transactions/view?${QS}&type=request&txn=GET`);
+    await page.getByTestId('apm-view-full-trace').click();
+    await expect(page.getByTestId('apm-full-trace-flyout')).toBeVisible();
+  });
 });

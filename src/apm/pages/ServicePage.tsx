@@ -12,6 +12,7 @@ import { prefixRoute } from '../../utils/utils.routing';
 import { useApm } from '../ApmContext';
 import { APM_ROUTE, APM_URL } from '../constants';
 import { transactionTypesQuery } from '../contracts/serviceOverview';
+import { serviceTabsQuery, ServiceTabsData } from '../contracts/serviceTabs';
 import { useContract } from '../contracts/useContract';
 import { rangeSecondsOf } from '../sql/buckets';
 import { AlertsMenu } from '../alerts/AlertsMenu';
@@ -67,6 +68,7 @@ export function ServicePage() {
     refreshNonce
   );
   const transactionType = search.get(APM_URL.transactionType) ?? types.data?.[0];
+  const tabsData = useContract(serviceTabsQuery({ database, service }), config.datasourceUid, search.timeRange, refreshNonce);
   const typesPending = types.data === undefined && !types.error;
   const noTypes = types.data !== undefined && types.data.length === 0 && transactionType === undefined;
   const comparison = comparisonOf(search.get(APM_URL.comparison), search.timeRange);
@@ -125,7 +127,7 @@ export function ServicePage() {
         </div>
       </div>
       <TabsBar>
-        {SERVICE_TABS.filter((t) => t.id !== 'logs' || logs.view).map((t) => (
+        {SERVICE_TABS.filter((t) => isTabShown(t.id, tab, logs.view, tabsData.data)).map((t) => (
           <Tab
             key={t.id}
             label={t.label}
@@ -157,6 +159,17 @@ export function ServicePage() {
       </Routes>
     </div>
   );
+}
+
+/** Logs follow the logs scope, Metrics and Infrastructure need data (APM-MET-02); the open tab stays; unknown = shown. */
+export function isTabShown(id: string, active: string, logsView: unknown, data: ServiceTabsData | undefined): boolean {
+  if (id === 'logs') {
+    return Boolean(logsView);
+  }
+  if (id === active || data === undefined) {
+    return true;
+  }
+  return id === 'metrics' ? data.metrics : id === 'infrastructure' ? data.infrastructure : true;
 }
 
 /**
