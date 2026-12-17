@@ -256,3 +256,36 @@ describe('queries list probe mode (DC-DB-01)', () => {
     expect(sql).toContain("WHERE r.dbsys != ''");
   });
 });
+
+describe('query detail probe mode (DC-DB-02..06)', () => {
+  const long = { ...base, rangeSeconds: 24 * 3600 };
+  const exactSeries = dbQuerySeriesQuery({ ...base, match, bucketSeconds: 600 }).sql;
+
+  it('keeps the exact SQL byte for byte up to 3 h or without a range', () => {
+    expect(dbQuerySeriesQuery({ ...base, rangeSeconds: 3 * 3600, match, bucketSeconds: 600 }).sql).toBe(exactSeries);
+    expect(dbQueryServicesQuery({ ...base, rangeSeconds: 600, match }).sql).toBe(dbQueryServicesQuery({ ...base, match }).sql);
+    expect(dbQueryStatementsQuery({ ...base, rangeSeconds: 600, system: 'postgresql', hash: match.hash }).sql).toBe(
+      dbQueryStatementsQuery({ ...base, system: 'postgresql', hash: match.hash }).sql
+    );
+  });
+
+  it('series and services scale the range volume by the statement share seen in the windows', () => {
+    const series = dbQuerySeriesQuery({ ...long, match, bucketSeconds: 600 }).sql;
+    const [share, volume] = series.split('), volume AS (');
+    expect(share).toContain("stmt IN ('SELECT");
+    expect(share).toContain('INTERVAL 17244 SECOND');
+    expect(volume).not.toContain('SpanAttributes');
+    expect(series).toContain('GROUP BY bucket');
+    expect(dbQueryServicesQuery({ ...long, match }).sql).toContain('GROUP BY svc');
+  });
+
+  it('statements, transactions and samples read the probe windows only', () => {
+    for (const q of [
+      dbQueryStatementsQuery({ ...long, system: 'postgresql', hash: match.hash }),
+      dbQueryTransactionsQuery({ ...long, match }),
+      dbQuerySamplesQuery({ ...long, match }),
+    ]) {
+      expect(q.sql).toContain('INTERVAL 17244 SECOND');
+    }
+  });
+});
