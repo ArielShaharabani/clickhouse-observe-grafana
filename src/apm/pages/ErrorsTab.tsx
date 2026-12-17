@@ -189,6 +189,7 @@ export function ErrorsTab({ service }: { service: string }) {
       )}
       <div className={styles.charts}>
         <ApmChart
+          partialWarning
           data-testid="apm-chart-failed-rate"
           title="Failed transaction rate"
           series={[
@@ -208,6 +209,7 @@ export function ErrorsTab({ service }: { service: string }) {
           actions={discover}
         />
         <ApmChart
+          partialWarning
           data-testid="apm-chart-error-occurrences"
           title={total > 0 ? `Error occurrences (${total.toLocaleString('en-US')})` : 'Error occurrences'}
           chartType="bar"

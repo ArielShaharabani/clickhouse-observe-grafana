@@ -23,6 +23,8 @@ import { tableKey } from '../../state/sharedSearch';
 import { prefixRoute } from '../../utils/utils.routing';
 import { DEFAULT_LOGS_QUERY_STATE } from '../../types';
 import { ApmContext, ApmContextValue } from '../ApmContext';
+import { AlertsMenu } from '../alerts/AlertsMenu';
+import { HeaderMenu } from './HeaderMenu';
 import { APM_ROUTE, APM_URL, ENVIRONMENT_ALL } from '../constants';
 import { environmentCondition, environmentLabel, environmentsQuery } from '../contracts/environments';
 import { useContract } from '../contracts/useContract';
@@ -30,6 +32,7 @@ import { ServiceGroupBar } from './ServiceGroupBar';
 import { groupById, groupCondition } from '../serviceGroups';
 import { resolveApmSettings, useApmSettings } from '../settings';
 import { useApmSearch } from '../state/useApmSearch';
+import { withVirtualFields } from '../virtualFields';
 
 /** Top-level APM pages, in tab order. */
 const SERVICE_GROUPS_TAB = 'service-groups';
@@ -64,6 +67,8 @@ export function ApmShell({ children }: { children: React.ReactNode }) {
   return <ApmShellBody>{children}</ApmShellBody>;
 }
 
+/** Pages without a service on screen: the services, traces, dependencies and service map lists. */
+const GLOBAL_PAGE = /\/apm\/(services|traces|dependencies|service-map)\/?$/;
 const SEARCH_PLACEHOLDER = 'Filter spans with KQL  ·  ServiceName:checkout  ·  ResourceAttributes.service.version:3.2.0';
 const SERVICE_SEARCH_PLACEHOLDER = 'Filter spans with KQL  ·  SpanName:"GET /api"  ·  ResourceAttributes.service.version:3.2.0';
 
@@ -77,11 +82,14 @@ function ApmShellBody({ children }: { children: React.ReactNode }) {
   // The Traces list shows an invalid query as its empty state (Kibana), not as an error bar.
   const { pathname } = useLocation();
   const onTracesList = /\/apm\/traces\/?$/.test(pathname);
+  const onGlobalPage = GLOBAL_PAGE.test(pathname);
   // A service page is already scoped to one service: its example filters on other fields.
   const searchPlaceholder = /\/apm\/services\/[^/]+/.test(pathname) ? SERVICE_SEARCH_PLACEHOLDER : SEARCH_PLACEHOLDER;
 
   const discovery = useFieldDiscovery(config, timeRange, { textIndexes: false });
-  const fieldIndex = useMemo(() => buildFieldIndex(discovery.fields), [discovery.fields]);
+  const fields = useMemo(() => withVirtualFields(discovery.fields), [discovery.fields]);
+  const fieldIndex = useMemo(() => buildFieldIndex(fields), [fields]);
+  const fieldsContext = useMemo(() => ({ ...discovery, fields }), [discovery, fields]);
   const { loadValues, loadMapKeys } = useAutocompleteSources({
     config,
     query: { ...DEFAULT_LOGS_QUERY_STATE, search: search.search, filters: search.filters },
@@ -159,7 +167,7 @@ function ApmShellBody({ children }: { children: React.ReactNode }) {
   return (
     <div className={styles.page} data-testid="apm-page">
       <QueryProgress active={anyLoading} variant="bar" />
-      <FieldsContext.Provider value={discovery}>
+      <FieldsContext.Provider value={fieldsContext}>
         <QueryBar
           hideDataViewPicker
           placeholder={searchPlaceholder}
@@ -226,6 +234,13 @@ function ApmShellBody({ children }: { children: React.ReactNode }) {
               })
             }
           />
+          {/* Header Alerts menu on the global pages (APM-GLOBAL-02); service pages have their own. */}
+          {onGlobalPage && (
+            <ApmContext.Provider value={value}>
+              <AlertsMenu service="" environment={search.environment} transactionType="" />
+              <HeaderMenu />
+            </ApmContext.Provider>
+          )}
         </div>
       </div>
       <ApmContext.Provider value={value}>{children}</ApmContext.Provider>

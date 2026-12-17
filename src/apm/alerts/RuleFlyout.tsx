@@ -7,7 +7,7 @@
 import React, { useMemo, useState } from 'react';
 import { css } from '@emotion/css';
 import { dateTime, GrafanaTheme2, TimeRange } from '@grafana/data';
-import { Alert, Button, Combobox, Drawer, Field, Input, MultiCombobox, Stack, TagsInput, useStyles2 } from '@grafana/ui';
+import { Alert, Button, Combobox, Drawer, Field, Input, MultiCombobox, Stack, TagsInput, TextArea, useStyles2 } from '@grafana/ui';
 import { useFields } from '../../components/FieldsContext';
 import { buildFieldIndex } from '../../sql/fields';
 import { useApm } from '../ApmContext';
@@ -17,13 +17,16 @@ import { environmentLabel } from '../contracts/environments';
 import { ContractQuery, pending, Row, useContract } from '../contracts/useContract';
 import { errMsg } from '../../errMsg';
 import { formatDuration } from '../format';
+import { searchDashboards } from '../dashboards';
+import { GuideMarkdown } from './GuideMarkdown';
 import { createApmRule, createContactPoint, listContactPoints, RuleContext, updateApmRule } from './api';
 import { CONTACT_POINT_TYPES, WINDOW_UNITS, WindowUnit } from './constants';
 import { ALERT_LABEL_COLUMNS, executorSource, executorSql } from './executors';
-import { effectiveGroupBy, groupByOptions } from './groupBy';
+import { defaultTags, effectiveGroupBy, groupByOptions } from './groupBy';
 import { compileKql } from './kqlFilter';
 import { previewSeriesQuery } from './previewSeries';
-import { KIND_LABEL, KIND_UNIT } from './ruleModel';
+import { KIND_LABEL, KIND_UNIT, ruleName } from './ruleModel';
+import { serviceNamesQuery } from './serviceNames';
 import { GroupByField, LatencyAggregation, RuleParams } from './types';
 import { useAsync } from './useAsync';
 
@@ -72,9 +75,13 @@ export function RuleFlyout({ initial, uid, onClose, onSaved }: Props) {
   const ctx: RuleContext = { datasourceUid: config.datasourceUid, database };
   const patch = (next: Partial<RuleParams>) => setP((cur) => ({ ...cur, ...next }));
   const creatingContact = p.contactPoint === NEW_CONTACT_POINT;
+  // Opened from a global page (no service on screen): the service is picked here.
+  const pickService = !uid && initial.service === '';
+  const services = useContract(pickService ? serviceNamesQuery(database) : null, config.datasourceUid, search.timeRange, refreshNonce);
+  const chooseService = (service: string) => patch({ service, name: ruleName(p.kind, service), tags: defaultTags(service) });
 
   const preview = useContract(previewQuery(database, p), config.datasourceUid, search.timeRange, refreshNonce);
-  const invalid = Boolean(kql.error) || !p.name.trim() || !(p.threshold >= 0) || p.windowSize < 1 || (creatingContact && (!contact.name.trim() || !contact.target.trim()));
+  const invalid = !p.service || Boolean(kql.error) || !p.name.trim() || !(p.threshold >= 0) || p.windowSize < 1 || (creatingContact && (!contact.name.trim() || !contact.target.trim()));
 
   const save = async () => {
     setSaving(true);
@@ -106,7 +113,19 @@ export function RuleFlyout({ initial, uid, onClose, onSaved }: Props) {
         <div className={styles.facts}>
           <div>
             <div className={styles.factLabel}>Service</div>
-            <div data-testid="apm-rule-service">{p.service}</div>
+            {pickService ? (
+              <Combobox
+                width={30}
+                value={p.service || null}
+                placeholder="Select a service"
+                loading={pending(services)}
+                options={(services.data ?? []).map((s) => ({ value: s, label: s }))}
+                onChange={(o) => chooseService(o.value)}
+                id="apm-rule-service-select"
+              />
+            ) : (
+              <div data-testid="apm-rule-service">{p.service}</div>
+            )}
           </div>
           <div>
             <div className={styles.factLabel}>Environment</div>
@@ -229,6 +248,30 @@ export function RuleFlyout({ initial, uid, onClose, onSaved }: Props) {
         <h4 className={styles.section}>Details</h4>
         <Field label="Tags">
           <TagsInput tags={p.tags ?? []} placeholder="Add a tag" onChange={(tags) => patch({ tags })} />
+        </Field>
+        <Field label="Investigation guide" description="Markdown. Shown with the alert and in its notifications.">
+          <TextArea
+            rows={4}
+            value={p.guide ?? ''}
+            aria-label="Investigation guide"
+            placeholder="What to check when this alert fires"
+            onChange={(e) => patch({ guide: e.currentTarget.value })}
+          />
+        </Field>
+        {p.guide?.trim() && (
+          <div className={styles.guidePreview} data-testid="apm-rule-guide-preview">
+            <GuideMarkdown text={p.guide} />
+          </div>
+        )}
+        <Field label="Related dashboards" description="Grafana dashboards linked from the rule's Alerts tab details.">
+          <MultiCombobox
+            width={60}
+            id="apm-rule-dashboards"
+            placeholder="Search dashboards"
+            value={(p.dashboards ?? []).map((d) => ({ value: d.uid, label: d.title }))}
+            options={dashboardOptions}
+            onChange={(opts) => patch({ dashboards: opts.map((o) => ({ uid: String(o.value), title: o.label ?? String(o.value) })) })}
+          />
         </Field>
 
         <h4 className={styles.section}>Notification</h4>
@@ -413,6 +456,11 @@ const getStyles = (theme: GrafanaTheme2) => ({
     margin: ${theme.spacing(1, 0, 0)};
     font-size: ${theme.typography.h5.fontSize};
   `,
+  guidePreview: css`
+    border: 1px solid ${theme.colors.border.weak};
+    border-radius: ${theme.shape.radius.default};
+    padding: ${theme.spacing(1)};
+  `,
   preview: css`
     border: 1px solid ${theme.colors.border.weak};
     border-radius: ${theme.shape.radius.default};
@@ -438,3 +486,9 @@ const getStyles = (theme: GrafanaTheme2) => ({
     font-variant-numeric: tabular-nums;
   `,
 });
+
+/** Dashboards the "Related dashboards" selector offers for the typed text. */
+async function dashboardOptions(input: string) {
+  const found = await searchDashboards(input);
+  return found.map((d) => ({ value: d.uid, label: d.title }));
+}

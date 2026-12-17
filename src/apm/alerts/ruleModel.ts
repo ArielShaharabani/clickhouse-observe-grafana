@@ -6,6 +6,7 @@
 import {
   ALERT_DEFAULTS,
   ALERT_FOLDER_UID,
+  ALERT_GUIDE_ANNOTATION,
   ALERT_GROUP_PREFIX,
   ALERT_LABEL,
   ALERT_PARAMS_ANNOTATION,
@@ -45,7 +46,7 @@ export const KIND_UNIT: Record<AlertKind, string> = {
 export function defaultParams(kind: AlertKind, ctx: { service: string; environment: string; transactionType: string }): RuleParams {
   return {
     kind,
-    name: `${KIND_LABEL[kind]} | ${ctx.service}`,
+    name: ruleName(kind, ctx.service),
     service: ctx.service,
     environment: ctx.environment,
     transactionType: kind === 'errorCount' ? '' : ctx.transactionType,
@@ -62,6 +63,11 @@ export function defaultParams(kind: AlertKind, ctx: { service: string; environme
     kqlCondition: '',
     tags: defaultTags(ctx.service),
   };
+}
+
+/** Kibana's default rule name; without a service (the global header menu) just the kind. */
+export function ruleName(kind: AlertKind, service: string): string {
+  return service ? `${KIND_LABEL[kind]} | ${service}` : KIND_LABEL[kind];
 }
 
 export function groupName(intervalMinutes: number): string {
@@ -93,6 +99,7 @@ export function buildRule(params: RuleParams, ctx: { datasourceUid: string; data
     annotations: {
       [ALERT_PARAMS_ANNOTATION]: JSON.stringify(params),
       [ALERT_SUMMARY_ANNOTATION]: summary(params),
+      ...(params.guide?.trim() ? { [ALERT_GUIDE_ANNOTATION]: params.guide } : {}),
       [ALERT_VALUE_ANNOTATION]: `{{ printf "%.2f" $values.${ALERT_REF.reduce}.Value }}`,
     },
     ...(params.contactPoint ? { notification_settings: { receiver: params.contactPoint } } : {}),

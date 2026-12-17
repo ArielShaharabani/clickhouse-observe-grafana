@@ -71,6 +71,7 @@ export function DependencyCharts({ name, spanName, loadingKey }: Props) {
     }
     return (
       <ApmChart
+        partialWarning
         data-testid={`apm-dep-chart-${id}`}
         title={title}
         series={lines}

@@ -112,6 +112,7 @@ export function ErrorGroupPage({ service }: { service: string }) {
         </Alert>
       )}
       <ApmChart
+        partialWarning
         data-testid="apm-chart-group-occurrences"
         title="Error occurrences"
         chartType="bar"

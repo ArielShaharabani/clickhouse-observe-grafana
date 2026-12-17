@@ -128,6 +128,8 @@ export const APM_URL = {
   mapMaxVisible: 'mmax',
   /** Logs tab: events (default, absent) | patterns (APM-LOGS-02). */
   logMode: 'mode',
+  /** Logs tab: pattern filters as JSON [[pattern, exclude]] (APM-LOGS-04). */
+  logPatterns: 'lpat',
   /** Traces list: sort column (Kibana's sortField) and direction (asc | desc); absent = impact desc. */
   sortField: 'sortField',
   sortDirection: 'sortDirection',

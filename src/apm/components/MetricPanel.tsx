@@ -52,6 +52,7 @@ export function MetricPanel({ def, scope, handoff, height }: Props) {
   return (
     <div data-testid={`apm-metric-${def.id}`} className={styles.wrap}>
       <ApmChart
+        partialWarning
         title={def.title}
         series={series}
         format={def.format}

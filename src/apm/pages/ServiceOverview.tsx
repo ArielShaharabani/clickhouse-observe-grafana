@@ -157,6 +157,7 @@ export function ServiceOverview({ service, transactionType, comparisonSeconds }:
     }
     return (
       <ApmChart
+        partialWarning
         data-testid={`apm-chart-${kind}`}
         title={title}
         series={lines}
