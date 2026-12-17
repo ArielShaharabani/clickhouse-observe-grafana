@@ -10,12 +10,15 @@ import { Button, Combobox, Input, RadioButtonGroup, Switch, useStyles2 } from '@
 import { useApm } from '../ApmContext';
 import { DEFAULT_HOPS, ServiceMapGraph } from '../components/ServiceMapGraph';
 import { APM_URL } from '../constants';
-import { DEFAULT_SAMPLE_PERCENT, MAP_SAMPLE_PERCENTS, sampleEveryOf } from '../contracts/serviceMap';
+import { DEFAULT_SAMPLE_PERCENT, isProbeRange, MAP_SAMPLE_PERCENTS, sampleEveryOf } from '../contracts/serviceMap';
+import { rangeSecondsOf } from '../sql/buckets';
 import { directionOf, LAYOUT_VERTICAL, LayoutToggle } from '../serviceMap/flow/controls/LayoutToggle';
 import { ServiceGraph } from '../serviceMap/graph';
 
 const MAX_HOPS = 10;
 const SAMPLE_OPTIONS = MAP_SAMPLE_PERCENTS.map((v) => ({ label: `${v}%`, value: v }));
+/** Probe ranges (over 3 h) read key columns only: hashing TraceId costs more than sampling saves (24 h: 2.8 s at 10 %, 2.0 s at 100 %). */
+const PROBE_DEFAULT_PERCENT = 100;
 
 export function ServiceMapPage() {
   const styles = useStyles2(getStyles);
@@ -23,7 +26,8 @@ export function ServiceMapPage() {
   const focus = search.get(APM_URL.mapFocus);
   const hops = hopsOf(search.get(APM_URL.mapHops));
   const direction = directionOf(search.get(APM_URL.mapLayout));
-  const percent = samplePercentOf(search.get(APM_URL.mapSample));
+  const defaultPercent = isProbeRange(rangeSecondsOf(search.timeRange)) ? PROBE_DEFAULT_PERCENT : DEFAULT_SAMPLE_PERCENT;
+  const percent = samplePercentOf(search.get(APM_URL.mapSample), defaultPercent);
   const alertsOnly = search.get(APM_URL.mapAlertsOnly) === 'true';
   // The field may be empty while typing; a valid number applies at once, the rest on blur.
   const [typedHops, setTypedHops] = useState<string | undefined>();
@@ -93,7 +97,7 @@ export function ServiceMapPage() {
           aria-label="Share of traces counted"
           options={SAMPLE_OPTIONS}
           value={percent}
-          onChange={(v) => search.setApm({ [APM_URL.mapSample]: v === DEFAULT_SAMPLE_PERCENT ? undefined : String(v) })}
+          onChange={(v) => search.setApm({ [APM_URL.mapSample]: v === defaultPercent ? undefined : String(v) })}
         />
         <label className={styles.label} htmlFor="apm-map-alerts-only">
           Only services with active alerts
@@ -120,9 +124,9 @@ export function ServiceMapPage() {
   );
 }
 
-function samplePercentOf(value: string | undefined | null): number {
+function samplePercentOf(value: string | undefined | null, fallback: number): number {
   const n = Number(value);
-  return MAP_SAMPLE_PERCENTS.includes(n) ? n : DEFAULT_SAMPLE_PERCENT;
+  return MAP_SAMPLE_PERCENTS.includes(n) ? n : fallback;
 }
 
 function isHopsText(value: string): boolean {
