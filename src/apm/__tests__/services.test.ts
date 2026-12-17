@@ -1,3 +1,4 @@
+import { createHash } from 'crypto';
 import { dateTime } from '@grafana/data';
 import { formatDuration, formatRate, formatThroughput, NOT_AVAILABLE } from '../format';
 import { bucketSeconds, rangeSecondsOf } from '../sql/buckets';
@@ -194,5 +195,22 @@ describe('comparison', () => {
     const shifted = shiftRange(r, 86400);
     expect(r.from.valueOf() - shifted.from.valueOf()).toBe(86400_000);
     expect(r.to.valueOf() - shifted.to.valueOf()).toBe(86400_000);
+  });
+});
+
+describe('services inventory probe mode (DC-INV-01 / DC-INV-02)', () => {
+  const input = { database: 'otel', tracesTable: 'otel_traces', conditions: [] as string[], rangeSeconds: 3 * 3600 };
+  const spark = { ...input, bucketSeconds: 600, services: ['a'] };
+
+  it('keeps the exact SQL byte for byte up to 3 h (sha256 prefix of the SQL before the probe existed)', () => {
+    const hash = (s: string) => createHash('sha256').update(s).digest('hex').slice(0, 16);
+    expect(hash(serviceInventoryQuery(input).sql)).toBe('923cc9aef760bb07');
+    expect(hash(serviceSparklinesQuery(spark).sql)).toBe('a98694bb3520c93a');
+  });
+
+  it('above 3 h counts the raw parts once on ordering-key columns and learns types from windows', () => {
+    const sql = serviceInventoryQuery({ ...input, rangeSeconds: 24 * 3600 }).sql;
+const volume = sql.slice(sql.indexOf('FROM (SELECT ServiceName AS service, SpanName AS spanName'), sql.indexOf('INNER JOIN ('));    expect(volume).not.toContain('SpanAttributes');    expect(sql).toContain('INTERVAL 17244 SECOND');    // One scan for roots and untyped servers (signed correction rows): the exact path's two raw scans are gone.    expect(sql.match(/arrayJoin/g)).toHaveLength(1);
+    expect(serviceSparklinesQuery({ ...spark, rangeSeconds: 24 * 3600 }).sql).toContain('toStartOfInterval(Timestamp, INTERVAL 600 SECOND)');
   });
 });

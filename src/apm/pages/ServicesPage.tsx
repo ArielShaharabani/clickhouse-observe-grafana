@@ -7,7 +7,7 @@
 import React, { useCallback, useEffect, useMemo } from 'react';
 import { css } from '@emotion/css';
 import { GrafanaTheme2 } from '@grafana/data';
-import { Alert, Combobox, Icon, InteractiveTable, Pagination, Tooltip, useStyles2, useTheme2 } from '@grafana/ui';
+import { Alert, Combobox, Icon, InteractiveTable, LoadingPlaceholder, Pagination, Tooltip, useStyles2, useTheme2 } from '@grafana/ui';
 import { Link, useLocation } from 'react-router-dom';
 import { prefixRoute } from '../../utils/utils.routing';
 import { useApm } from '../ApmContext';
@@ -17,6 +17,7 @@ import { CellActions } from '../components/CellActions';
 import { Spark } from '../components/Spark';
 import { APM_ROUTE, APM_URL } from '../constants';
 import { serviceInventoryQuery, serviceSparklinesQuery, ServiceRow, SparkPoint } from '../contracts/inventory';
+import { APPROXIMATE_NOTE, isProbeRange } from '../contracts/probe';
 import { useContract } from '../contracts/useContract';
 import { formatDuration, formatRate, formatThroughput } from '../format';
 import { bucketSeconds, rangeSecondsOf, SPARKLINE_BUCKETS } from '../sql/buckets';
@@ -91,7 +92,10 @@ export function ServicesPage() {
       </Alert>
     );
   }
-  if (table.data && rows.length === 0) {
+  if (!table.data) {
+    return <LoadingPlaceholder text="Loading services…" data-testid="apm-services-loading" />;
+  }
+  if (rows.length === 0) {
     return (
       <div className={styles.empty} data-testid="apm-services-empty">
         No services found in this time range. Try a longer range or remove filters.
@@ -103,8 +107,8 @@ export function ServicesPage() {
       <div className={styles.caption}>
         {rows.length} services
         {table.source && (
-          <Tooltip content={sourceNote(table.source)}>
-            <Icon name="info-circle" size="sm" className={styles.info} aria-label={sourceNote(table.source)} />
+          <Tooltip content={sourceNote(table.source, rangeSeconds)}>
+            <Icon name="info-circle" size="sm" className={styles.info} aria-label={sourceNote(table.source, rangeSeconds)} />
           </Tooltip>
         )}
       </div>
@@ -238,10 +242,12 @@ function useServiceColumns(spark: Map<string, SparkPoint[]> | undefined, alertCo
   }, [spark, styles, theme, search, location.search, alertCounts, sortedByAlerts]);
 }
 
-function sourceNote(source: string): string {
-  return source === 'sm'
-    ? 'From the collector’s spanmetrics (about a minute behind), plus raw spans for root spans spanmetrics cannot see.'
-    : 'From raw spans: the search or filters use span fields the spanmetrics do not have.';
+function sourceNote(source: string, rangeSeconds: number): string {
+  if (source !== 'sm') {
+    return 'From raw spans: the search or filters use span fields the spanmetrics do not have.';
+  }
+  const note = 'From the collector’s spanmetrics (about a minute behind), plus raw spans for root spans spanmetrics cannot see.';
+  return isProbeRange(rangeSeconds) ? note + APPROXIMATE_NOTE : note;
 }
 
 const getStyles = (theme: GrafanaTheme2) => ({

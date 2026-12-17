@@ -16,6 +16,7 @@ import { RAW_KIND, RES_ATTR, SM_ATTR, SM_KIND } from '../constants';
 import { firstResourceAttr, RAW_DURATION_MS, RAW_FAILED, RAW_NON_SM_ROOT, RAW_TRANSACTION, RAW_TRANSACTION_TYPE } from '../sql/raw';
 import { chooseSource } from '../sql/source';
 import { SM_AGGREGATES, smBucket, smDeltaSql, smInRange } from '../sql/spanmetrics';
+import { isProbeRange, probeWindowsSql } from './probe';
 import { toMillis } from './rows';
 import { ContractQuery, Row } from './useContract';
 
@@ -98,9 +99,16 @@ function smInventorySql(input: InventoryInput, bucketSeconds?: number): string {
   FROM (${delta})
   WHERE ${smInRange()}
   GROUP BY service, ttype${bucketSeconds ? ', bucket' : ''}`;
+  const probe = isProbeRange(input.rangeSeconds);
+  const raw = probe ? probeRawSql(input, bucketSeconds) : exactRawSql(input, bucketSeconds);
   return `SELECT service, ttype${bucketSeconds ? ', bucket' : ''}, calls, failures, sumMs, language, environments FROM (${sm})
 UNION ALL
-${rawInventorySql(input, RAW_NON_SM_ROOT, bucketSeconds)}
+${raw}`;
+}
+
+/** Exact raw parts of the spanmetrics path: roots of other kinds, then the untyped-server correction. */
+function exactRawSql(input: InventoryInput, bucketSeconds?: number): string {
+  return `${rawInventorySql(input, RAW_NON_SM_ROOT, bucketSeconds)}
 UNION ALL
 ${untypedServerSql(input, bucketSeconds)}`;
 }
@@ -148,6 +156,48 @@ function rawInventorySql(input: InventoryInput, scope: string, bucketSeconds?: n
   FROM ${table}
   WHERE ${where.join('\n    AND ')}
   GROUP BY service, ttype${bucketSeconds ? ', bucket' : ''}`;
+}
+
+/**
+ * Probe mode (ranges over EXACT_MAX_SECONDS, contracts/probe.ts): the two raw parts of the spanmetrics
+ * path (roots of other kinds, and `unknown` servers moved out of `request`) read span and resource
+ * attributes on millions of spans (24 h: 10-12 s each). Here the type of a span is learned per
+ * (service, span name) from the probe windows, both parts are counted in one pass over the range on
+ * ordering-key columns only, and each (service, span name)'s volume is split over its types by the
+ * probed share. A service's language and environments come from the newest minutes.
+ */
+/** Language and environments are read from the last this-many minutes only: ResourceAttributes is the costly column. */
+const PROBE_RESOURCE_MINUTES = 3;
+
+function probeRawSql(input: InventoryInput, bucketSeconds?: number): string {
+  const table = `${quoteIdentifier(input.database)}.${quoteIdentifier(input.tracesTable)}`;
+  const windows = probeWindowsSql(input.rangeSeconds);
+  const isServer = `SpanKind = ${quoteString(RAW_KIND.server)}`;
+  const scope = [`(${RAW_NON_SM_ROOT} OR ${isServer})`, ...input.conditions].join(' AND ');
+  const bucket = bucketSeconds ? `toStartOfInterval(Timestamp, INTERVAL ${Math.round(bucketSeconds)} SECOND)` : '0';
+  const bucketOut = bucketSeconds ? ', bucket' : '';
+  const joined = `SELECT v.service AS service, v.isServer AS isServer, r.ttype AS ttype${bucketSeconds ? ', v.bucket AS bucket' : ''},
+      round(sum(v.n * r.w)) AS n, round(sum(v.f * r.w)) AS f, sum(v.ms * r.w) AS ms,
+      any(x.language) AS language, any(x.environments) AS environments
+    FROM (SELECT ServiceName AS service, SpanName AS spanName, ${isServer} AS isServer, ${bucket} AS bucket, count() AS n,
+        countIf(${RAW_FAILED}) AS f, sum(${RAW_DURATION_MS}) AS ms
+      FROM ${table} WHERE Timestamp >= $__fromTime AND Timestamp <= $__toTime AND ${scope}
+      GROUP BY service, spanName, isServer, bucket) AS v
+    INNER JOIN (
+      SELECT service, spanName, isServer, ttype, n / sum(n) OVER (PARTITION BY service, spanName, isServer) AS w FROM (
+        SELECT ServiceName AS service, SpanName AS spanName, ${isServer} AS isServer, ${RAW_TRANSACTION_TYPE} AS ttype, count() AS n
+        FROM ${table} WHERE ${windows} AND ${scope}
+        GROUP BY service, spanName, isServer, ttype)
+    ) AS r ON v.service = r.service AND v.spanName = r.spanName AND v.isServer = r.isServer
+    LEFT JOIN (SELECT ServiceName AS service, any(${firstResourceAttr(RES_ATTR.language)}) AS language,
+        groupUniqArray(${firstResourceAttr(RES_ATTR.environment)}) AS environments
+      FROM ${table} WHERE Timestamp >= greatest($__fromTime, $__toTime - INTERVAL ${PROBE_RESOURCE_MINUTES} MINUTE) AND Timestamp <= $__toTime GROUP BY service) AS x ON x.service = v.service
+    GROUP BY service, isServer, ttype${bucketOut}`;
+  // Other-kind roots count as they are; servers typed `unknown` move from `request` to `unknown` (signed rows, as untypedServerSql).
+  return `SELECT service, multiIf(sign = 0, ttype, sign = 1, ${quoteString(UNKNOWN_TYPE)}, ${quoteString(REQUEST_TYPE)}) AS ttype${bucketOut},
+    toInt64(if(sign = 0, 1, sign) * n) AS calls, toInt64(if(sign = 0, 1, sign) * f) AS failures, if(sign = 0, 1, sign) * ms AS sumMs,
+    language, environments
+  FROM (SELECT *, arrayJoin(if(isServer, if(ttype = ${quoteString(UNKNOWN_TYPE)}, [1, -1], []), [0])) AS sign FROM (${joined}))`;
 }
 
 interface Group {
