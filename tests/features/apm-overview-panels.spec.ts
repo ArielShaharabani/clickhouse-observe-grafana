@@ -45,7 +45,7 @@ test.describe('APM overview panels', () => {
   });
 
   test('the errors table sorts and pages by five', async ({ page }) => {
-    await page.goto(`${APM}/services/ad/overview?${LAB}`);
+    await page.goto(`${APM}/services/checkout/overview?${LAB}`);
     const errors = page.getByTestId('apm-overview-errors');
     await expect(errors.getByTestId('apm-overview-error-row').first()).toBeVisible();
     expect(await errors.getByTestId('apm-overview-error-row').count()).toBeLessThanOrEqual(5);

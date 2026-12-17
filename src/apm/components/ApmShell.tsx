@@ -222,12 +222,19 @@ function ApmShellBody({ children }: { children: React.ReactNode }) {
 }
 
 /** Tabs for the top-level pages; a tab click keeps the search context (query string). */
+/** The tab bar scrolls sideways on narrow screens instead of widening the page. */
+const SCROLLING_TABS = css`
+  max-width: 100%;
+  min-width: 0;
+  overflow-x: auto;
+`;
+
 function ApmTabs() {
   const location = useLocation();
   const navigate = useNavigate();
   const current = location.pathname.split(`/${APM_ROUTE}/`)[1]?.split('/')[0] ?? 'services';
   return (
-    <TabsBar>
+    <TabsBar className={SCROLLING_TABS}>
       {APM_TABS.map((t) => (
         <Tab
           key={t.id}

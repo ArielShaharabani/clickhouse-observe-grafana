@@ -176,8 +176,12 @@ const getStyles = (theme: GrafanaTheme2) => ({
   timeGroup: css`
     display: flex;
     align-items: center;
+    /* Phone width: the refresh picker wraps instead of pushing the page 16 px wide. */
+    flex-wrap: wrap;
+    row-gap: ${theme.spacing(0.5)};
     gap: ${theme.spacing(1)};
     flex-shrink: 0;
+    max-width: 100%;
   `,
   actions: css`
     display: flex;

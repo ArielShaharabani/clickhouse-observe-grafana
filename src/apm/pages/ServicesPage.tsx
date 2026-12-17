@@ -426,6 +426,7 @@ const getStyles = (theme: GrafanaTheme2) => ({
   `,
   searchBox: css`
     width: 260px;
+    max-width: 100%;
     margin-right: ${theme.spacing(1)};
   `,
   envBadge: css`

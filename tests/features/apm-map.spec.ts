@@ -1,4 +1,5 @@
 import { expect } from '@grafana/plugin-e2e';
+import type { Page } from '@playwright/test';
 import { test } from '../fixtures';
 
 // APM service map (feature 10): React Flow canvas on the service graph edges, focus + hops in the
@@ -8,6 +9,12 @@ const APP = '/a/poortuna-clickhouse-observe-app';
 test.skip(!process.env.APM_LAB, 'needs the OpenTelemetry lab (APM_LAB=1)');
 
 const MAP = `${APP}/apm/service-map?ds=shared_apm_traces&from=now-1h&to=now`;
+
+/** The map draws services first and adds the dependencies a moment later (two queries): wait for both. */
+async function mapReady(page: Page) {
+  await expect(page.locator('.react-flow__node').first()).toBeVisible();
+  await expect(page.getByText(/Loading dependencies/)).toHaveCount(0, { timeout: 20000 });
+}
 
 test('draws the whole map and its source note', async ({ page }) => {
   await page.goto(MAP);
@@ -43,6 +50,7 @@ test('layout toggle sets the URL and find highlights a match', async ({ page }) 
 
 test('clicking a node opens its popover and Escape closes it', async ({ page }) => {
   await page.goto(MAP);
+  await mapReady(page);
   await page.locator('.react-flow__node').first().click();
   await expect(page.getByRole('dialog', { name: /Details for/ })).toBeVisible();
   await page.keyboard.press('Escape');
@@ -53,6 +61,7 @@ test('nodes can be dragged and Reset layout puts them back', async ({ page }) =>
   await page.goto(MAP);
   const node = page.locator('.react-flow__node').nth(3);
   await expect(node).toBeVisible();
+  await mapReady(page);
   // Baseline = the fitted layout (the first fit can still be running when the node appears).
   await page.getByTestId('apm-map-reset-layout').click();
   await page.waitForTimeout(500);
@@ -90,12 +99,12 @@ test('sampling control sets the URL and popovers mark approximate values', async
 
 test('filter panel: hiding databases removes a postgresql node and Reset brings it back', async ({ page }) => {
   await page.goto(MAP);
-  await expect(page.locator('.react-flow__node').first()).toBeVisible();
+  await mapReady(page);
   const postgres = page.locator('.react-flow__node').filter({ hasText: /postgresql/i });
   const count = page.getByTestId('apm-map-filter-count');
   await expect(postgres.first()).toBeVisible();
   const before = await count.innerText();
-  await page.getByRole('button', { name: 'Filters' }).click();
+  await page.getByRole('button', { name: 'Filters', exact: true }).click();
   await page.getByLabel('Databases').uncheck();
   await expect(page).toHaveURL(/mkinds=/);
   await expect(postgres).toHaveCount(0);

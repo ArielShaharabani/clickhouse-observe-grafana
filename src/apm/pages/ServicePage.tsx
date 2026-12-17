@@ -126,7 +126,7 @@ export function ServicePage() {
           <AlertsMenu service={service} environment={search.environment} transactionType={transactionType ?? ''} />
         </div>
       </div>
-      <TabsBar>
+      <TabsBar className={styles.tabs}>
         {SERVICE_TABS.filter((t) => isTabShown(t.id, tab, logs.view, tabsData.data)).map((t) => (
           <Tab
             key={t.id}
@@ -237,8 +237,14 @@ const getStyles = (theme: GrafanaTheme2) => ({
   controls: css`
     display: flex;
     align-items: center;
+    flex-wrap: wrap;
     gap: ${theme.spacing(1)};
     margin-left: auto;
+  `,
+  /* The tab bar scrolls sideways on narrow screens instead of widening the page. */
+  tabs: css`
+    max-width: 100%;
+    overflow-x: auto;
   `,
   empty: css`
     color: ${theme.colors.text.secondary};

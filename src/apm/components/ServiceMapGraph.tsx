@@ -115,7 +115,14 @@ export interface ServiceMapGraphProps {
 }
 
 /** `layout` ties a popover to the drawing it was opened on: a new drawing closes it. */
-type Popover = { kind: 'node' | 'edge'; id: string; x: number; y: number; layout: unknown };
+type Popover = {
+  kind: 'node' | 'edge';
+  id: string;
+  x: number;
+  y: number;
+  /** The drawing scope it was opened in: data arriving (the dependencies) keeps it open, a new scope closes it. */
+  scope: string;
+};
 
 export function ServiceMapGraph({
   focus,
@@ -354,7 +361,7 @@ function Canvas({
   const [sizes, setSizes] = useState<Record<string, Size>>({});
   const matches = useMemo(() => findMatches(graph.nodes, findText), [graph.nodes, findText]);
   const active = matches.length === 0 ? -1 : Math.min(step, matches.length - 1);
-  const popover = openPopover?.layout === base.nodes ? openPopover : undefined;
+  const popover = openPopover?.scope === scope ? openPopover : undefined;
   const matchedIds = useMemo(() => new Set(matches.map((m) => m.id)), [matches]);
   const nodes = useMemo(
     () =>
@@ -470,7 +477,7 @@ function Canvas({
     }
     const x = Math.min(Math.max(clientX - box.left + POPOVER_OFFSET, 0), Math.max(box.width - POPOVER_WIDTH, 0));
     const y = Math.max(clientY - box.top + POPOVER_OFFSET, 0);
-    setPopover({ kind, id, x, y, layout: base.nodes });
+    setPopover({ kind, id, x, y, scope });
   };
   // The popover's height is only known once drawn: pull it up so its bottom stays inside the canvas.
   useLayoutEffect(() => {
