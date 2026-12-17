@@ -6,7 +6,7 @@
 import React, { useCallback, useEffect, useMemo } from 'react';
 import { css } from '@emotion/css';
 import { dateTime, GrafanaTheme2 } from '@grafana/data';
-import { Alert, Combobox, IconButton, Input, InteractiveTable, Pagination, useStyles2, useTheme2 } from '@grafana/ui';
+import { Alert, Badge, Combobox, IconButton, Input, InteractiveTable, Pagination, useStyles2, useTheme2 } from '@grafana/ui';
 import { locationService } from '@grafana/runtime';
 import { Link, useLocation } from 'react-router-dom';
 import { prefixRoute } from '../../utils/utils.routing';
@@ -317,6 +317,12 @@ function GroupsPanel({ groups, loading, spark, sparkBucketMs, service }: GroupsP
             {messageTitle(row.original.message)}
           </Link>
         ),
+      },
+      {
+        id: 'unhandled',
+        header: 'Unhandled',
+        cell: ({ row }: Cell) =>
+          row.original.handled ? null : <Badge text="Unhandled" color="red" data-testid="apm-error-unhandled" />,
       },
       {
         id: 'lastSeen',

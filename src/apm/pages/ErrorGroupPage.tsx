@@ -253,6 +253,7 @@ function Sample({
       <div className={styles.summary} data-testid="apm-error-summary">
         <span title={dateTimeFormat(detail.time)}>{dateTime(detail.time).fromNow()}</span>
         <span>{dateTimeFormat(detail.time)}</span>
+        {!detail.handled && <Badge text="Unhandled" color="red" data-testid="apm-error-unhandled" />}
         {detail.transactionName && (
           <Link className={styles.link} to={transactionUrl}>
             {detail.transactionName}
