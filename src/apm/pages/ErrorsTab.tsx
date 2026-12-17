@@ -13,7 +13,7 @@ import { prefixRoute } from '../../utils/utils.routing';
 import { buildAppPageUrl } from '../../state/sharedSearch';
 import { makeFilter } from '../../sql/filters';
 import { useApm } from '../ApmContext';
-import { ApmChart } from '../components/ApmChart';
+import { ApmChart, ApmSeries } from '../components/ApmChart';
 import { Spark, SPARK_COMPACT_WIDTH } from '../components/Spark';
 import { APM_ROUTE, APM_URL } from '../constants';
 import {
@@ -38,7 +38,9 @@ import { dedupeLogErrors, ErrorLogGroup, errorLogGroupsQuery, LOG_ERROR_SEVERITY
 import { useContract } from '../contracts/useContract';
 import { ApmScope, discoverSpansUrl } from '../handoff';
 import { bucketSeconds, CHART_BUCKETS, rangeSecondsOf, SPARKLINE_BUCKETS } from '../sql/buckets';
+import { shiftPoints } from '../comparisonDelta';
 import { useLogsScope } from '../state/useLogsScope';
+import { COMPARISONS, comparisonOf, shiftRange } from './ServicePage';
 import { DEFAULT_TRACE_PAGE_SIZE, parsePage, parsePageSize, TRACE_PAGE_SIZES } from '../tracesTable';
 
 /** Rows per page of the error logs table (the groups table has the selectable page size). */
@@ -105,6 +107,23 @@ export function ErrorsTab({ service }: { service: string }) {
     refreshNonce
   );
 
+  // Previous period (ERRORS-01), only when the comparison is on: the same queries over the shifted range.
+  const comparison = comparisonOf(search.get(APM_URL.comparison), timeRange);
+  const comparisonRange = useMemo(() => shiftRange(timeRange, comparison.seconds), [timeRange, comparison.seconds]);
+  const comparing = comparison.seconds > 0;
+  const previousOccurrences = useContract(
+    comparing ? errorDistributionQuery({ ...base, bucketSeconds: chartBucket }) : null,
+    config.datasourceUid,
+    comparisonRange,
+    refreshNonce
+  );
+  const previousFailed = useContract(
+    comparing ? failedRateQuery({ ...base, bucketSeconds: bucketSeconds(rangeSeconds, CHART_BUCKETS) }) : null,
+    config.datasourceUid,
+    comparisonRange,
+    refreshNonce
+  );
+
   const loading = groups.loading || spark.loading || occurrences.loading || failed.loading;
   useEffect(() => setLoading('errors', loading), [loading, setLoading]);
   useEffect(() => () => setLoading('errors', false), [setLoading]);
@@ -121,6 +140,26 @@ export function ErrorsTab({ service }: { service: string }) {
     timeRange.to.valueOf(),
     chartBucket * 1000
   );
+  const previousBars = comparing
+    ? fillBuckets(
+        previousOccurrences.data ?? [],
+        comparisonRange.from.valueOf(),
+        comparisonRange.to.valueOf(),
+        chartBucket * 1000
+      )
+    : [];
+  const comparisonLabel = COMPARISONS.find((c) => c.seconds === comparison.seconds && c.seconds > 0)?.label;
+  const compareSeries = (points: Array<{ time: number; value: number | null }>): ApmSeries[] =>
+    comparisonLabel
+      ? [
+          {
+            name: comparisonLabel,
+            color: theme.colors.text.disabled,
+            dashed: true,
+            points: shiftPoints(points, comparison.seconds),
+          },
+        ]
+      : [];
   const total = (occurrences.data ?? []).reduce((a, p) => a + p.count, 0);
   const discover = (
     <IconButton
@@ -158,6 +197,7 @@ export function ErrorsTab({ service }: { service: string }) {
               color: theme.visualization.getColorByName('red'),
               points: (failed.data ?? []).map((p) => ({ time: p.time, value: p.rate })),
             },
+            ...compareSeries((previousFailed.data ?? []).map((p) => ({ time: p.time, value: p.rate }))),
           ]}
           format="percent"
           timeRange={timeRange}
@@ -177,6 +217,7 @@ export function ErrorsTab({ service }: { service: string }) {
               color: theme.visualization.getColorByName('red'),
               points: bars.map((p) => ({ time: p.time, value: p.count })),
             },
+            ...compareSeries(previousBars.map((p) => ({ time: p.time, value: p.count }))),
           ]}
           format="count"
           timeRange={timeRange}

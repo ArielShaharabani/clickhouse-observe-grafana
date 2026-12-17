@@ -18,7 +18,8 @@ import { autoPanels, chosenRuntime } from '../metrics/dispatch';
 import { instanceChoices, NOT_SEEN_NOTE } from '../metrics/instanceChoices';
 import { INSTANCE_COLUMNS } from '../metrics/instanceColumns';
 import { SectionDef, visibleSections } from '../metrics/sections';
-import { RUNTIME_LABEL, RUNTIME_PANELS, resolvePanels } from '../metrics/panels';
+import { RUNTIME_LABEL, RUNTIME_PANELS, RUNTIME_TILES, resolvePanels } from '../metrics/panels';
+import { MetricTiles } from '../components/MetricTiles';
 import { MetricsState, useMetricsScope } from '../metrics/useMetricsScope';
 
 export function MetricsTab({ service }: { service: string }) {
@@ -111,6 +112,7 @@ function Runtime({ state }: { state: MetricsState }) {
     refreshNonce
   );
   const { drawn, missing } = useMemo(() => resolvePanels(RUNTIME_PANELS[runtime], d.emitted), [runtime, d.emitted]);
+  const tiles = useMemo(() => resolvePanels(RUNTIME_TILES[runtime] ?? [], d.emitted).drawn, [runtime, d.emitted]);
   if (runtime === 'generic') {
     return (
       <Alert severity="info" title={d.runtimes.length > 0 ? 'Generic view' : 'No runtime metrics for this service'} data-testid="apm-metrics-generic">
@@ -139,6 +141,7 @@ function Runtime({ state }: { state: MetricsState }) {
         />
       )}
       <InstancesTable options={state.options ?? []} columns={columns} values={values.data} selected={state.selected} onToggle={toggle} />
+      {tiles.length > 0 && <MetricTiles tiles={tiles} scope={state.scope} />}
       <div className={styles.grid}>
         {drawn.map((def) => (
           <MetricPanel key={def.id} def={def} scope={state.scope} handoff={state.handoff} />

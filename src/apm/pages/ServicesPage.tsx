@@ -48,6 +48,7 @@ import {
 } from '../servicesTable';
 import { DEFAULT_TRACE_PAGE_SIZE, parsePage, parsePageSize, TRACE_PAGE_SIZES } from '../tracesTable';
 import { compareSeries } from '../comparisonDelta';
+import { maxServicesOf, useApmSettings } from '../settings';
 import { comparisonOf, shiftRange } from './ServicePage';
 
 /** Icon beside the runtime / language name in the Name cell. */
@@ -66,6 +67,7 @@ const SPARKLINE_SERVICES = 100;
 export function ServicesPage() {
   const styles = useStyles2(getStyles);
   const { config, database, conditions, search, refreshNonce, setLoading } = useApm();
+  const settings = useApmSettings();
   const { timeRange } = search;
   const alertCounts = useFiringAlerts(refreshNonce, search.environment);
   const rangeSeconds = rangeSecondsOf(timeRange);
@@ -78,9 +80,12 @@ export function ServicesPage() {
   const sort = parseServiceSort(search.get(APM_URL.sortField), search.get(APM_URL.sortDirection));
   const pageSize = parsePageSize(search.get(APM_URL.pageSize));
   const nameQuery = search.get(APM_URL.serviceQuery) ?? '';
+  const maxServices = maxServicesOf(settings);
+  // The inventory cap keeps the busiest services (Kibana's composite size), before the name filter.
+  const capped = useMemo(() => byThroughput.slice(0, maxServices), [byThroughput, maxServices]);
   const rows = useMemo(
-    () => sortServices(filterServices(table.data ?? [], nameQuery), sort, alertCounts),
-    [table.data, nameQuery, sort.field, sort.direction, alertCounts] // eslint-disable-line react-hooks/exhaustive-deps
+    () => sortServices(filterServices(capped, nameQuery), sort, alertCounts),
+    [capped, nameQuery, sort.field, sort.direction, alertCounts] // eslint-disable-line react-hooks/exhaustive-deps
   );
   const page = parsePage(search.get(APM_URL.page), rows.length, pageSize);
   const pageRows = useMemo(() => rows.slice(page * pageSize, (page + 1) * pageSize), [rows, page, pageSize]);

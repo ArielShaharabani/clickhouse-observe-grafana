@@ -122,7 +122,7 @@ Rules to implement:
 - Hover over sparklines: no tooltip observed.
 
 Rules to implement:
-1. Row set = top groups by impact for the type; impact = normalised (latency × throughput) to 0–100 across the rows.
+1. Row set = top groups by impact for the type; impact = the group's share of the total duration of the filtered transactions, in percent (DC-OVR-04; latency × throughput is the same quantity up to a constant, and it is NOT min-max normalised). Reconciled 2026-12-17: the earlier wording "normalised to 0-100 across the rows" contradicted DC-OVR-04 and is superseded; the share formula is what Observe implements for service transactions. Dependencies and the Traces list use min-max over latency × throughput / total time (DC-SHARED).
 2. Sort by Name sorts lexicographically on name.
 3. Rows keep the loaded set while searching; detailed stats (sparklines) are requested for the visible page only.
 
@@ -216,6 +216,8 @@ Resizing while open reflowed live without a reload (same breakpoints). Not obser
 
 ### APM-ANN-01 Deployment annotations (derived version markers)
 
+> Reconciled 2026-12-17 with APM-LIC-08: the two probes disagree on whether Kibana derives markers (ANN-01 saw them on the unfiltered fixture; LIC-08 saw none on the 9.6.0 trial build). Observe implements derived markers (one per distinct `service.version` change in the range, Latency chart only; `components/useDeployments.ts`) because they are the only deployment signal the OTel data carries, and does not store annotations (D-annotation storage). Where LIC-08 says derived markers are not produced, that describes Kibana's build, not the target behaviour.
+
 - Source: `GET /api/apm/services/{svc}/annotation/search?environment&start&end` → `{"annotations":[{"type":"version","id":"2.2.0","@timestamp":1797235560000,"text":"2.2.0"}, ...]}`. Called on Overview load with the page range and environment.
 - Observed: `checkout-service`, 24 h or 7 d: `2.2.0` at 2026-12-14 08:06:00 UTC and `2.1.0` at 2026-12-13 12:21:00 UTC (with environment `production`: 2.1.0 at 14:19). `frontend`: none. `email-worker` and `payment-service`: none.
 - A marker exists for each distinct `service.version` with data in the range, positioned at the earliest rolled-up document of that version (also the first version, which is not a change). If only one version has data in the range the list is empty (15 m range for checkout returned `[]`; frontend has only 1.5.0 in the rollups).
@@ -249,7 +251,7 @@ Request waterfall (checkout): shell group at t≈1.2 s (`metadata/icons`, `slos`
 
 - Sources: APM rollups (`metrics-apm.transaction.1m`, `.service_transaction.1m`, `.service_summary.1m`, `.service_destination.1m`) for charts, tables and dependencies; raw `traces-apm*` for ⌖ Discover links; `logs-apm.error-*` for errors; `metrics-apm.app.*` (system / JVM) for instance CPU and memory.
 - Latency (API in µs; UI ms): avg/p95/p99 of `transaction.duration.summary` (or histogram) per bucket, filtered by `service.name`, `transaction.type`, `deployment.environment`, `kuery`. Throughput = transaction count per minute (tpm). Failed rate = failure / (failure + success) from `event.outcome`; 4xx server transactions are not failures.
-- Impact = normalised latency × throughput (0–100) per row; also used for the dependency Impact.
+- Impact on service transactions = share of total duration (0–100, DC-OVR-04); the dependency Impact is min-max normalised latency × throughput (see APM-OVR-08 rule 1, reconciled 2026-12-17).
 - Transactions table: group by `transaction.name` for the type; instances table group by `service.node.name` (rolled-up from `service.instance.id`), CPU and memory columns come from system metrics per instance (field names not verified).
 - Dependencies: `span.destination.service.resource` rollups (`service_destination`), resolved to services where `service.target` matches.
 - Annotations: terms of `service.version` + first `@timestamp` in the rollups (not raw traces) for the range/environment.

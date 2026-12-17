@@ -269,6 +269,42 @@ export const GO_PANELS: PanelDef[] = [
   },
 ];
 
+/** Stat tiles at the top of the Go section: the last value of one series each; a tile whose metric is not emitted is not drawn. */
+export const GO_TILES: PanelDef[] = [
+  {
+    id: 'GT1',
+    title: 'Goroutines',
+    note: `go.goroutine.count, last value. ${levelNote}`,
+    format: 'number',
+    series: [level('sum', { label: 'goroutines', metric: 'go.goroutine.count' })],
+  },
+  {
+    id: 'GT2',
+    title: 'Heap in use',
+    note: `go.memory.used of type other (the heap), last value. ${levelNote}`,
+    format: 'bytes',
+    series: [level('sum', { label: 'heap', metric: 'go.memory.used', where: `${attr('go.memory.type')} = 'other'` })],
+  },
+  {
+    id: 'GT3',
+    title: 'GC pause p99',
+    note: 'process.runtime.go.gc.pause_ns (runtime instrumentation histogram, ns), 99th percentile.',
+    format: 'seconds',
+    series: [hist({ label: 'GC pause p99', metric: 'process.runtime.go.gc.pause_ns', stat: 'p99', scale: 1e-9 })],
+  },
+];
+
+/** Tiles by runtime (only Go has them so far). */
+export const RUNTIME_TILES: Partial<Record<Runtime, PanelDef[]>> = { go: GO_TILES };
+
+/** Histogram percentiles are interpolated from bucket counts: such a panel is marked estimated (MET-13). */
+export function isEstimated(p: PanelDef): boolean {
+  return p.series.some((s) => s.kind === 'hist' && (s.stat === 'p50' || s.stat === 'p95' || s.stat === 'p99'));
+}
+
+export const ESTIMATED_NOTE =
+  'Estimated: percentiles are interpolated from histogram buckets, so a value in the first or last bucket is only a bound (<= first bound, >= last bound).';
+
 export const NODE_PANELS: PanelDef[] = [
   {
     id: 'Y02',

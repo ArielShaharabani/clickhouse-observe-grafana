@@ -12,6 +12,7 @@ import { FilterPill } from '../../types';
 import { DefaultTimeRangeContext, resolveDefaultTimeRange } from '../../utils/defaultTimeRange';
 import { useTimeZoneSettings } from '../../utils/timeZone';
 import { APM_URL, ENVIRONMENT_ALL } from '../constants';
+import { effectiveEnvironment, useApmSettings } from '../settings';
 
 export type ApmUrlKey = (typeof APM_URL)[keyof typeof APM_URL];
 
@@ -38,6 +39,7 @@ export interface ApmSearch {
 export function useApmSearch(): ApmSearch {
   const [params, setParams] = useSearchParams();
   const defaultTime = useContext(DefaultTimeRangeContext);
+  const settings = useApmSettings();
   // Relative ranges (now/d) resolve in the chosen zone: re-decode when it changes.
   const tz = useTimeZoneSettings();
   const key = params.toString();
@@ -74,7 +76,7 @@ export function useApmSearch(): ApmSearch {
     search,
     filters,
     timeRange,
-    environment: params.get(APM_URL.environment) || ENVIRONMENT_ALL,
+    environment: effectiveEnvironment(params.get(APM_URL.environment), settings, ENVIRONMENT_ALL),
     get: (k) => params.get(k) ?? undefined,
     setSearch: (q) => update((sp) => setOrDelete(sp, 'q', q.trim() ? q : undefined)),
     setFilters,

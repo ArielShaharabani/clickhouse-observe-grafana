@@ -94,6 +94,7 @@ export function TransactionCharts({ service, transactionType, transactionName, c
         onBrush={onBrush}
         loading={series.loading}
         annotations={kind === 'latency' ? deployments : undefined}
+        partialWarning
         note={[help, sourceNote(series.source)].filter(Boolean).join(' ')}
         actions={<HandoffButtons scope={scope} kind={kind} />}
       />

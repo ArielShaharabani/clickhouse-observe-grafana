@@ -7,7 +7,7 @@ import { Combobox, Field, FieldSet, Input, Switch } from '@grafana/ui';
 import { DataView } from '../../types';
 import { LOGS_TABLE, TRACES_TABLE } from '../constants';
 import { DEFAULT_LOG_ROLES } from '../contracts/logs';
-import { ApmSettings, logRolesOf, resolveApmSettings } from '../settings';
+import { ApmSettings, DEFAULT_MAX_SERVICES, logRolesOf, MAX_MAX_SERVICES, MIN_MAX_SERVICES, resolveApmSettings } from '../settings';
 import { LogCorrelationHealth } from './LogCorrelationHealth';
 
 interface Props {
@@ -77,6 +77,30 @@ export function ApmSettingsSection({ views, value, onChange }: Props) {
           aria-label="APM log charts on overview"
           value={value.logsOverviewCharts ?? false}
           onChange={(e) => onChange({ ...value, logsOverviewCharts: e.currentTarget.checked || undefined })}
+        />
+      </Field>
+      <Field label="Default service environment" description="The environment the APM pages open on when the URL has none. Empty = all environments.">
+        <Input
+          aria-label="APM default environment"
+          width={40}
+          placeholder="All"
+          value={value.defaultEnvironment ?? ''}
+          onChange={(e) => onChange({ ...value, defaultEnvironment: e.currentTarget.value.trim() || undefined })}
+        />
+      </Field>
+      <Field
+        label="Maximum services in the inventory"
+        description={`The most services the Services inventory lists (by throughput). ${MIN_MAX_SERVICES} to ${MAX_MAX_SERVICES}.`}
+      >
+        <Input
+          aria-label="APM maximum services"
+          type="number"
+          width={20}
+          min={MIN_MAX_SERVICES}
+          max={MAX_MAX_SERVICES}
+          placeholder={String(DEFAULT_MAX_SERVICES)}
+          value={value.maxServices ?? ''}
+          onChange={(e) => onChange({ ...value, maxServices: e.currentTarget.value ? Number(e.currentTarget.value) : undefined })}
         />
       </Field>
       {resolved.logsView && resolved.tracesView && (

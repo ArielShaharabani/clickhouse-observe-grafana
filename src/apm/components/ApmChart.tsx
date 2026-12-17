@@ -44,6 +44,8 @@ interface Props {
   chartType?: 'line' | 'bar' | 'area';
   /** Vertical markers (deployments): drawn by Visualize's own annotation layer. */
   annotations?: ApmAnnotation[];
+  /** Opt-in: the last bucket's tooltip warns that it is incomplete (APM-OVR-04); pass PARTIAL_BUCKET_NOTE. */
+  partialWarning?: boolean;
   'data-testid'?: string;
 }
 
@@ -54,6 +56,8 @@ const LEGEND_ROW = 22;
 const LEGEND_PAD = 6;
 const ONE_ROW_SERIES = 4;
 const LEGEND_MAX_ROWS = 2;
+/** Tooltip warning on the last, still incomplete bucket (Kibana's "last bucket may be incomplete"). */
+export const PARTIAL_BUCKET_NOTE = 'The last bucket is not complete yet: its value may still change.';
 const ANNOTATION_COLOR = 'dark-green';
 
 const FORMATS: Record<ApmValueFormat, ValueFormat> = {
@@ -122,6 +126,7 @@ export function ApmChart(p: Props) {
               layers={layers}
               cursorSync={cursorSync}
               dashedSeries={dashedSeries}
+              partialLastNote={p.partialWarning ? PARTIAL_BUCKET_NOTE : undefined}
               timeRange={{ from: p.timeRange.from.valueOf(), to: p.timeRange.to.valueOf() }}
             />
           ) : (
