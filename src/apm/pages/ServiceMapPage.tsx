@@ -6,7 +6,7 @@
 import React, { useMemo, useState } from 'react';
 import { css } from '@emotion/css';
 import { GrafanaTheme2 } from '@grafana/data';
-import { Button, Combobox, Input, RadioButtonGroup, Tooltip, useStyles2 } from '@grafana/ui';
+import { Button, Combobox, Input, RadioButtonGroup, Switch, Tooltip, useStyles2 } from '@grafana/ui';
 import { useApm } from '../ApmContext';
 import { DEFAULT_HOPS, ServiceMapGraph } from '../components/ServiceMapGraph';
 import { APM_URL } from '../constants';
@@ -27,6 +27,7 @@ export function ServiceMapPage() {
   const hops = hopsOf(search.get(APM_URL.mapHops));
   const direction = directionOf(search.get(APM_URL.mapLayout));
   const percent = samplePercentOf(search.get(APM_URL.mapSample));
+  const alertsOnly = search.get(APM_URL.mapAlertsOnly) === 'true';
   // Long ranges use the probe query (every span counted, destinations learned from short windows).
   const probe = isProbeRange(rangeSecondsOf(search.timeRange));
   // The field may be empty while typing; a valid number applies at once, the rest on blur.
@@ -104,6 +105,14 @@ export function ServiceMapPage() {
             />
           </div>
         </Tooltip>
+        <label className={styles.label} htmlFor="apm-map-alerts-only">
+          Only services with active alerts
+        </label>
+        <Switch
+          id="apm-map-alerts-only"
+          value={alertsOnly}
+          onChange={(e) => search.setApm({ [APM_URL.mapAlertsOnly]: e.currentTarget.checked ? 'true' : undefined })}
+        />
         <LayoutToggle
           value={direction}
           onChange={(d) => search.setApm({ [APM_URL.mapLayout]: d === 'TB' ? LAYOUT_VERTICAL : undefined })}
@@ -114,6 +123,7 @@ export function ServiceMapPage() {
         hops={hops}
         direction={direction}
         sampleEvery={sampleEveryOf(percent)}
+        alertsOnly={alertsOnly}
         onGraph={setGraph}
       />
     </div>

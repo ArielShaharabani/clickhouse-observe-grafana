@@ -17,7 +17,7 @@ export function ServiceNode({ data, selected }: NodeProps<MapFlowNode>) {
   const size = nodeSize(node, scale.maxNodeCalls);
   const ring = healthColor(theme, healthOf(node.calls, node.failed));
   const sides = handleSides(direction);
-  const outline = selected ? styles.selected : data.matched ? styles.matched : data.focused ? styles.focused : '';
+  const outline = selected ? styles.selected : data.matched ? styles.matched : data.focused ? styles.focused : data.alerts ? styles.alerting : '';
   return (
     <div className={styles.wrap} data-testid="apm-map-node" data-kind="service" aria-label={`Service ${node.name}`}>
       <Handle
@@ -35,6 +35,11 @@ export function ServiceNode({ data, selected }: NodeProps<MapFlowNode>) {
         }}
       >
         {serviceBadge(node)}
+        {!!data.alerts && (
+          <span className={styles.alertBadge} data-testid="apm-map-node-alerts" title={`${data.alerts} active alerts`}>
+            {data.alerts}
+          </span>
+        )}
       </div>
       <div className={styles.label} title={node.name}>
         {node.name}

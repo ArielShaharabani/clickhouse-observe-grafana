@@ -9,12 +9,16 @@ const APP = '/a/poortuna-clickhouse-observe-app';
 const OVERVIEW = `${APP}/apm/services/payment/overview?ds=shared_apm_traces&from=now-30m&to=now`;
 const ALERTS = `${APP}/apm/services/payment/alerts?ds=shared_apm_traces&from=now-30m&to=now`;
 const RULE_NAME = 'e2e latency payment';
+const FIRING_RULE_NAME = 'e2e firing payment';
+const INVENTORY = `${APP}/apm/services?ds=shared_apm_traces&from=now-30m&to=now`;
+// A rule evaluates once a minute (the default interval) and the first result shows a minute later.
+const FIRING_WAIT_MS = 180_000;
 
 test.describe('APM alerts', () => {
   // A failed run stops before its own clean-up: delete rules left behind by earlier runs.
   test.beforeEach(async ({ page }) => {
     const rules: Array<{ uid: string; title: string }> = await (await page.request.get('/api/v1/provisioning/alert-rules')).json();
-    for (const r of rules.filter((x) => x.title === RULE_NAME)) {
+    for (const r of rules.filter((x) => x.title === RULE_NAME || x.title === FIRING_RULE_NAME)) {
       await page.request.delete(`/api/v1/provisioning/alert-rules/${r.uid}`);
     }
   });
@@ -42,6 +46,31 @@ test.describe('APM alerts', () => {
     // clean up: delete the rule again
     await page.getByRole('button', { name: 'Delete rule' }).first().click();
     await expect(page.getByText('No alert rules for this service yet', { exact: false })).toBeVisible();
+  });
+
+  test('a firing rule shows an Alerts column badge in the inventory that links to the Alerts tab', async ({ page }) => {
+    test.setTimeout(FIRING_WAIT_MS + 60_000);
+    await page.goto(OVERVIEW);
+    await page.getByTestId('apm-alerts-menu').click();
+    await page.getByText('Create threshold rule').hover();
+    await page.getByRole('menuitem', { name: 'Latency' }).click();
+    const flyout = page.getByTestId('apm-rule-flyout');
+    await flyout.getByRole('textbox', { name: 'Rule name' }).fill(FIRING_RULE_NAME);
+    // Any latency exceeds 0 ms: the rule fires on its first evaluation.
+    await flyout.getByRole('spinbutton', { name: 'Threshold' }).fill('0');
+    await page.getByTestId('apm-rule-save').click();
+    await expect(flyout).toBeHidden();
+
+    // The inventory shows the Alerts column with a badge once the alert fires (the page reloads for each poll).
+    await expect(async () => {
+      await page.goto(INVENTORY);
+      await expect(page.getByTestId('apm-alert-badge').first()).toBeVisible({ timeout: 5000 });
+    }).toPass({ timeout: FIRING_WAIT_MS, intervals: [15_000] });
+    await expect(page.getByRole('columnheader', { name: 'Alerts' })).toBeVisible();
+    await page.getByTestId('apm-alert-badge').first().click();
+    await expect(page.getByTestId('apm-alerts-tab')).toBeVisible();
+
+    await page.getByRole('button', { name: 'Delete rule' }).first().click();
   });
 
   test('shows the empty state when no alert is active', async ({ page }) => {

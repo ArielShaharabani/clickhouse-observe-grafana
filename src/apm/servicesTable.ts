@@ -7,7 +7,7 @@
 import { ServiceRow } from './contracts/inventory';
 import { SortDirection } from './tracesTable';
 
-export type ServiceSortField = 'serviceName' | 'transactionType' | 'latency' | 'throughput' | 'failureRate';
+export type ServiceSortField = 'serviceName' | 'transactionType' | 'latency' | 'throughput' | 'failureRate' | 'alerts';
 
 export interface ServiceSort {
   field: ServiceSortField;
@@ -23,14 +23,19 @@ export const SERVICE_SORT_FIELD_OF_COLUMN: Record<string, ServiceSortField> = {
   latencyMs: 'latency',
   throughput: 'throughput',
   failureRate: 'failureRate',
+  alerts: 'alerts',
 };
 
-const PICK: Record<ServiceSortField, (r: ServiceRow) => string | number> = {
+/** Firing alerts per service name (alerts/useFiringAlerts); services without any count 0. */
+export type AlertCounts = ReadonlyMap<string, number>;
+
+const PICK: Record<ServiceSortField, (r: ServiceRow, alerts: AlertCounts) => string | number> = {
   serviceName: (r) => r.service.toLowerCase(),
   transactionType: (r) => r.transactionType.toLowerCase(),
   latency: (r) => r.latencyMs ?? -Infinity,
   throughput: (r) => r.throughput,
   failureRate: (r) => r.failureRate ?? -Infinity,
+  alerts: (r, alerts) => alerts.get(r.service) ?? 0,
 };
 
 export function parseServiceSort(field: string | undefined, direction: string | undefined): ServiceSort {
@@ -41,12 +46,12 @@ export function parseServiceSort(field: string | undefined, direction: string | 
 }
 
 /** Nulls last whatever the direction; ties keep the inventory's order. */
-export function sortServices(rows: ServiceRow[], sort: ServiceSort): ServiceRow[] {
+export function sortServices(rows: ServiceRow[], sort: ServiceSort, alerts: AlertCounts = new Map()): ServiceRow[] {
   const pick = PICK[sort.field];
   const sign = sort.direction === 'asc' ? 1 : -1;
   return [...rows].sort((a, b) => {
-    const x = pick(a);
-    const y = pick(b);
+    const x = pick(a, alerts);
+    const y = pick(b, alerts);
     return x === y ? 0 : x > y ? sign : -sign;
   });
 }

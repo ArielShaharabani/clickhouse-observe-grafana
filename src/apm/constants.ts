@@ -113,6 +113,8 @@ export const APM_URL = {
   mapLayout: 'layout',
   /** Service map: share of the traces counted, in percent (absent = 10). */
   mapSample: 'msample',
+  /** Service map: 'true' = only services with firing alerts (absent = all). */
+  mapAlertsOnly: 'malerts',
   /** Logs tab: events (default, absent) | patterns (APM-LOGS-02). */
   logMode: 'mode',
   /** Traces list: sort column (Kibana's sortField) and direction (asc | desc); absent = impact desc. */

@@ -11,6 +11,8 @@ import { Alert, Combobox, Icon, InteractiveTable, Pagination, Tooltip, useStyles
 import { Link, useLocation } from 'react-router-dom';
 import { prefixRoute } from '../../utils/utils.routing';
 import { useApm } from '../ApmContext';
+import { ServiceAlertBadge } from '../alerts/ServiceAlertBadge';
+import { useFiringAlerts } from '../alerts/useFiringAlerts';
 import { CellActions } from '../components/CellActions';
 import { Spark } from '../components/Spark';
 import { APM_ROUTE, APM_URL } from '../constants';
@@ -18,7 +20,7 @@ import { serviceInventoryQuery, serviceSparklinesQuery, ServiceRow, SparkPoint }
 import { useContract } from '../contracts/useContract';
 import { formatDuration, formatRate, formatThroughput } from '../format';
 import { bucketSeconds, rangeSecondsOf, SPARKLINE_BUCKETS } from '../sql/buckets';
-import { DEFAULT_SERVICE_SORT, parseServiceSort, SERVICE_SORT_FIELD_OF_COLUMN, ServiceSort, sortServices } from '../servicesTable';
+import { AlertCounts, DEFAULT_SERVICE_SORT, parseServiceSort, SERVICE_SORT_FIELD_OF_COLUMN, ServiceSort, sortServices } from '../servicesTable';
 import { DEFAULT_TRACE_PAGE_SIZE, parsePage, parsePageSize, TRACE_PAGE_SIZES } from '../tracesTable';
 
 /** Sparklines are fetched for at most this many services (the table's first pages). */
@@ -28,6 +30,7 @@ export function ServicesPage() {
   const styles = useStyles2(getStyles);
   const { config, database, conditions, search, refreshNonce, setLoading } = useApm();
   const { timeRange } = search;
+  const alertCounts = useFiringAlerts(refreshNonce, search.environment);
   const rangeSeconds = rangeSecondsOf(timeRange);
   const input = { database, tracesTable: config.logsTable, conditions, rangeSeconds };
 
@@ -37,7 +40,7 @@ export function ServicesPage() {
   const { setApm } = search;
   const sort = parseServiceSort(search.get(APM_URL.sortField), search.get(APM_URL.sortDirection));
   const pageSize = parsePageSize(search.get(APM_URL.pageSize));
-  const rows = useMemo(() => sortServices(table.data ?? [], sort), [table.data, sort.field, sort.direction]); // eslint-disable-line react-hooks/exhaustive-deps
+  const rows = useMemo(() => sortServices(table.data ?? [], sort, alertCounts), [table.data, sort.field, sort.direction, alertCounts]); // eslint-disable-line react-hooks/exhaustive-deps
   const page = parsePage(search.get(APM_URL.page), rows.length, pageSize);
   const pageRows = useMemo(() => rows.slice(page * pageSize, (page + 1) * pageSize), [rows, page, pageSize]);
   const onSort = useCallback(
@@ -79,7 +82,7 @@ export function ServicesPage() {
   useEffect(() => setLoading('inventory', table.loading || spark.loading), [table.loading, spark.loading, setLoading]);
   useEffect(() => () => setLoading('inventory', false), [setLoading]);
 
-  const columns = useServiceColumns(spark.data);
+  const columns = useServiceColumns(spark.data, alertCounts, sort.field === 'alerts');
 
   if (table.error) {
     return (
@@ -131,7 +134,7 @@ export function ServicesPage() {
   );
 }
 
-function useServiceColumns(spark: Map<string, SparkPoint[]> | undefined) {
+function useServiceColumns(spark: Map<string, SparkPoint[]> | undefined, alertCounts: AlertCounts, sortedByAlerts: boolean) {
   const styles = useStyles2(getStyles);
   const theme = useTheme2();
   const { search } = useApm();
@@ -148,6 +151,16 @@ function useServiceColumns(spark: Map<string, SparkPoint[]> | undefined) {
         <span className={styles.metricText}>{text}</span>
       </div>
     );
+    // Kibana shows the Alerts column only when an alert is active.
+    const alertsColumn = {
+      id: 'alerts',
+      header: 'Alerts',
+      sortType: 'basic' as const,
+      sortDescFirst: true,
+      cell: ({ row }: { row: { original: ServiceRow } }) => (
+        <ServiceAlertBadge service={row.original.service} count={alertCounts.get(row.original.service) ?? 0} />
+      ),
+    };
     return [
       {
         id: 'service',
@@ -221,8 +234,8 @@ function useServiceColumns(spark: Map<string, SparkPoint[]> | undefined) {
             theme.visualization.getColorByName('red')
           ),
       },
-    ];
-  }, [spark, styles, theme, search, location.search]);
+    ].concat(alertCounts.size > 0 || sortedByAlerts ? [alertsColumn] : []);
+  }, [spark, styles, theme, search, location.search, alertCounts, sortedByAlerts]);
 }
 
 function sourceNote(source: string): string {

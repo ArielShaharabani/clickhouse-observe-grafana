@@ -5,7 +5,7 @@ import { NodePopoverProps } from '../model';
 import { popoverStyles } from './Popover.styles';
 import { approximateNote, callStats, nodeAriaLabel, nodeNotes, nodeSubtitle, POPOVER_LABEL, StatLine } from './stats';
 
-export function NodePopover({ node, scale, links, onClose }: NodePopoverProps) {
+export function NodePopover({ node, scale, links, alerts, onClose }: NodePopoverProps) {
   const styles = useStyles2(popoverStyles);
   useEscape(onClose);
   const isGroup = node.kind === 'group';
@@ -34,6 +34,13 @@ export function NodePopover({ node, scale, links, onClose }: NodePopoverProps) {
         </>
       ) : (
         <StatList stats={callStats(node.calls, node.failed, node.latencyMs, scale, node.quantiles)} />
+      )}
+      {!!alerts?.count && (
+        <p className={styles.note} data-testid="apm-map-popover-alerts">
+          <a href={alerts.href}>
+            {alerts.count} active alert{alerts.count === 1 ? '' : 's'}
+          </a>
+        </p>
       )}
       {!isGroup && approximateNote(scale) && <p className={styles.note}>{approximateNote(scale)}</p>}
       {nodeNotes(node).map((n) => (
