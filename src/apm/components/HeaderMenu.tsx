@@ -12,7 +12,12 @@ const SETTINGS_PATH = '/plugins/poortuna-clickhouse-observe-app';
 export function HeaderMenu() {
   const menu = (
     <Menu>
-      <Menu.Item label="Settings" icon="cog" onClick={() => locationService.push(SETTINGS_PATH)} data-testid="apm-header-settings" />
+      <Menu.Item
+        label="Settings"
+        icon="cog"
+        onClick={() => locationService.push(SETTINGS_PATH)}
+        data-testid="apm-header-settings"
+      />
     </Menu>
   );
   return (

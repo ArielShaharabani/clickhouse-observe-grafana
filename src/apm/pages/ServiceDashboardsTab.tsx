@@ -43,9 +43,7 @@ export function ServiceDashboardsTab({ service }: { service: string }) {
           aria-label="Search dashboards"
           onChange={(e) => setQuery(e.currentTarget.value)}
         />
-        {query.trim() && found.data && (
-          <DashboardList dashboards={found.data} testId="apm-dashboards-found" />
-        )}
+        {query.trim() && found.data && <DashboardList dashboards={found.data} testId="apm-dashboards-found" />}
       </section>
     </div>
   );
