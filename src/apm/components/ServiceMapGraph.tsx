@@ -27,7 +27,9 @@ import {
   messagingConsumersQuery,
   ProbeCoverage,
   serviceLanguagesQuery,
+  serviceMapDependenciesQuery,
   serviceMapEdgesQuery,
+  withoutRum,
 } from '../contracts/serviceMap';
 import { useContract } from '../contracts/useContract';
 import { rangeSecondsOf } from '../sql/buckets';
@@ -106,35 +108,39 @@ export function ServiceMapGraph({
   const { config, database, conditions, search, view, refreshNonce, setLoading } = useApm();
   const { timeRange } = search;
   const rangeSeconds = rangeSecondsOf(timeRange);
-  // Long ranges: destinations are probed on short windows and the sampling choice does not apply.
+  // Long ranges: destinations are probed on short windows (approximate).
   const probe = isProbeRange(rangeSeconds);
-  const query = serviceMapEdgesQuery({
-    database,
-    tracesTable: config.logsTable,
-    conditions,
-    sampleEvery,
-    rangeSeconds,
-  });
-  const edges = useContract(query, config.datasourceUid, timeRange, refreshNonce);
-  // Language icons and topic -> consumer edges: small side queries, the map draws without them meanwhile.
+  const mapInput = { database, tracesTable: config.logsTable, conditions, sampleEvery, rangeSeconds };
+  // Two requests in parallel: services, edges and node stats draw first; dependencies join when they arrive.
+  const edges = useContract(serviceMapEdgesQuery(mapInput), config.datasourceUid, timeRange, refreshNonce);
+  const dependencies = useContract(serviceMapDependenciesQuery(mapInput), config.datasourceUid, timeRange, refreshNonce);
+  // Language icons (and the browser services to leave out) and topic -> consumer edges: small side
+  // queries that start once the edges are in, so they never compete with them.
   const tables = { database, tracesTable: config.logsTable };
-  const languages = useContract(serviceLanguagesQuery(tables), config.datasourceUid, timeRange, refreshNonce);
-  const consumers = useContract(
-    messagingConsumersQuery({ ...tables, conditions }),
+  const sideReady = edges.data !== undefined && !edges.loading;
+  const languages = useContract(
+    sideReady ? serviceLanguagesQuery(tables) : null,
     config.datasourceUid,
     timeRange,
     refreshNonce
+  );
+  const consumers = useContract(
+    sideReady ? messagingConsumersQuery({ ...tables, conditions, sampleEvery }) : null,
+    config.datasourceUid,
+    timeRange,
+    refreshNonce
+  );
+  const allEdges = useMemo(
+    () => withoutRum([...(edges.data?.edges ?? []), ...(dependencies.data ?? [])], languages.data),
+    [edges.data, dependencies.data, languages.data]
   );
   const extras = useMemo(
     () => ({ languages: languages.data, consumers: consumers.data, nodes: edges.data?.nodes }),
     [languages.data, consumers.data, edges.data]
   );
-  const full = useMemo(() => buildServiceGraph(edges.data?.edges ?? [], extras), [edges.data, extras]);
+  const full = useMemo(() => buildServiceGraph(allEdges, extras), [allEdges, extras]);
   const alertCounts = useFiringAlerts(refreshNonce, search.environment);
-  const scoped = useMemo(
-    () => buildServiceGraph(edges.data?.edges ?? [], { ...extras, focus, hops }),
-    [edges.data, extras, focus, hops]
-  );
+  const scoped = useMemo(() => buildServiceGraph(allEdges, { ...extras, focus, hops }), [allEdges, extras, focus, hops]);
   const graph = useMemo(() => (alertsOnly ? onlyAlerting(scoped, alertCounts) : scoped), [scoped, alertsOnly, alertCounts]);
   const [forcedFor, setForcedFor] = useState<string | undefined>();
   const forced = forcedFor === (focus ?? '');
@@ -173,6 +179,8 @@ export function ServiceMapGraph({
         <Tooltip content={sourceNote(sampleEvery, probe, edges.data?.probe)}>
           <Icon name="info-circle" size="sm" aria-label={sourceNote(sampleEvery, probe, edges.data?.probe)} />
         </Tooltip>
+        {dependencies.loading && <span data-testid="apm-map-deps-loading">Loading dependencies...</span>}
+        {dependencies.error && <span title={dependencies.error}>Dependencies unavailable</span>}
       </div>
       {graph.nodes.length > MAX_DRAWN_NODES && !forced ? (
         <SizeGate count={graph.nodes.length} onShow={() => setForcedFor(focus ?? '')} />
@@ -183,7 +191,8 @@ export function ServiceMapGraph({
               graph={graph}
               focus={focus}
               direction={direction}
-              sampleEvery={probe ? 1 : sampleEvery}
+              scope={[focus ?? '', hops, direction, alertsOnly].join('|')}
+              sampleEvery={sampleEvery}
               approximate={probe}
               rangeSeconds={rangeSeconds}
               urlContext={urlContext}
@@ -200,6 +209,8 @@ interface CanvasProps {
   graph: ServiceGraph;
   focus?: string;
   direction: MapDirection;
+  /** What the user chose to look at (focus, hops, direction, alerts only): a change refits and drops dragged positions. */
+  scope: string;
   sampleEvery: number;
   approximate: boolean;
   rangeSeconds: number;
@@ -207,7 +218,17 @@ interface CanvasProps {
   alertCounts: ReadonlyMap<string, number>;
 }
 
-function Canvas({ graph, focus, direction, sampleEvery, approximate, rangeSeconds, urlContext, alertCounts }: CanvasProps) {
+function Canvas({
+  graph,
+  focus,
+  direction,
+  scope,
+  sampleEvery,
+  approximate,
+  rangeSeconds,
+  urlContext,
+  alertCounts,
+}: CanvasProps) {
   const styles = useStyles2(getStyles);
   const theme = useTheme2();
   const flow = useReactFlow();
@@ -225,9 +246,9 @@ function Canvas({ graph, focus, direction, sampleEvery, approximate, rangeSecond
     () => buildFlow(graph, { rangeSeconds, direction, focus, sampleEvery, approximate }),
     [graph, rangeSeconds, direction, focus, sampleEvery, approximate]
   );
-  // Dragged positions hold until the drawing (data, layout, focus) changes or the user resets them.
-  const [moved, setMoved] = useState<{ layout: unknown; pos: Record<string, XY> }>({ layout: base.nodes, pos: {} });
-  const positions = moved.layout === base.nodes ? moved.pos : NO_POSITIONS;
+  // Dragged positions hold (by node id) when data arrives, e.g. the dependencies, until the scope changes or the user resets them.
+  const [moved, setMoved] = useState<{ scope: string; pos: Record<string, XY> }>({ scope, pos: {} });
+  const positions = moved.scope === scope ? moved.pos : NO_POSITIONS;
   // Measured node sizes: controlled nodes must carry them back, or React Flow forgets them on the next
   // render (a drag rebuilds every node) and stops drawing edges, whose handles it can no longer place.
   const [sizes, setSizes] = useState<Record<string, Size>>({});
@@ -270,24 +291,34 @@ function Canvas({ graph, focus, direction, sampleEvery, approximate, rangeSecond
       const drags = changes.flatMap((c) => (c.type === 'position' && c.position ? [{ id: c.id, to: c.position }] : []));
       if (drags.length > 0) {
         setMoved((m) => {
-          const pos = m.layout === base.nodes ? { ...m.pos } : {};
+          const pos = m.scope === scope ? { ...m.pos } : {};
           drags.forEach((d) => (pos[d.id] = d.to));
-          return { layout: base.nodes, pos };
+          return { scope, pos };
         });
       }
     },
-    [base.nodes]
+    [scope]
   );
+  // True once the user has panned or zoomed the view: new data (the dependencies, a refresh) then keeps it.
+  const userMovedView = useRef(false);
+  const fittedScope = useRef<string | undefined>();
   const resetLayout = () => {
-    setMoved({ layout: base.nodes, pos: {} });
+    setMoved({ scope, pos: {} });
+    userMovedView.current = false;
     setTimeout(() => flow.fitView(FIT_OPTIONS), 0);
   };
 
-  // Fit the whole map when the drawing changes (data, focus, layout direction).
+  // Fit the whole map when the drawing changes, unless only its data changed and the user has moved the view.
   useEffect(() => {
+    const sameScope = fittedScope.current === scope;
+    fittedScope.current = scope;
+    if (sameScope && userMovedView.current) {
+      return undefined;
+    }
+    userMovedView.current = false;
     const t = setTimeout(() => flow.fitView(FIT_OPTIONS), 0);
     return () => clearTimeout(t);
-  }, [base.nodes, flow]);
+  }, [base.nodes, flow, scope]);
 
   useFindShortcut(findInput);
 
@@ -371,6 +402,10 @@ function Canvas({ graph, focus, direction, sampleEvery, approximate, rangeSecond
         nodesDraggable
         onNodesChange={onNodesChange}
         onNodeDragStart={() => setPopover(undefined)}
+        onMoveStart={(event) => {
+          // A null event is a programmatic move (fitView), not the user.
+          userMovedView.current = userMovedView.current || event !== null;
+        }}
         nodesConnectable={false}
         minZoom={MIN_ZOOM}
         maxZoom={MAX_ZOOM}
@@ -481,22 +516,22 @@ function resolve(p: Popover, graph: ServiceGraph) {
 }
 
 function sourceNote(sampleEvery: number, probe: boolean, coverage?: ProbeCoverage): string {
-  if (probe) {
-    return probeNote(coverage);
-  }
   const sample =
     sampleEvery > 1
       ? ` Counts are scaled up from one trace in ${sampleEvery} (about ${Math.round(100 / sampleEvery)}%): values are approximate (~).`
       : ' All traces are counted.';
+  if (probe) {
+    return probeNote(sample, coverage);
+  }
   return `From raw spans: server spans joined to their parent client spans, and client spans no instrumented service answered (dependencies). Browser spans are excluded.${sample}`;
 }
 
-function probeNote(coverage?: ProbeCoverage): string {
+function probeNote(sample: string, coverage?: ProbeCoverage): string {
   const unseen =
     coverage && coverage.total > 0 && coverage.unseen > 0
       ? ` ${Math.round((100 * coverage.unseen) / coverage.total)}% of the calls have a span name the probe did not see and are left out of the connections.`
       : '';
-  return `Approximate (long range): every call is counted, but where the calls go was learned from a few short windows of the range, and a connection's latency is the caller's own span.${unseen} Sampling does not apply.`;
+  return `Approximate (long range): where the calls go was learned from a few short windows of the range, and a connection's latency is the caller's own span.${unseen}${sample}`;
 }
 
 /** Minimap node fill: the health colour of the node. */

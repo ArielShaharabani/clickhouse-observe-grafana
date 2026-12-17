@@ -7,14 +7,17 @@
  *   (same TraceId, parent = client SpanId), `GROUP BY GROUPING SETS ((server, client), (server))`:
  *   one pass gives every service -> service edge and each service's own received calls, error
  *   count and latency quantiles (p50 / p95 / p99).
- * - Rows `dep`: exit spans with no instrumented child (LEFT ANTI JOIN) are calls to a dependency
- *   (database, cache, queue, external host), named by sql/dependency.ts DESTINATION.
+ * - DC-MAP-05 (dependencies, a second request, added to the drawing when it arrives): exit spans with no
+ *   instrumented child (LEFT ANTI JOIN) are calls to a dependency (database, cache, queue, external host),
+ *   named by sql/dependency.ts DESTINATION. Rows `dep`.
+ * - Browser (RUM) services are left out client-side (`withoutRum`, DC-MAP-03 languages), not in SQL.
+ * - DC-MAP-06: one service's slice (overview panel), found by ServiceName instead of scanning the map.
  * Kafka consumers have a span link, not a parent: topic -> consumer edges come from DC-MAP-04.
  * The search and filters apply to the exit spans; node stats are unfiltered.
  */
 import { quoteIdentifier, quoteString } from '../../sql/queryBuilder';
 import { RAW_KIND, RAW_STATUS_ERROR } from '../constants';
-import { DESTINATION, DESTINATION_SUBTYPE, DESTINATION_TYPE, rumServicesSql } from '../sql/dependency';
+import { DESTINATION, DESTINATION_SUBTYPE, DESTINATION_TYPE } from '../sql/dependency';
 import { ContractQuery, Row } from './useContract';
 
 export type DependencyType = 'db' | 'messaging' | 'external';
@@ -100,16 +103,179 @@ const KIND_NONE = 'none';
 const KIND_UNSEEN = 'unseen';
 const QUANTILES = '0.5, 0.95, 0.99';
 const NS_PER_MS = 1e6;
+const IN_RANGE = 'Timestamp >= $__fromTime AND Timestamp <= $__toTime';
+/** SDK language of browser (RUM) services. */
+const RUM_LANGUAGE = 'webjs';
 
+/** Edges + nodes (the HyperDX shape): the map draws from this first. Exact up to EXACT_MAX_SECONDS, probe above. */
 export function serviceMapEdgesQuery(input: ServiceMapEdgesInput): ContractQuery<ServiceMapData> {
   const sql = isProbeRange(input.rangeSeconds) ? probeEdgesSql(input) : rawEdgesSql(input);
   return { id: 'DC-MAP-01', source: 'raw', sql, map: mapStats };
 }
 
+/** Dependencies (calls to databases, caches, queues, hosts no instrumented service answered), added when they arrive. */
+export function serviceMapDependenciesQuery(input: ServiceMapEdgesInput): ContractQuery<EdgeStat[]> {
+  const sql = isProbeRange(input.rangeSeconds) ? probeDependenciesSql(input) : rawDependenciesSql(input);
+  return { id: 'DC-MAP-05', source: 'raw', sql, map: (rows) => mapStats(rows).edges };
+}
+
+/**
+ * One service's own slice of the map (overview "Service map" panel): its node stats, who calls it and what
+ * it calls (instrumented callees and dependencies). The whole map is not needed to list neighbours: the
+ * service's spans are found by ServiceName (the table's leading sort key), and the other side of each
+ * parent / child join only by the TraceIds of those spans. Sampled like the map; any range length.
+ */
+export function serviceMapNeighboursQuery(input: NeighboursInput): ContractQuery<ServiceMapData> {
+  return { id: 'DC-MAP-06', source: 'raw', sql: neighboursSql(input), map: mapStats };
+}
+
+export interface NeighboursInput extends ServiceMapEdgesInput {
+  service: string;
+}
+
+function neighboursSql(input: NeighboursInput): string {
+  return isProbeRange(input.rangeSeconds) ? neighboursProbeSql(input) : neighboursExactSql(input);
+}
+
+/**
+ * Long ranges: the probe idea of the map, scoped. The service's own spans (leading sort key) give the
+ * volume per span name over the whole range; where its calls come from and go to is learned from the
+ * probe windows only (all services' spans, a few minutes), as the map page does.
+ */
+function neighboursProbeSql(input: NeighboursInput): string {
+  const table = tableOf(input);
+  const n = sampleOf(input);
+  const service = quoteString(input.service);
+  const own = `ServiceName = ${service}`;
+  const { exitIn, serverIn } = probeWindowClauses(input);
+  const clientKinds = `SpanKind IN (${kindsOf(RAW_KIND.client, RAW_KIND.producer)})`;
+  const serverKinds = `SpanKind IN (${kindsOf(RAW_KIND.server, RAW_KIND.consumer)})`;
+  const sample = sampleWhere(n)
+    .map((c) => ` AND ${c}`)
+    .join('');
+  const conditions = input.conditions.map((c) => `\n    AND ${c}`).join('');
+  const volume = (name: string, kinds: string, extra: string) => `${name} AS (
+  SELECT SpanName, count() * ${n} AS vCalls, countIf(StatusCode = ${quoteString(RAW_STATUS_ERROR)}) * ${n} AS vFailed,
+    sum(Duration) * ${n} AS vDur, quantiles(${QUANTILES})(Duration) AS vQ
+  FROM ${table}
+  WHERE ${own} AND ${kinds} AND ${IN_RANGE}${sample}${extra}
+  GROUP BY SpanName
+)`;
+  const edge = quoteString(KIND_EDGE);
+  const dep = quoteString(KIND_DEP);
+  return `WITH probeServers AS (
+  SELECT TraceId, ParentSpanId, ServiceName, SpanName
+  FROM ${table}
+  WHERE (${serverIn}) AND ${serverKinds}
+), probeExits AS (
+  SELECT TraceId, SpanId, ServiceName, SpanName, ${DESTINATION} AS dest,
+    ${DESTINATION_TYPE} AS depType, ${DESTINATION_SUBTYPE} AS subtype
+  FROM ${table}
+  WHERE (${exitIn}) AND ${clientKinds}
+), downCalls AS (
+  SELECT e.SpanName AS SpanName, any(e.depType) AS depType, any(e.subtype) AS subtype,
+    multiIf(s.ServiceName != '' AND s.ServiceName != ${service}, ${edge},
+      s.ServiceName = '' AND e.dest != '' AND e.dest != ${service}, ${dep}, ${quoteString(KIND_NONE)}) AS kind,
+    if(kind = ${edge}, s.ServiceName, if(kind = ${dep}, e.dest, '')) AS target, count() AS n
+  FROM (SELECT * FROM probeExits WHERE ${own}) AS e LEFT ANY JOIN probeServers AS s
+    ON e.TraceId = s.TraceId AND e.SpanId = s.ParentSpanId
+  GROUP BY SpanName, kind, target
+), down AS (
+  SELECT SpanName, kind, target, depType, subtype, n / sum(n) OVER (PARTITION BY SpanName) AS w
+  FROM downCalls
+), upCalls AS (
+  SELECT m.SpanName AS SpanName, if(e.ServiceName != '', ${edge}, ${quoteString(KIND_NONE)}) AS kind,
+    e.ServiceName AS target, count() AS n
+  FROM (SELECT * FROM probeServers WHERE ${own}) AS m LEFT ANY JOIN
+    (SELECT * FROM probeExits WHERE ServiceName != ${service}) AS e ON m.TraceId = e.TraceId AND m.ParentSpanId = e.SpanId
+  GROUP BY SpanName, kind, target
+), up AS (
+  SELECT SpanName, kind, target, '' AS depType, '' AS subtype, n / sum(n) OVER (PARTITION BY SpanName) AS w
+  FROM upCalls
+), ${volume('downVolume', clientKinds, conditions)},
+${volume('upVolume', serverKinds, '')}
+SELECT multiIf(r.kind = '', ${quoteString(KIND_UNSEEN)}, r.kind) AS kind,
+  if(kind IN (${kindsOf(KIND_EDGE, KIND_DEP)}), ${service}, '') AS source,
+  if(kind IN (${kindsOf(KIND_EDGE, KIND_DEP)}), r.target, '') AS target, any(r.depType) AS depType, any(r.subtype) AS subtype,
+  ${probeCombine()}
+FROM downVolume AS v LEFT JOIN down AS r ON v.SpanName = r.SpanName
+GROUP BY kind, source, target
+UNION ALL
+SELECT multiIf(r.kind = '', ${quoteString(KIND_UNSEEN)}, r.kind) AS kind,
+  if(kind = ${edge}, r.target, '') AS source, if(kind = ${edge}, ${service}, '') AS target, '' AS depType, '' AS subtype,
+  ${probeCombine()}
+FROM upVolume AS v LEFT JOIN up AS r ON v.SpanName = r.SpanName
+GROUP BY kind, source, target
+UNION ALL
+SELECT ${quoteString(KIND_NODE)} AS kind, '' AS source, ${service} AS target, '' AS depType, '' AS subtype,
+  sum(vCalls) AS calls, sum(vFailed) AS failed, sum(vDur) / calls / ${NS_PER_MS} AS avgMs,
+  [${[1, 2, 3].map((i) => `sum(vQ[${i}] * vCalls) / calls`).join(', ')}] AS q
+FROM upVolume
+SETTINGS max_execution_time = ${MAP_MAX_EXECUTION_SECONDS}, join_algorithm = 'auto'`;
+}
+
+function neighboursExactSql(input: NeighboursInput): string {
+  const table = tableOf(input);
+  const n = sampleOf(input);
+  const service = quoteString(input.service);
+  const own = `ServiceName = ${service}`;
+  const failed = (col: string) => `countIf(${col} = ${quoteString(RAW_STATUS_ERROR)}) * ${n}`;
+  const clientKinds = `SpanKind IN (${kindsOf(RAW_KIND.client, RAW_KIND.producer)})`;
+  const serverKinds = `SpanKind IN (${kindsOf(RAW_KIND.server, RAW_KIND.consumer)})`;
+  return `WITH mine AS (
+  SELECT TraceId, ParentSpanId, StatusCode, Duration
+  FROM ${table}
+  WHERE ${own} AND ${serverKinds}
+    AND Timestamp >= $__fromTime AND Timestamp <= $__toTime${sampleWhere(n)
+      .map((c) => ` AND ${c}`)
+      .join('')}
+), callers AS (
+  SELECT TraceId, SpanId, ServiceName
+  FROM ${table}
+  WHERE ${clientKinds} AND ServiceName != ${service}
+    AND Timestamp >= $__fromTime AND Timestamp <= $__toTime
+    AND TraceId IN (SELECT TraceId FROM mine)
+    ${input.conditions.map((c) => `AND ${c}`).join('\n    ')}
+), exits AS (
+  SELECT TraceId, SpanId, StatusCode, Duration, ${DESTINATION} AS dest,
+    ${DESTINATION_TYPE} AS depType, ${DESTINATION_SUBTYPE} AS subtype
+  FROM ${table}
+  WHERE ${own} AND ${clientKinds}
+    AND ${IN_RANGE}${sampleWhere(n)
+      .map((c) => ` AND ${c}`)
+      .join('')}
+    ${input.conditions.map((c) => `AND ${c}`).join('\n    ')}
+), answers AS (
+  SELECT TraceId, ParentSpanId, ServiceName, StatusCode, Duration
+  FROM ${table}
+  WHERE ${serverKinds}
+    AND Timestamp >= $__fromTime AND Timestamp <= $__toTime + INTERVAL ${CHILD_MARGIN_SECONDS} SECOND
+    AND TraceId IN (SELECT TraceId FROM exits)
+)
+SELECT if(grouping(c.ServiceName) = 1, ${quoteString(KIND_NODE)}, ${quoteString(KIND_EDGE)}) AS kind,
+  c.ServiceName AS source, ${service} AS target, '' AS depType, '' AS subtype,
+  count() * ${n} AS calls, ${failed('m.StatusCode')} AS failed,
+  avg(m.Duration) / ${NS_PER_MS} AS avgMs, quantiles(${QUANTILES})(m.Duration) AS q
+FROM mine AS m LEFT ANY JOIN callers AS c ON m.TraceId = c.TraceId AND m.ParentSpanId = c.SpanId
+GROUP BY GROUPING SETS ((c.ServiceName), ())
+UNION ALL
+SELECT multiIf(a.ServiceName != '' AND a.ServiceName != ${service}, ${quoteString(KIND_EDGE)}, ${quoteString(KIND_DEP)}) AS kind,
+  ${service} AS source, if(kind = ${quoteString(KIND_EDGE)}, a.ServiceName, e.dest) AS target,
+  any(e.depType) AS depType, any(e.subtype) AS subtype,
+  count() * ${n} AS calls,
+  countIf(if(kind = ${quoteString(KIND_EDGE)}, a.StatusCode, e.StatusCode) = ${quoteString(RAW_STATUS_ERROR)}) * ${n} AS failed,
+  avg(if(kind = ${quoteString(KIND_EDGE)}, a.Duration, e.Duration)) / ${NS_PER_MS} AS avgMs,
+  quantiles(${QUANTILES})(if(kind = ${quoteString(KIND_EDGE)}, a.Duration, e.Duration)) AS q
+FROM exits AS e LEFT ANY JOIN answers AS a ON e.TraceId = a.TraceId AND e.SpanId = a.ParentSpanId
+WHERE (a.ServiceName != '' AND a.ServiceName != ${service}) OR (a.ServiceName = '' AND e.dest != '' AND e.dest != ${service})
+GROUP BY kind, target
+SETTINGS max_execution_time = ${MAP_MAX_EXECUTION_SECONDS}, join_algorithm = 'auto'`;
+}
+
 /** Ranges up to this long run the exact join query; longer ones learn destinations from short probe windows. */
 export const EXACT_MAX_SECONDS = 3 * 3600;
 
-/** True when the range is long enough for the probe query (approximate; the sampling choice does not apply). */
+/** True when the range is long enough for the probe query (approximate). */
 export function isProbeRange(rangeSeconds: number | undefined): boolean {
   return rangeSeconds !== undefined && rangeSeconds > EXACT_MAX_SECONDS;
 }
@@ -120,53 +286,81 @@ export function sampleEveryOf(percent: number): number {
   return Math.max(1, Math.round(100 / (valid ? percent : DEFAULT_SAMPLE_PERCENT)));
 }
 
+/**
+ * Browser (RUM) services are those with SDK language `webjs` in DC-MAP-03; the map leaves their calls
+ * out. A SQL `NOT IN (SELECT DISTINCT ...)` on every query cost 1.5-3 s at 24 h.
+ */
+export function withoutRum<T extends { source: string }>(
+  edges: T[],
+  languages: Record<string, string> | undefined
+): T[] {
+  return languages ? edges.filter((e) => languages[e.source] !== RUM_LANGUAGE) : edges;
+}
+
 function rawEdgesSql(input: ServiceMapEdgesInput): string {
-  const table = `${quoteIdentifier(input.database)}.${quoteIdentifier(input.tracesTable)}`;
-  const n = Math.max(1, Math.floor(input.sampleEvery));
-  const kinds = (...k: string[]) => k.map(quoteString).join(', ');
-  const sample = n > 1 ? [`cityHash64(TraceId) % ${n} = 0`] : [];
-  const serverWhere = [
-    `Timestamp >= $__fromTime AND Timestamp <= $__toTime + INTERVAL ${CHILD_MARGIN_SECONDS} SECOND`,
-    `SpanKind IN (${kinds(RAW_KIND.server, RAW_KIND.consumer)})`,
-    ...sample,
-  ];
-  const clientWhere = [
-    'Timestamp >= $__fromTime AND Timestamp <= $__toTime',
-    `SpanKind IN (${kinds(RAW_KIND.client, RAW_KIND.producer)})`,
-    `ServiceName NOT IN (${rumServicesSql(table)})`,
-    ...sample,
-    ...input.conditions,
-  ];
+  const table = tableOf(input);
+  const n = sampleOf(input);
   const failed = (col: string) => `countIf(${col} = ${quoteString(RAW_STATUS_ERROR)}) * ${n}`;
+  // LEFT ANY JOIN: browser spans repeat span ids, and a plain join would count one server span once per
+  // duplicate (frontend-proxy 30,930 calls became HyperDX's 40,490). Every in-range SERVER / CONSUMER span
+  // counts in its node row, whatever its parent: a service's own
+  // client span as parent is a self-edge, hidden by mapStats, not a call to drop from the node stats.
   return `WITH servers AS (
   SELECT TraceId, ParentSpanId, ServiceName, StatusCode, Duration, Timestamp <= $__toTime AS inRange
   FROM ${table}
-  WHERE ${serverWhere.join('\n    AND ')}
+  WHERE ${exactServerWhere(n).join('\n    AND ')}
 ), exits AS (
   SELECT TraceId, SpanId, ServiceName
   FROM ${table}
-  WHERE ${clientWhere.join('\n    AND ')}
-), clients AS (
-  SELECT TraceId, SpanId, ServiceName, StatusCode, Duration, ${DESTINATION} AS dest,
-    ${DESTINATION_TYPE} AS depType, ${DESTINATION_SUBTYPE} AS subtype
-  FROM ${table}
-  WHERE ${clientWhere.join('\n    AND ')}
+  WHERE ${exactClientWhere(input, n).join('\n    AND ')}
 )
 SELECT if(grouping(c.ServiceName) = 1, ${quoteString(KIND_NODE)}, ${quoteString(KIND_EDGE)}) AS kind,
   c.ServiceName AS source, s.ServiceName AS target, '' AS depType, '' AS subtype,
   count() * ${n} AS calls, ${failed('s.StatusCode')} AS failed,
   avg(s.Duration) / ${NS_PER_MS} AS avgMs, quantiles(${QUANTILES})(s.Duration) AS q
-FROM servers AS s LEFT JOIN exits AS c ON s.TraceId = c.TraceId AND s.ParentSpanId = c.SpanId
-WHERE s.inRange AND (c.ServiceName = '' OR c.ServiceName != s.ServiceName)
+FROM servers AS s LEFT ANY JOIN exits AS c ON s.TraceId = c.TraceId AND s.ParentSpanId = c.SpanId
+WHERE s.inRange
 GROUP BY GROUPING SETS ((s.ServiceName, c.ServiceName), (s.ServiceName))
-UNION ALL
+SETTINGS max_execution_time = ${MAP_MAX_EXECUTION_SECONDS}, join_algorithm = 'auto'`;
+}
+
+function rawDependenciesSql(input: ServiceMapEdgesInput): string {
+  const table = tableOf(input);
+  const n = sampleOf(input);
+  return `WITH servers AS (
+  SELECT TraceId, ParentSpanId
+  FROM ${table}
+  WHERE ${exactServerWhere(n).join('\n    AND ')}
+), clients AS (
+  SELECT TraceId, SpanId, ServiceName, StatusCode, Duration, ${DESTINATION} AS dest,
+    ${DESTINATION_TYPE} AS depType, ${DESTINATION_SUBTYPE} AS subtype
+  FROM ${table}
+  WHERE ${exactClientWhere(input, n).join('\n    AND ')}
+)
 SELECT ${quoteString(KIND_DEP)} AS kind, c.ServiceName AS source, c.dest AS target, any(c.depType) AS depType, any(c.subtype) AS subtype,
-  count() * ${n} AS calls, ${failed('c.StatusCode')} AS failed,
+  count() * ${n} AS calls, countIf(c.StatusCode = ${quoteString(RAW_STATUS_ERROR)}) * ${n} AS failed,
   avg(c.Duration) / ${NS_PER_MS} AS avgMs, quantiles(${QUANTILES})(c.Duration) AS q
 FROM clients AS c LEFT ANTI JOIN servers AS s ON c.TraceId = s.TraceId AND c.SpanId = s.ParentSpanId
 WHERE c.dest != '' AND c.dest != c.ServiceName
 GROUP BY c.ServiceName, c.dest
 SETTINGS max_execution_time = ${MAP_MAX_EXECUTION_SECONDS}, join_algorithm = 'auto'`;
+}
+
+function exactServerWhere(n: number): string[] {
+  return [
+    `Timestamp >= $__fromTime AND Timestamp <= $__toTime + INTERVAL ${CHILD_MARGIN_SECONDS} SECOND`,
+    `SpanKind IN (${kindsOf(RAW_KIND.server, RAW_KIND.consumer)})`,
+    ...sampleWhere(n),
+  ];
+}
+
+function exactClientWhere(input: ServiceMapEdgesInput, n: number): string[] {
+  return [
+    IN_RANGE,
+    `SpanKind IN (${kindsOf(RAW_KIND.client, RAW_KIND.producer)})`,
+    ...sampleWhere(n),
+    ...input.conditions,
+  ];
 }
 
 /**
@@ -175,69 +369,121 @@ SETTINGS max_execution_time = ${MAP_MAX_EXECUTION_SECONDS}, join_algorithm = 'au
  *  1. routes: the exact join logic on a few short windows only, giving each caller (ServiceName,
  *     SpanName) its targets (instrumented callee, or dependency) and each target's share of the calls;
  *  2. volume: calls / errors / latency of client spans per (ServiceName, SpanName) over the whole range,
- *     no join and no attribute read (the table's ordering-key prefix), plus the nodes' own stats;
+ *     sampled by trace (x N), no join and no attribute read, plus the nodes' own stats;
  *  3. combine: edge calls = volume x share. Latency is the exit span's (client side), quantiles are a
  *     call-weighted mean of the span names' quantiles. Span names the probe never saw are counted
  *     (`unseen`) and left out of the edges.
+ * The edges query keeps only "which instrumented service answered" in its routes (no attribute read);
+ * the dependencies query names the other destinations. Both use the same shares.
  * Later (production): a materialized view of exit spans with the destination precomputed replaces the probe.
  */
 function probeEdgesSql(input: ServiceMapEdgesInput): string {
-  const table = `${quoteIdentifier(input.database)}.${quoteIdentifier(input.tracesTable)}`;
-  const kinds = (...k: string[]) => k.map(quoteString).join(', ');
-  const inRange = 'Timestamp >= $__fromTime AND Timestamp <= $__toTime';
-  const windows = probeWindows(input.rangeSeconds ?? 0, input.probeWindows, input.probeMinutes);
-  const exitIn = windows.map(([a, b]) => probeWindowWhere(a, b, 0)).join(' OR ');
-  const serverIn = windows.map(([a, b]) => probeWindowWhere(a, b, CHILD_MARGIN_SECONDS)).join(' OR ');
-  const failed = (col: string) => `countIf(${col} = ${quoteString(RAW_STATUS_ERROR)})`;
-  return `WITH probeServers AS (
-  SELECT TraceId, ParentSpanId, ServiceName
-  FROM ${table}
-  WHERE (${serverIn})
-    AND SpanKind IN (${kinds(RAW_KIND.server, RAW_KIND.consumer)})
-), probeExits AS (
-  SELECT TraceId, SpanId, ServiceName, SpanName, ${DESTINATION} AS dest,
-    ${DESTINATION_TYPE} AS depType, ${DESTINATION_SUBTYPE} AS subtype
-  FROM ${table}
-  WHERE (${exitIn})
-    AND SpanKind IN (${kinds(RAW_KIND.client, RAW_KIND.producer)})
-), probeCalls AS (
-  SELECT e.ServiceName AS ServiceName, e.SpanName AS SpanName,
-    multiIf(s.ServiceName != '' AND s.ServiceName != e.ServiceName, ${quoteString(KIND_EDGE)},
-      s.ServiceName = '' AND e.dest != '' AND e.dest != e.ServiceName, ${quoteString(KIND_DEP)}, ${quoteString(KIND_NONE)}) AS kind,
-    if(kind = ${quoteString(KIND_EDGE)}, s.ServiceName, if(kind = ${quoteString(KIND_DEP)}, e.dest, '')) AS target,
-    any(e.depType) AS depType, any(e.subtype) AS subtype, count() AS n
-  FROM probeExits AS e LEFT JOIN probeServers AS s ON e.TraceId = s.TraceId AND e.SpanId = s.ParentSpanId
-  GROUP BY ServiceName, SpanName, kind, target
-), routes AS (
-  SELECT ServiceName, SpanName, kind, target, depType, subtype, n / sum(n) OVER (PARTITION BY ServiceName, SpanName) AS w
-  FROM probeCalls
-), volume AS (
-  SELECT ServiceName, SpanName, count() AS vCalls, ${failed('StatusCode')} AS vFailed, sum(Duration) AS vDur,
-    quantiles(${QUANTILES})(Duration) AS vQ
-  FROM ${table}
-  WHERE ${inRange}
-    AND SpanKind IN (${kinds(RAW_KIND.client, RAW_KIND.producer)})
-    AND ServiceName NOT IN (${rumServicesSql(table)})
-    ${input.conditions.map((c) => `AND ${c}`).join('\n    ')}
-  GROUP BY ServiceName, SpanName
-)
+  const n = sampleOf(input);
+  const nodeWhere = [IN_RANGE, `SpanKind IN (${kindsOf(RAW_KIND.server, RAW_KIND.consumer)})`, ...sampleWhere(n)];
+  return `WITH ${probeRoutesCte(input, false)},
+${probeVolumeCte(input, n)}
 SELECT multiIf(r.kind = '', ${quoteString(KIND_UNSEEN)}, r.kind) AS kind,
-  if(kind IN (${kinds(KIND_EDGE, KIND_DEP)}), v.ServiceName, '') AS source,
-  if(kind IN (${kinds(KIND_EDGE, KIND_DEP)}), r.target, '') AS target, any(r.depType) AS depType, any(r.subtype) AS subtype,
-  sum(v.vCalls * if(r.kind = '', 1, r.w)) AS calls, sum(v.vFailed * if(r.kind = '', 1, r.w)) AS failed,
-  sum(v.vDur * if(r.kind = '', 1, r.w)) / calls / ${NS_PER_MS} AS avgMs,
-  [${[1, 2, 3].map((i) => `sum(v.vQ[${i}] * v.vCalls * if(r.kind = '', 1, r.w)) / calls`).join(', ')}] AS q
+  if(kind = ${quoteString(KIND_EDGE)}, v.ServiceName, '') AS source,
+  if(kind = ${quoteString(KIND_EDGE)}, r.target, '') AS target, '' AS depType, '' AS subtype,
+  ${probeCombine()}
 FROM volume AS v LEFT JOIN routes AS r ON v.ServiceName = r.ServiceName AND v.SpanName = r.SpanName
 GROUP BY kind, source, target
 UNION ALL
 SELECT ${quoteString(KIND_NODE)} AS kind, '' AS source, ServiceName AS target, '' AS depType, '' AS subtype,
-  count() AS calls, ${failed('StatusCode')} AS failed,
+  count() * ${n} AS calls, countIf(StatusCode = ${quoteString(RAW_STATUS_ERROR)}) * ${n} AS failed,
   avg(Duration) / ${NS_PER_MS} AS avgMs, quantiles(${QUANTILES})(Duration) AS q
-FROM ${table}
-WHERE ${inRange}
-  AND SpanKind IN (${kinds(RAW_KIND.server, RAW_KIND.consumer)})
+FROM ${tableOf(input)}
+WHERE ${nodeWhere.join('\n  AND ')}
 GROUP BY ServiceName
 SETTINGS max_execution_time = ${MAP_MAX_EXECUTION_SECONDS}, join_algorithm = 'auto'`;
+}
+
+function probeDependenciesSql(input: ServiceMapEdgesInput): string {
+  const n = sampleOf(input);
+  return `WITH ${probeRoutesCte(input, true)},
+${probeVolumeCte(input, n)}
+SELECT ${quoteString(KIND_DEP)} AS kind, v.ServiceName AS source, r.target AS target,
+  any(r.depType) AS depType, any(r.subtype) AS subtype,
+  ${probeCombine()}
+FROM volume AS v INNER JOIN routes AS r ON v.ServiceName = r.ServiceName AND v.SpanName = r.SpanName
+WHERE r.kind = ${quoteString(KIND_DEP)}
+GROUP BY source, target
+SETTINGS max_execution_time = ${MAP_MAX_EXECUTION_SECONDS}, join_algorithm = 'auto'`;
+}
+
+/** CTEs `probeServers`, `probeExits`, `probeCalls`, `routes` (a caller span name's targets and their share `w`). */
+function probeRoutesCte(input: ServiceMapEdgesInput, withDestination: boolean): string {
+  const table = tableOf(input);
+  const { exitIn, serverIn } = probeWindowClauses(input);
+  const dest = withDestination
+    ? `, ${DESTINATION} AS dest, ${DESTINATION_TYPE} AS depType, ${DESTINATION_SUBTYPE} AS subtype`
+    : `, '' AS dest, '' AS depType, '' AS subtype`;
+  const depCase = withDestination
+    ? `s.ServiceName = '' AND e.dest != '' AND e.dest != e.ServiceName, ${quoteString(KIND_DEP)}`
+    : `0, ${quoteString(KIND_DEP)}`;
+  return `probeServers AS (
+  SELECT TraceId, ParentSpanId, ServiceName
+  FROM ${table}
+  WHERE (${serverIn})
+    AND SpanKind IN (${kindsOf(RAW_KIND.server, RAW_KIND.consumer)})
+), probeExits AS (
+  SELECT TraceId, SpanId, ServiceName, SpanName${dest}
+  FROM ${table}
+  WHERE (${exitIn})
+    AND SpanKind IN (${kindsOf(RAW_KIND.client, RAW_KIND.producer)})
+), probeCalls AS (
+  SELECT e.ServiceName AS ServiceName, e.SpanName AS SpanName,
+    multiIf(s.ServiceName != '' AND s.ServiceName != e.ServiceName, ${quoteString(KIND_EDGE)},
+      ${depCase}, ${quoteString(KIND_NONE)}) AS kind,
+    if(kind = ${quoteString(KIND_EDGE)}, s.ServiceName, if(kind = ${quoteString(KIND_DEP)}, e.dest, '')) AS target,
+    any(e.depType) AS depType, any(e.subtype) AS subtype, count() AS n
+  FROM probeExits AS e LEFT ANY JOIN probeServers AS s ON e.TraceId = s.TraceId AND e.SpanId = s.ParentSpanId
+  GROUP BY ServiceName, SpanName, kind, target
+), routes AS (
+  SELECT ServiceName, SpanName, kind, target, depType, subtype, n / sum(n) OVER (PARTITION BY ServiceName, SpanName) AS w
+  FROM probeCalls
+)`;
+}
+
+/** CTE `volume`: the exit spans of the whole range per caller span name, sampled by trace and scaled back. */
+function probeVolumeCte(input: ServiceMapEdgesInput, n: number): string {
+  const conditions = [
+    IN_RANGE,
+    `SpanKind IN (${kindsOf(RAW_KIND.client, RAW_KIND.producer)})`,
+    ...sampleWhere(n),
+    ...input.conditions,
+  ];
+  return `volume AS (
+  SELECT ServiceName, SpanName, count() * ${n} AS vCalls, countIf(StatusCode = ${quoteString(RAW_STATUS_ERROR)}) * ${n} AS vFailed,
+    sum(Duration) * ${n} AS vDur, quantiles(${QUANTILES})(Duration) AS vQ
+  FROM ${tableOf(input)}
+  WHERE ${conditions.join('\n    AND ')}
+  GROUP BY ServiceName, SpanName
+)`;
+}
+
+/** calls, failed, avgMs, q of the combine step: volume x route share (an unseen span name counts whole). */
+function probeCombine(): string {
+  const w = `if(r.kind = '', 1, r.w)`;
+  return `sum(v.vCalls * ${w}) AS calls, sum(v.vFailed * ${w}) AS failed,
+  sum(v.vDur * ${w}) / calls / ${NS_PER_MS} AS avgMs,
+  [${[1, 2, 3].map((i) => `sum(v.vQ[${i}] * v.vCalls * ${w}) / calls`).join(', ')}] AS q`;
+}
+
+function tableOf(input: ServiceMapInput): string {
+  return `${quoteIdentifier(input.database)}.${quoteIdentifier(input.tracesTable)}`;
+}
+
+function sampleOf(input: ServiceMapEdgesInput): number {
+  return Math.max(1, Math.floor(input.sampleEvery));
+}
+
+function sampleWhere(n: number): string[] {
+  return n > 1 ? [`cityHash64(TraceId) % ${n} = 0`] : [];
+}
+
+function kindsOf(...k: string[]): string {
+  return k.map(quoteString).join(', ');
 }
 
 /** [start, end] offsets in seconds from the range start of `count` equal windows, first at the start, last at the end. */
@@ -253,6 +499,15 @@ export function probeWindows(
     const start = n === 1 ? 0 : Math.round((free * i) / (n - 1));
     return [start, start + length];
   });
+}
+
+/** The probe windows as WHERE alternatives for exit spans and for server spans (which get the child margin). */
+function probeWindowClauses(input: ServiceMapEdgesInput): { exitIn: string; serverIn: string } {
+  const windows = probeWindows(input.rangeSeconds ?? 0, input.probeWindows, input.probeMinutes);
+  return {
+    exitIn: windows.map(([a, b]) => probeWindowWhere(a, b, 0)).join(' OR '),
+    serverIn: windows.map(([a, b]) => probeWindowWhere(a, b, CHILD_MARGIN_SECONDS)).join(' OR '),
+  };
 }
 
 function probeWindowWhere(start: number, end: number, marginSeconds: number): string {
@@ -372,16 +627,21 @@ export interface ConsumerStat {
   latencyMs: number | null;
 }
 
-export function messagingConsumersQuery(input: ServiceMapInput): ContractQuery<ConsumerStat[]> {
-  const table = `${quoteIdentifier(input.database)}.${quoteIdentifier(input.tracesTable)}`;
+/** Sampled by trace like the map (`sampleEvery`, counts scaled back): unsampled it read 15 M consumer spans at 24 h. */
+export function messagingConsumersQuery(
+  input: ServiceMapInput & { sampleEvery?: number }
+): ContractQuery<ConsumerStat[]> {
+  const table = tableOf(input);
+  const n = Math.max(1, Math.floor(input.sampleEvery ?? 1));
   const where = [
-    'Timestamp >= $__fromTime AND Timestamp <= $__toTime',
+    IN_RANGE,
     `SpanKind = ${quoteString(RAW_KIND.consumer)}`,
     `${attr('messaging.system')} != ''`,
+    ...sampleWhere(n),
     ...input.conditions,
   ];
   const sql = `SELECT ServiceName AS service, ${attr('messaging.system')} AS system, ${attr('messaging.destination.name')} AS topic,
-  toInt64(count()) AS calls, toInt64(countIf(StatusCode = ${quoteString(RAW_STATUS_ERROR)})) AS failed, sum(Duration) / 1e6 AS sumMs
+  toInt64(count() * ${n}) AS calls, toInt64(countIf(StatusCode = ${quoteString(RAW_STATUS_ERROR)}) * ${n}) AS failed, sum(Duration) * ${n} / 1e6 AS sumMs
 FROM ${table}
 WHERE ${where.join('\n  AND ')}
 GROUP BY service, system, topic`;

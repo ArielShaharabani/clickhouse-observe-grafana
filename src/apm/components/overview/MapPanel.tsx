@@ -8,7 +8,13 @@ import React, { useMemo } from 'react';
 import { useStyles2 } from '@grafana/ui';
 import { Link, useLocation } from 'react-router-dom';
 import { useApm } from '../../ApmContext';
-import { DEFAULT_SAMPLE_PERCENT, sampleEveryOf, serviceMapEdgesQuery } from '../../contracts/serviceMap';
+import {
+  DEFAULT_SAMPLE_PERCENT,
+  sampleEveryOf,
+  serviceLanguagesQuery,
+  serviceMapNeighboursQuery,
+  withoutRum,
+} from '../../contracts/serviceMap';
 import { useContract } from '../../contracts/useContract';
 import { formatDuration, formatRate, formatThroughput } from '../../format';
 import { rangeSecondsOf } from '../../sql/buckets';
@@ -28,7 +34,8 @@ export function MapPanel({ service }: { service: string }) {
   const { config, database, conditions, search, refreshNonce } = useApm();
   const { timeRange } = search;
   const edges = useContract(
-    serviceMapEdgesQuery({
+    serviceMapNeighboursQuery({
+      service,
       database,
       tracesTable: config.logsTable,
       conditions,
@@ -39,13 +46,21 @@ export function MapPanel({ service }: { service: string }) {
     timeRange,
     refreshNonce
   );
+  // Browser (RUM) callers are left out, as on the map page: their SDK language comes from a small side query.
+  const languages = useContract(
+    serviceLanguagesQuery({ database, tracesTable: config.logsTable }),
+    config.datasourceUid,
+    timeRange,
+    refreshNonce
+  );
   const neighbours = useMemo(() => {
     if (!edges.data) {
       return undefined;
     }
-    const graph = buildServiceGraph(edges.data.edges, { nodes: edges.data.nodes, focus: service, hops: HOPS });
+    const callers = withoutRum(edges.data.edges, languages.data);
+    const graph = buildServiceGraph(callers, { nodes: edges.data.nodes, focus: service, hops: HOPS });
     return mapNeighbours(graph, service);
-  }, [edges.data, service]);
+  }, [edges.data, languages.data, service]);
   const minutes = rangeSecondsOf(timeRange) / SECONDS_PER_MINUTE;
   const none = neighbours && neighbours.upstream.length + neighbours.downstream.length === 0;
   const empty = !neighbours ? (edges.loading ? LOADING_TEXT : undefined) : none ? 'No connections found' : undefined;

@@ -7,7 +7,10 @@ import {
   probeWindows,
   sampleEveryOf,
   serviceLanguagesQuery,
+  serviceMapDependenciesQuery,
   serviceMapEdgesQuery,
+  serviceMapNeighboursQuery,
+  withoutRum,
 } from '../contracts/serviceMap';
 import { buildServiceGraph, focusGraph } from '../serviceMap/graph';
 import { callStats } from '../serviceMap/flow/popover/stats';
@@ -19,9 +22,9 @@ describe('service map query (DC-MAP-01, HyperDX style)', () => {
     const q = serviceMapEdgesQuery(input);
     expect(q.source).toBe('raw');
     expect(q.sql).toContain('cityHash64(TraceId) % 10 = 0');
-    expect(q.sql).toContain('LEFT JOIN exits AS c ON s.TraceId = c.TraceId AND s.ParentSpanId = c.SpanId');
+    expect(q.sql).toContain('LEFT ANY JOIN exits AS c ON s.TraceId = c.TraceId AND s.ParentSpanId = c.SpanId');
     expect(q.sql).toContain('GROUPING SETS ((s.ServiceName, c.ServiceName), (s.ServiceName))');
-    expect(q.sql).toContain('LEFT ANTI JOIN servers');
+    expect(q.sql).not.toContain('LEFT ANTI JOIN');
     expect(q.sql).toContain('count() * 10 AS calls');
     expect(q.sql).toContain('quantiles(0.5, 0.95, 0.99)');
     expect(q.sql).toContain('max_execution_time = 60');
@@ -32,7 +35,9 @@ describe('service map query (DC-MAP-01, HyperDX style)', () => {
     const q = serviceMapEdgesQuery({ ...input, sampleEvery: 1, conditions: ["ServiceName = 'frontend'"] });
     expect(q.sql).not.toContain('cityHash64');
     expect(q.sql).toContain("ServiceName = 'frontend'");
-    expect(q.sql).toContain("'webjs'");
+    // Browser services are left out client-side (DC-MAP-03 languages), not by a sub-select.
+    expect(q.sql).not.toContain("'webjs'");
+    expect(q.sql).not.toContain('NOT IN');
   });
 
   it('turns a percentage into one trace in N', () => {
@@ -106,14 +111,21 @@ describe('probe mode for long ranges (DC-MAP-01)', () => {
     expect(isProbeRange(undefined)).toBe(false);
   });
 
-  it('switches to the probe query above the threshold: no sampling, joins only on the windows', () => {
+  it('switches to the probe query above the threshold: sampled volume, joins only on the windows', () => {
     const sql = serviceMapEdgesQuery({ ...input, rangeSeconds: 24 * HOUR }).sql;
     expect(sql).toContain('probeCalls');
-    expect(sql).not.toContain('cityHash64');
+    // The volume and node scans honour the sampling choice and scale back; the probe windows do not sample.
+    const volume = sql.slice(sql.indexOf('volume AS ('), sql.indexOf('SELECT multiIf(r.kind'));
+    expect(volume).toContain('cityHash64(TraceId) % 10 = 0');
+    expect(volume).toContain('count() * 10 AS vCalls');
+    expect(sql.slice(sql.indexOf('UNION ALL'))).toContain('cityHash64(TraceId) % 10 = 0');
+    expect(sql.slice(sql.indexOf('UNION ALL'))).toContain('count() * 10 AS calls');
+    expect(sql.slice(0, sql.indexOf('volume AS ('))).not.toContain('cityHash64');
+    expect(serviceMapEdgesQuery({ ...input, sampleEvery: 1, rangeSeconds: 24 * HOUR }).sql).not.toContain('cityHash64');
+    expect(sql).not.toContain('NOT IN');
     expect(sql).not.toContain('LEFT ANTI JOIN servers');
     expect(sql).toContain('max_execution_time = 60');
     // The attribute reads (destination) are on the probe exits only, not on the volume CTE.
-    const volume = sql.slice(sql.indexOf('volume AS ('), sql.indexOf('SELECT r.kind'));
     expect(volume).not.toContain('SpanAttributes');
     expect(volume).toContain('GROUP BY ServiceName, SpanName');
   });
@@ -124,7 +136,7 @@ describe('probe mode for long ranges (DC-MAP-01)', () => {
       rangeSeconds: 24 * HOUR,
       conditions: ["ServiceName = 'frontend'"],
     }).sql;
-    const volume = sql.slice(sql.indexOf('volume AS ('), sql.indexOf('SELECT r.kind'));
+    const volume = sql.slice(sql.indexOf('volume AS ('), sql.indexOf('SELECT multiIf(r.kind'));
     expect(volume).toContain("AND ServiceName = 'frontend'");
     expect(sql.slice(0, sql.indexOf('volume AS ('))).not.toContain("ServiceName = 'frontend'");
   });
@@ -316,5 +328,85 @@ describe('map v2 data: subtype, language, two-way, groups, consumers', () => {
       consumers,
     });
     expect(raw.edges.find((e) => e.target === 'acct')?.calls).toBe(100);
+  });
+});
+
+describe('map split into edges + nodes and dependencies, node stats (DC-MAP-01 / DC-MAP-05)', () => {
+  const HOUR = 3600;
+
+  it('node rows count every server span: no filter on the caller drops a service-own parent', () => {
+    // Regression: `WHERE c.ServiceName = '' OR c.ServiceName != s.ServiceName` also removed server spans
+    // whose parent is the same service's client span from the node stats (GROUPING SETS node rows).
+    const sql = serviceMapEdgesQuery(input).sql;
+    expect(sql).toContain('WHERE s.inRange\nGROUP BY GROUPING SETS');
+    expect(sql).not.toContain('c.ServiceName !=');
+    // The self edge is still hidden: from the edges, not from the node row.
+    const data = mapStats([
+      { kind: 'edge', source: 'proxy', target: 'proxy', calls: 9000, failed: 0, avgMs: 1 },
+      { kind: 'node', source: '', target: 'proxy', calls: 40490, failed: 490, avgMs: 7 },
+    ]);
+    expect(data.edges).toEqual([]);
+    expect(data.nodes.map((n) => [n.service, n.calls])).toEqual([['proxy', 40490]]);
+  });
+
+  it('joins with ANY so a repeated client span id (browser spans) cannot count a server span twice', () => {
+    expect(serviceMapEdgesQuery(input).sql).toContain('LEFT ANY JOIN exits');
+    expect(serviceMapEdgesQuery({ ...input, rangeSeconds: 24 * HOUR }).sql).toContain('LEFT ANY JOIN probeServers');
+  });
+
+  it('keeps destinations out of the edges query and puts them in the dependencies query', () => {
+    for (const rangeSeconds of [HOUR, 24 * HOUR]) {
+      const edges = serviceMapEdgesQuery({ ...input, rangeSeconds });
+      const deps = serviceMapDependenciesQuery({ ...input, rangeSeconds });
+      expect(edges.id).toBe('DC-MAP-01');
+      expect(deps.id).toBe('DC-MAP-05');
+      expect(edges.sql).not.toContain('db.system');
+      expect(deps.sql).toContain('db.system');
+      expect(deps.sql).not.toContain('GROUPING SETS');
+    }
+    expect(serviceMapDependenciesQuery(input).sql).toContain('LEFT ANTI JOIN servers');
+  });
+
+  it('maps dependency rows to edges only', () => {
+    const edges = serviceMapDependenciesQuery(input).map([
+      { kind: 'dep', source: 'cart', target: 'redis', depType: 'db', subtype: 'redis', calls: 50, failed: 1, avgMs: 2 },
+    ]);
+    expect(edges).toHaveLength(1);
+    expect(edges[0]).toMatchObject({ source: 'cart', target: 'redis', dependency: true, depType: 'db' });
+  });
+
+  it('leaves browser (webjs) callers out client-side', () => {
+    const edges = [{ source: 'frontend-web' }, { source: 'frontend' }];
+    expect(withoutRum(edges, { 'frontend-web': 'webjs', frontend: 'nodejs' })).toEqual([{ source: 'frontend' }]);
+    expect(withoutRum(edges, undefined)).toEqual(edges);
+  });
+
+  it('samples the messaging consumers like the map and scales the counts back', () => {
+    const sql = messagingConsumersQuery({ ...input, sampleEvery: 10 }).sql;
+    expect(sql).toContain('cityHash64(TraceId) % 10 = 0');
+    expect(sql).toContain('count() * 10');
+    expect(messagingConsumersQuery({ ...input, sampleEvery: 1 }).sql).not.toContain('cityHash64');
+  });
+});
+
+describe('service-scoped map slice (DC-MAP-06)', () => {
+  const HOUR = 3600;
+  const scoped = { ...input, service: 'checkout' };
+
+  it('filters on the service name and bounds the other side of the joins by its traces', () => {
+    const sql = serviceMapNeighboursQuery({ ...scoped, rangeSeconds: HOUR }).sql;
+    expect(sql).toContain("ServiceName = 'checkout'");
+    expect(sql).toContain('TraceId IN (SELECT TraceId FROM mine)');
+    expect(sql).toContain('TraceId IN (SELECT TraceId FROM exits)');
+    expect(sql).toContain('GROUPING SETS ((c.ServiceName), ())');
+  });
+
+  it('uses the probe windows above the exact threshold, reading only the service volume in full', () => {
+    const sql = serviceMapNeighboursQuery({ ...scoped, rangeSeconds: 24 * HOUR }).sql;
+    expect(sql).toContain('downVolume AS (');
+    expect(sql).toContain('upVolume AS (');
+    expect(sql).not.toContain('TraceId IN (SELECT');
+    const volumes = sql.slice(sql.indexOf('downVolume AS ('), sql.indexOf('SELECT multiIf(r.kind'));
+    expect(volumes.match(/ServiceName = 'checkout'/g)).toHaveLength(2);
   });
 });
