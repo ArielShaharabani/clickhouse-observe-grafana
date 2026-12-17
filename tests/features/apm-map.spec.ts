@@ -87,3 +87,21 @@ test('sampling control sets the URL and popovers mark approximate values', async
   await page.locator('.react-flow__node').first().click();
   await expect(page.getByRole('dialog', { name: /Details for/ })).toContainText('Approximate');
 });
+
+test('filter panel: hiding databases removes a postgresql node and Reset brings it back', async ({ page }) => {
+  await page.goto(MAP);
+  await expect(page.locator('.react-flow__node').first()).toBeVisible();
+  const postgres = page.locator('.react-flow__node').filter({ hasText: /postgresql/i });
+  const count = page.getByTestId('apm-map-filter-count');
+  await expect(postgres.first()).toBeVisible();
+  const before = await count.innerText();
+  await page.getByRole('button', { name: 'Filters' }).click();
+  await page.getByLabel('Databases').uncheck();
+  await expect(page).toHaveURL(/mkinds=/);
+  await expect(postgres).toHaveCount(0);
+  await expect(count).not.toHaveText(before);
+  await page.getByRole('button', { name: 'Reset filters' }).click();
+  await expect(page).not.toHaveURL(/mkinds=/);
+  await expect(postgres.first()).toBeVisible();
+  await expect(count).toHaveText(before);
+});

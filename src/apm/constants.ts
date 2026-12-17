@@ -117,6 +117,13 @@ export const APM_URL = {
   mapSample: 'msample',
   /** Service map: 'true' = only services with firing alerts (absent = all). */
   mapAlertsOnly: 'malerts',
+  /** Service map filters: kinds shown (service,database,messaging,external), health shown (healthy,warning,critical), selected services (comma list), name text. Absent = no restriction. */
+  mapKinds: 'mkinds',
+  mapHealth: 'mhealth',
+  mapServices: 'msvc',
+  mapText: 'mtext',
+  /** Service map: most nodes drawn (absent = 50, `all` = no cap). */
+  mapMaxVisible: 'mmax',
   /** Logs tab: events (default, absent) | patterns (APM-LOGS-02). */
   logMode: 'mode',
   /** Traces list: sort column (Kibana's sortField) and direction (asc | desc); absent = impact desc. */

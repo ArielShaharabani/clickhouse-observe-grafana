@@ -7,7 +7,7 @@
 import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { css } from '@emotion/css';
 import { GrafanaTheme2 } from '@grafana/data';
-import { Alert, Icon, Tooltip, useStyles2, useTheme2 } from '@grafana/ui';
+import { Alert, Button, Icon, Tooltip, useStyles2, useTheme2 } from '@grafana/ui';
 import {
   Background,
   ControlButton,
@@ -20,7 +20,7 @@ import {
 } from '@xyflow/react';
 import '@xyflow/react/dist/style.css';
 import { useApm } from '../ApmContext';
-import { onlyAlerting } from '../alerts/serviceAlerts';
+import { APM_URL } from '../constants';
 import { useFiringAlerts } from '../alerts/useFiringAlerts';
 import {
   isProbeRange,
@@ -35,6 +35,7 @@ import { useContract } from '../contracts/useContract';
 import { rangeSecondsOf } from '../sql/buckets';
 import { buildFlow, findMatches, stepMatch } from '../serviceMap/flow/build';
 import { FindBox } from '../serviceMap/flow/controls/FindBox';
+import { FilterPanel } from '../serviceMap/flow/controls/FilterPanel';
 import { Legend } from '../serviceMap/flow/controls/Legend';
 import { MAX_DRAWN_NODES, SizeGate } from '../serviceMap/flow/controls/SizeGate';
 import { DependencyNode } from '../serviceMap/flow/nodes/DependencyNode';
@@ -45,6 +46,16 @@ import { EdgePopover } from '../serviceMap/flow/popover/EdgePopover';
 import { NodePopover } from '../serviceMap/flow/popover/NodePopover';
 import { MAP_EDGE_TYPE, MAP_NODE_TYPE, MapDirection, MapFlowNode } from '../serviceMap/flow/model';
 import { healthColor, healthOf } from '../serviceMap/flow/style';
+import {
+  applyMapFilters,
+  filtersFromUrl,
+  filtersKey,
+  filtersToUrl,
+  MapFilters,
+  MORE_DEPENDENCIES_ID,
+  nodeSetChangedALot,
+  MAX_VISIBLE_ALL,
+} from '../serviceMap/filters';
 import { buildServiceGraph, ServiceGraph } from '../serviceMap/graph';
 import { alertsUrl, edgeDiscoverUrl, nodeUrls, UrlContext } from '../serviceMap/urls';
 
@@ -87,8 +98,6 @@ export interface ServiceMapGraphProps {
   direction?: MapDirection;
   /** Keep one trace in this many (1 = all); see contracts/serviceMap.ts. */
   sampleEvery?: number;
-  /** Draw only the services that have firing alerts. */
-  alertsOnly?: boolean;
   /** Reports the whole graph (the page's focus select lists its services). */
   onGraph?: (graph: ServiceGraph) => void;
 }
@@ -101,7 +110,6 @@ export function ServiceMapGraph({
   hops = DEFAULT_HOPS,
   direction = 'LR',
   sampleEvery = 1,
-  alertsOnly = false,
   onGraph,
 }: ServiceMapGraphProps) {
   const styles = useStyles2(getStyles);
@@ -141,7 +149,32 @@ export function ServiceMapGraph({
   const full = useMemo(() => buildServiceGraph(allEdges, extras), [allEdges, extras]);
   const alertCounts = useFiringAlerts(refreshNonce, search.environment);
   const scoped = useMemo(() => buildServiceGraph(allEdges, { ...extras, focus, hops }), [allEdges, extras, focus, hops]);
-  const graph = useMemo(() => (alertsOnly ? onlyAlerting(scoped, alertCounts) : scoped), [scoped, alertsOnly, alertCounts]);
+  const urlFilters = filtersFromUrl((key) => search.get(key));
+  const filterText = filtersKey(urlFilters);
+  const filters = useMemo(() => urlFilters, [filterText]); // eslint-disable-line react-hooks/exhaustive-deps -- keyed by its text
+  const [revealedFor, setRevealedFor] = useState<string | undefined>();
+  const revealKey = [focus ?? '', hops, filterText].join('|');
+  const filtered = useMemo(
+    () => applyMapFilters(scoped, filters, { alertCounts, showHiddenDependencies: revealedFor === revealKey }),
+    [scoped, filters, alertCounts, revealedFor, revealKey]
+  );
+  const graph = filtered.graph;
+  const serviceNames = useMemo(
+    () => full.nodes.filter((n) => n.kind === 'service').map((n) => n.name).sort((a, b) => a.localeCompare(b)),
+    [full]
+  );
+  const setFilters = (next: MapFilters) => search.setApm(filtersToUrl(next));
+  const resetFilters = () => search.setApm(filtersToUrl({ kinds: [], health: [], alertsOnly: false, services: [], text: '', maxVisible: filters.maxVisible }));
+  const panel = (
+    <FilterPanel
+      filters={filters}
+      onChange={setFilters}
+      onReset={resetFilters}
+      serviceNames={serviceNames}
+      shown={filtered.shown}
+      total={filtered.total}
+    />
+  );
   const [forcedFor, setForcedFor] = useState<string | undefined>();
   const forced = forcedFor === (focus ?? '');
 
@@ -162,18 +195,25 @@ export function ServiceMapGraph({
     );
   }
   if (edges.data && graph.nodes.length === 0) {
+    const filteredOut = scoped.nodes.length > 0;
     return (
-      <div className={styles.empty} data-testid="apm-map-empty">
-        {alertsOnly && scoped.nodes.length > 0
-          ? 'No services with active alerts in this map.'
-          : focus && full.nodes.length > 0
-          ? `No service named "${focus}" in this map.`
-          : 'No services available. We can’t find any services to map within the selected time range, search and environment.'}
+      <div data-testid="apm-map">
+        {filteredOut && panel}
+        <div className={styles.empty} data-testid="apm-map-empty">
+          {filters.alertsOnly && filteredOut
+            ? 'No services with active alerts in this map.'
+            : filteredOut
+            ? 'No nodes match the filters.'
+            : focus && full.nodes.length > 0
+            ? `No service named "${focus}" in this map.`
+            : 'No services available. We can’t find any services to map within the selected time range, search and environment.'}
+        </div>
       </div>
     );
   }
   return (
     <div className={edges.loading ? styles.stale : styles.root} data-testid="apm-map">
+      {edges.data && panel}
       <div className={styles.caption}>
         {graph.nodes.length} services and dependencies, {graph.edges.length} connections
         <Tooltip content={sourceNote(sampleEvery, probe, edges.data?.probe)}>
@@ -182,6 +222,20 @@ export function ServiceMapGraph({
         {dependencies.loading && <span data-testid="apm-map-deps-loading">Loading dependencies...</span>}
         {dependencies.error && <span title={dependencies.error}>Dependencies unavailable</span>}
       </div>
+      {filtered.cut > 0 && filters.maxVisible !== null && (
+        <div className={styles.caption} data-testid="apm-map-cap-note">
+          Showing the {filters.maxVisible} most-called nodes; {filtered.cut} more {filtered.cut === 1 ? 'is' : 'are'}{' '}
+          hidden.
+          <Button
+            size="sm"
+            variant="secondary"
+            fill="text"
+            onClick={() => search.setApm({ [APM_URL.mapMaxVisible]: MAX_VISIBLE_ALL })}
+          >
+            Show all
+          </Button>
+        </div>
+      )}
       {graph.nodes.length > MAX_DRAWN_NODES && !forced ? (
         <SizeGate count={graph.nodes.length} onShow={() => setForcedFor(focus ?? '')} />
       ) : (
@@ -191,7 +245,9 @@ export function ServiceMapGraph({
               graph={graph}
               focus={focus}
               direction={direction}
-              scope={[focus ?? '', hops, direction, alertsOnly].join('|')}
+              scope={[focus ?? '', hops, direction].join('|')}
+              filterKey={filterText}
+              onExpandHidden={() => setRevealedFor(revealKey)}
               sampleEvery={sampleEvery}
               approximate={probe}
               rangeSeconds={rangeSeconds}
@@ -209,8 +265,12 @@ interface CanvasProps {
   graph: ServiceGraph;
   focus?: string;
   direction: MapDirection;
-  /** What the user chose to look at (focus, hops, direction, alerts only): a change refits and drops dragged positions. */
+  /** What the user chose to look at (focus, hops, direction): a change refits and drops dragged positions. */
   scope: string;
+  /** The filters in force: a change re-lays-out but keeps dragged positions, and refits only on a big change. */
+  filterKey: string;
+  /** The "N more dependencies" group was clicked. */
+  onExpandHidden: () => void;
   sampleEvery: number;
   approximate: boolean;
   rangeSeconds: number;
@@ -223,6 +283,8 @@ function Canvas({
   focus,
   direction,
   scope,
+  filterKey,
+  onExpandHidden,
   sampleEvery,
   approximate,
   rangeSeconds,
@@ -302,6 +364,8 @@ function Canvas({
   // True once the user has panned or zoomed the view: new data (the dependencies, a refresh) then keeps it.
   const userMovedView = useRef(false);
   const fittedScope = useRef<string | undefined>();
+  const fittedFilter = useRef<string | undefined>();
+  const drawnIds = useRef<ReadonlySet<string> | undefined>();
   const resetLayout = () => {
     setMoved({ scope, pos: {} });
     userMovedView.current = false;
@@ -309,16 +373,27 @@ function Canvas({
   };
 
   // Fit the whole map when the drawing changes, unless only its data changed and the user has moved the view.
+  // A filter change re-lays-out the nodes that stay (dragged ones keep their position: `moved` is keyed by
+  // the scope, which filters are not part of) but refits only when the node set changed a lot, i.e. more
+  // than half of the larger set is new or gone: small filter steps must not make the map jump under the cursor.
   useEffect(() => {
     const sameScope = fittedScope.current === scope;
     fittedScope.current = scope;
+    const filtersChanged = fittedFilter.current !== filterKey;
+    fittedFilter.current = filterKey;
+    const previousIds = drawnIds.current;
+    const ids = new Set(base.nodes.map((n) => n.id));
+    drawnIds.current = ids;
+    if (sameScope && filtersChanged && previousIds && !nodeSetChangedALot(previousIds, ids)) {
+      return undefined;
+    }
     if (sameScope && userMovedView.current) {
       return undefined;
     }
     userMovedView.current = false;
     const t = setTimeout(() => flow.fitView(FIT_OPTIONS), 0);
     return () => clearTimeout(t);
-  }, [base.nodes, flow, scope]);
+  }, [base.nodes, flow, scope, filterKey]);
 
   useFindShortcut(findInput);
 
@@ -412,7 +487,9 @@ function Canvas({
         fitView
         fitViewOptions={FIT_OPTIONS}
         proOptions={{ hideAttribution: true }}
-        onNodeClick={(ev, n) => openAt('node', n.id, ev.clientX, ev.clientY)}
+        onNodeClick={(ev, n) =>
+          n.id === MORE_DEPENDENCIES_ID ? onExpandHidden() : openAt('node', n.id, ev.clientX, ev.clientY)
+        }
         onEdgeClick={(ev, e) => openAt('edge', e.id, ev.clientX, ev.clientY)}
         onPaneClick={() => setPopover(undefined)}
       >
