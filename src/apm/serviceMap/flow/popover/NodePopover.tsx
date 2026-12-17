@@ -7,7 +7,16 @@ import { metricConditions } from '../../../contracts/metrics';
 import { useContract } from '../../../contracts/useContract';
 import { NodePopoverProps } from '../model';
 import { popoverStyles } from './Popover.styles';
-import { approximateNote, callStats, nodeAriaLabel, nodeNotes, nodeSubtitle, POPOVER_LABEL, resourceStats, StatLine } from './stats';
+import {
+  approximateNote,
+  callStats,
+  nodeAriaLabel,
+  nodeNotes,
+  nodeSubtitle,
+  POPOVER_LABEL,
+  resourceStats,
+  StatLine,
+} from './stats';
 
 export function NodePopover({ node, scale, links, alerts, onClose }: NodePopoverProps) {
   const styles = useStyles2(popoverStyles);
@@ -39,7 +48,10 @@ export function NodePopover({ node, scale, links, alerts, onClose }: NodePopover
         </>
       ) : (
         <StatList
-          stats={[...callStats(node.calls, node.failed, node.latencyMs, scale, node.quantiles), ...resourceStats(resources)]}
+          stats={[
+            ...callStats(node.calls, node.failed, node.latencyMs, scale, node.quantiles),
+            ...resourceStats(resources),
+          ]}
         />
       )}
       {!!alerts?.count && (

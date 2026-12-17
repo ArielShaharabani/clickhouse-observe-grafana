@@ -35,7 +35,8 @@ function resourcesSql(scope: MetricsScope): string {
   const sum = `${db}.${quoteIdentifier(METRICS_SUM_TABLE)}`;
   const gauge = `${db}.${quoteIdentifier(METRICS_GAUGE_TABLE)}`;
   const names = (xs: string[]) => xs.map((x) => `'${x}'`).join(', ');
-  const rank = (xs: string[]) => `multiIf(${xs.map((x, i) => `MetricName = '${x}', ${i + 1}`).join(', ')}, ${xs.length + 1})`;
+  const rank = (xs: string[]) =>
+    `multiIf(${xs.map((x, i) => `MetricName = '${x}', ${i + 1}`).join(', ')}, ${xs.length + 1})`;
   // Best metric first: the first one the service reports wins.
   return `SELECT '${KIND_CPU}' AS kind, src, value FROM (
   SELECT MetricName AS src, ${rank(CPU_METRICS)} AS rnk,
