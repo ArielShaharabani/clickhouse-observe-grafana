@@ -73,6 +73,8 @@ interface Props {
   cursorSync?: CursorSync;
   /** Line / area series (by name) drawn dashed, e.g. a comparison period. */
   dashedSeries?: string[];
+  /** Opt-in: the tooltip of the last bucket, when it is still incomplete, ends with this warning (APM-OVR-04). */
+  partialLastNote?: string;
 }
 
 export interface CursorSync {
@@ -262,6 +264,7 @@ export function XyChart({
   onSeriesColor,
   cursorSync,
   dashedSeries,
+  partialLastNote,
 }: Props) {
   const styles = useStyles2(getStyles);
   const { timeZone } = useTimeZoneSettings(); // axis, tooltip and annotation times follow the chosen zone
@@ -828,6 +831,7 @@ export function XyChart({
       .filter((r) => r.v !== null);
     const shown = rows.slice(0, MAX_TOOLTIP_ROWS);
     const flip = h.px > W / 2;
+    const lastIsPartial = partial.some((p) => p.xi === h.xi && p.xi === result.xs.length - 1 && tEnd > (timeRange?.to ?? tEnd));
     return (
       <div
         role="tooltip"
@@ -855,6 +859,11 @@ export function XyChart({
         ))}
         {rows.length > shown.length && (
           <div className={styles.tooltipMore}>+{formatNumber(rows.length - shown.length)} more</div>
+        )}
+        {partialLastNote && lastIsPartial && (
+          <div className={styles.tooltipMore} data-testid="lens-tooltip-partial">
+            {partialLastNote}
+          </div>
         )}
       </div>
     );
