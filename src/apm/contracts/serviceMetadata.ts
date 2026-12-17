@@ -129,7 +129,7 @@ export function metadataBadges(meta: ServiceMetadata): MetadataBadge[] {
         listRow('Availability zone', meta.cloudZone),
       ],
     },
-    { kind: 'instances', label: `${meta.instance.count} instances`, rows: [countRow('Instances', meta.instance)] },
+    { kind: 'instances', label: `${meta.instance.count} ${meta.instance.count === 1 ? 'instance' : 'instances'}`, rows: [countRow('Instances', meta.instance)] },
   ];
   return badges.map((b) => ({ ...b, rows: b.rows.filter((r) => r.value !== '') })).filter((b) => b.rows.length > 0);
 }

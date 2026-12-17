@@ -223,7 +223,8 @@ export function DependenciesPanel({ service, comparisonSeconds = 0 }: { service:
 const getStyles = (theme: GrafanaTheme2) => ({
   grid: css`
     display: grid;
-    grid-template-columns: minmax(0, 1fr) repeat(3, 64px) 44px;
+    /* The impact column fits its "Impact" header and sort arrow (44 px let it run into "Failed"). */
+    grid-template-columns: minmax(0, 1fr) repeat(3, 64px) 60px;
     align-items: center;
     gap: ${theme.spacing(1)};
   `,
