@@ -19,6 +19,7 @@ import { AlertsMenu } from '../alerts/AlertsMenu';
 import { ServiceHeaderAlertBadge } from '../alerts/ServiceAlertBadge';
 import { ServiceMetadataBadges } from '../components/ServiceMetadataBadges';
 import { ServiceAlertsTab } from '../alerts/ServiceAlertsTab';
+import { ServiceDashboardsTab } from './ServiceDashboardsTab';
 import { InfrastructureTab } from './InfrastructureTab';
 import { MetricsTab } from './MetricsTab';
 import { ErrorGroupPage } from './ErrorGroupPage';
@@ -39,6 +40,7 @@ const SERVICE_TABS = [
   { id: 'infrastructure', label: 'Infrastructure' },
   { id: 'logs', label: 'Logs' },
   { id: 'alerts', label: 'Alerts' },
+  { id: 'dashboards', label: 'Dashboards' },
 ] as const;
 
 /** Comparison offsets (Kibana's "Day before" / "Week before"); the exporter keeps 72 h. */
@@ -155,6 +157,7 @@ export function ServicePage() {
         <Route path="infrastructure" element={<InfrastructureTab service={service} />} />
         <Route path="logs" element={<ServiceLogsTab service={service} />} />
         <Route path="alerts" element={<ServiceAlertsTab service={service} />} />
+        <Route path="dashboards" element={<ServiceDashboardsTab service={service} />} />
         <Route path="*" element={<Navigate to={{ pathname: prefixRoute(`${base}/overview`), search: location.search }} replace />} />
       </Routes>
     </div>
