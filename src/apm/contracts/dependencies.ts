@@ -6,8 +6,10 @@
  * The inventory lists backends only: a destination with any child span is an instrumented service
  * and is dropped (Kibana's rule). The service tab keeps services, named by the callee.
  */
-import { quoteString } from '../../sql/queryBuilder';
-import { destinationIn, exitSpansSql } from '../sql/dependency';
+import { quoteIdentifier, quoteString } from '../../sql/queryBuilder';
+import { RAW_KIND, RAW_STATUS_ERROR } from '../constants';
+import { destinationIn, ExitSpanInput, exitSpansSql, rumServicesSql } from '../sql/dependency';
+import { isProbeRange, probeWindowsSql } from './probe';
 import { toMillis } from './rows';
 import { ContractQuery, Row } from './useContract';
 
@@ -58,15 +60,16 @@ export const MAX_DEPENDENCIES = 1500;
 /** DC-DEP-02: every backend the services call, with impact over the returned set. */
 export function dependencyInventoryQuery(input: DependencyInput): ContractQuery<DependencyRow[]> {
   const exit = exitSpansSql({ ...input, withCallee: true });
-  return {
-    id: 'DC-DEP-02',
-    source: 'raw',
-    sql: `SELECT ${GROUP_COLUMNS}
+  const exact = `SELECT ${GROUP_COLUMNS}
 FROM (${exit})
 GROUP BY dep
 HAVING countIf(callee != '') = 0
 ORDER BY sumUs DESC
-LIMIT ${MAX_DEPENDENCIES}`,
+LIMIT ${MAX_DEPENDENCIES}`;
+  return {
+    id: 'DC-DEP-02',
+    source: 'raw',
+    sql: isProbeRange(input.rangeSeconds) ? probeInventorySql(input) : exact,
     map: (rows) => withImpact(rows.map((r) => toRow(r, input.rangeSeconds))),
   };
 }
@@ -107,6 +110,8 @@ export interface SeriesInput {
   };
   /** Only these series (by the `by` value), e.g. the table's current page. */
   keys?: string[];
+  /** Range length: above EXACT_MAX_SECONDS (contracts/probe.ts) the series is approximate (probe). Not with `aliases`. */
+  rangeSeconds?: number;
 }
 
 /**
@@ -115,6 +120,9 @@ export interface SeriesInput {
  */
 export function dependencySeriesQuery(input: SeriesInput): ContractQuery<Map<string, SeriesPoint[]>> {
   const { scope } = input;
+  if (isProbeRange(input.rangeSeconds) && !scope.aliases) {
+    return { id: 'DC-DEP-03', source: 'raw', sql: probeSeriesSql({ ...input, rangeSeconds: input.rangeSeconds as number }), map: groupSeries };
+  }
   const extra = [
     ...(scope.service ? [`ServiceName = ${quoteString(scope.service)}`] : []),
     ...(scope.destinations ? [scope.aliases ? destinationIn(scope.destinations) : `dep IN (${quoteList(scope.destinations)})`] : []),
@@ -243,4 +251,108 @@ function groupSeries(rows: Row[]): Map<string, SeriesPoint[]> {
 
 function quoteList(values: string[]): string {
   return values.map(quoteString).join(', ') || "''";
+}
+
+/** Probe mode finds browser services in this many minutes at each end of the range (the exact path uses 30). */
+const PROBE_RUM_MINUTES = 5;
+/** Probe mode classifies callees from the last this-many minutes (the exact path uses 30). */
+const PROBE_CLASSIFY_MINUTES = 5;
+const RUM_SERVICES = 'rumServices';
+const NOT_RUM = `NOT has(${RUM_SERVICES}, ServiceName)`;
+
+/** Everything the probe queries read: the exit spans' ordering-key columns only (see contracts/probe.ts). */
+interface ProbeInput {
+  database: string;
+  tracesTable: string;
+  conditions: string[];
+  rangeSeconds: number;
+  /** Conditions on ServiceName / SpanName, applied to the probe windows and to the whole range. */
+  keyed?: string[];
+}
+
+/** DC-DEP-02 on long ranges: destinations and callees from the probe windows, volumes from the whole range. */
+function probeInventorySql(input: ProbeInput): string {
+  return `WITH ${rumServicesCte(input)}, ${probeRoutesCte(input)}, ${probeVolumeCte(input)}
+SELECT r.dep AS dep, any(r.dtype) AS dtype, any(r.dsub) AS dsub,
+    toInt64(round(sum(v.vCalls * r.w))) AS calls, toInt64(round(sum(v.vFailed * r.w))) AS failures,
+    sum(v.vUs * r.w) AS sumUs, anyIf(r.callee, r.callee != '') AS calleeName
+FROM volume AS v INNER JOIN routes AS r ON v.service = r.service AND v.spanName = r.spanName
+WHERE r.dep != ''
+GROUP BY dep
+HAVING countIf(r.callee != '') = 0
+ORDER BY sumUs DESC
+LIMIT ${MAX_DEPENDENCIES}`;
+}
+
+/** DC-DEP-03 on long ranges: the volume buckets of each (service, span name), split over its destinations by share. */
+function probeSeriesSql(input: SeriesInput & { rangeSeconds: number }): string {
+  const { scope } = input;
+  const keyed = [
+    ...(scope.service ? [`ServiceName = ${quoteString(scope.service)}`] : []),
+    ...(scope.spanName ? [`SpanName = ${quoteString(scope.spanName)}`] : []),
+  ];
+  const probe = { ...input, keyed };
+  const key = { dependency: 'r.dep', service: 'v.service', span: 'v.spanName' }[input.by];
+  const where = [
+    "r.dep != ''",
+    ...(scope.destinations ? [`r.dep IN (${quoteList(scope.destinations)})`] : []),
+    ...(input.keys ? [`${key} IN (${quoteList(input.keys)})`] : []),
+  ];
+  return `WITH ${rumServicesCte(probe)}, ${probeRoutesCte(probe)}, ${probeVolumeCte(probe, input.bucketSeconds)}
+SELECT ${key} AS k, v.bucket AS bucket,
+    toInt64(round(sum(v.vCalls * r.w))) AS calls, toInt64(round(sum(v.vFailed * r.w))) AS failures, sum(v.vUs * r.w) AS sumUs
+FROM volume AS v INNER JOIN routes AS r ON v.service = r.service AND v.spanName = r.spanName
+WHERE ${where.join(' AND ')}
+GROUP BY k, bucket
+ORDER BY bucket`;
+}
+
+/** `routes`: per (service, span name) the destinations seen in the probe windows with their share `w` of its calls. */
+function probeRoutesCte(input: ProbeInput): string {
+  const exit = exitSpansSql({
+    database: input.database,
+    tracesTable: input.tracesTable,
+    conditions: input.conditions,
+    extra: input.keyed,
+    withCallee: true,
+    anyDestination: true,
+    windowSql: probeWindowsSql(input.rangeSeconds),
+    notRum: NOT_RUM,
+    classifyMinutes: PROBE_CLASSIFY_MINUTES,
+    columns: ['SpanName AS spanName'],
+  } satisfies ExitSpanInput);
+  return `routes AS (
+  SELECT service, spanName, dep, dtype, dsub, callee, n, n / sum(n) OVER (PARTITION BY service, spanName) AS w
+  FROM (
+    SELECT service, spanName, dep, any(dtype) AS dtype, any(dsub) AS dsub, anyIf(callee, callee != '') AS callee, count() AS n
+    FROM (${exit})
+    GROUP BY service, spanName, dep
+  )
+)`;
+}
+
+/** `volume`: exit-kind spans of the whole range per (service, span name[, bucket]), no attribute read. */
+function probeVolumeCte(input: ProbeInput, bucketSeconds?: number): string {
+  const table = `${quoteIdentifier(input.database)}.${quoteIdentifier(input.tracesTable)}`;
+  const bucket = bucketSeconds ? `toStartOfInterval(Timestamp, INTERVAL ${Math.round(bucketSeconds)} SECOND) AS bucket` : '0 AS bucket';
+  const where = [
+    'Timestamp >= $__fromTime AND Timestamp <= $__toTime',
+    `SpanKind IN (${quoteString(RAW_KIND.client)}, ${quoteString(RAW_KIND.producer)})`,
+    NOT_RUM,
+    ...input.conditions,
+    ...(input.keyed ?? []),
+  ];
+  return `volume AS (
+  SELECT ServiceName AS service, SpanName AS spanName, ${bucket}, count() AS vCalls,
+    countIf(StatusCode = ${quoteString(RAW_STATUS_ERROR)}) AS vFailed, sum(Duration) / 1000 AS vUs
+  FROM ${table}
+  WHERE ${where.join('\n    AND ')}
+  GROUP BY service, spanName, bucket
+)`;
+}
+
+/** Browser services, looked up once per query (a scalar), over short slices of the range ends. */
+function rumServicesCte(input: ProbeInput): string {
+  const table = `${quoteIdentifier(input.database)}.${quoteIdentifier(input.tracesTable)}`;
+  return `(SELECT groupArray(ServiceName) FROM (${rumServicesSql(table, PROBE_RUM_MINUTES)})) AS ${RUM_SERVICES}`;
 }

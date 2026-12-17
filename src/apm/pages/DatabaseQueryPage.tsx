@@ -24,6 +24,7 @@ import {
   dbQueryTransactionsQuery,
   summarise,
 } from '../contracts/databases';
+import { APPROXIMATE_NOTE, isProbeRange } from '../contracts/probe';
 import { SeriesPoint } from '../contracts/dependencies';
 import { useContract } from '../contracts/useContract';
 import { databasesLink, dbQueryDiscoverUrl, dbTraceLink } from '../databasesLinks';
@@ -43,7 +44,7 @@ export function DatabaseQueryPage({ hash, system }: { hash: string; system: stri
   const { config, view, database, conditions, search, refreshNonce, setLoading } = useApm();
   const { timeRange } = search;
   const rangeSeconds = rangeSecondsOf(timeRange);
-  const base = { database, tracesTable: config.logsTable, conditions };
+  const base = { database, tracesTable: config.logsTable, conditions, rangeSeconds };
   const run = { uid: config.datasourceUid, timeRange, refreshNonce };
 
   const resolved = useContract(dbQueryStatementsQuery({ ...base, system, hash }), run.uid, timeRange, refreshNonce);
@@ -127,7 +128,12 @@ export function DatabaseQueryPage({ hash, system }: { hash: string; system: stri
         <div className={styles.hint}>{variantsHint(resolved.data.statements.length)}</div>
       )}
       {summary && <Stats summary={summary} />}
-      <Charts points={series.data ?? []} bucket={bucket} loading={series.loading} />
+      <Charts
+        points={series.data ?? []}
+        bucket={bucket}
+        loading={series.loading}
+        approximate={isProbeRange(rangeSeconds)}
+      />
       <h3 className={styles.section}>Services running this query</h3>
       <ServicesTable rows={services.data} error={services.error} />
       <h3 className={styles.section}>
@@ -170,7 +176,17 @@ function Stats({ summary }: { summary: ReturnType<typeof summarise> }) {
   );
 }
 
-function Charts({ points, bucket, loading }: { points: SeriesPoint[]; bucket: number; loading: boolean }) {
+function Charts({
+  points,
+  bucket,
+  loading,
+  approximate,
+}: {
+  points: SeriesPoint[];
+  bucket: number;
+  loading: boolean;
+  approximate: boolean;
+}) {
   const styles = useStyles2(getStyles);
   const theme = useTheme2();
   const { search } = useApm();
@@ -199,7 +215,7 @@ function Charts({ points, bucket, loading }: { points: SeriesPoint[]; bucket: nu
         bucketMs={bucket * 1000}
         onBrush={onBrush}
         loading={loading}
-        note={SOURCE_NOTE}
+        note={approximate ? SOURCE_NOTE + APPROXIMATE_NOTE : SOURCE_NOTE}
       />
     );
   };

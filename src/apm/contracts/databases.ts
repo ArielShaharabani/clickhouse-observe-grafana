@@ -9,7 +9,7 @@
  * (DC-DB-02) and every other panel filters spans by `stmt IN (...)`, never by normalising spans.
  */
 import { quoteIdentifier, quoteString } from '../../sql/queryBuilder';
-import { RAW_STATUS_ERROR } from '../constants';
+import { RAW_KIND, RAW_STATUS_ERROR } from '../constants';
 import {
   commandNorm,
   COMMAND_SYSTEMS,
@@ -30,10 +30,13 @@ import {
   ROOT_LOOKBEHIND_MINUTES,
 } from '../sql/dbStatement';
 import { SeriesPoint } from './dependencies';
+import { isProbeRange, probeWindowsSql } from './probe';
 import { toMillis } from './rows';
 import { ContractQuery, Row } from './useContract';
 
 export type DbBase = Pick<DbSpanInput, 'database' | 'tracesTable' | 'conditions'>;
+/** Plus the range length: above EXACT_MAX_SECONDS (contracts/probe.ts) the detail panels are approximate (probe). */
+export type DbRange = DbBase & { rangeSeconds?: number };
 
 export interface DbQueryRow {
   system: string;
@@ -64,7 +67,9 @@ export function dbQueriesQuery(input: DbBase & { rangeSeconds: number }): Contra
   return {
     id: 'DC-DB-01',
     source: 'raw',
-    sql: `SELECT ${DB_SYSTEM}, ${DB_NAMESPACE}, ${queryHash('norm')} AS hash, any(norm) AS normText,
+    sql: isProbeRange(input.rangeSeconds)
+      ? dbQueriesProbeSql(input)
+      : `SELECT ${DB_SYSTEM}, ${DB_NAMESPACE}, ${queryHash('norm')} AS hash, any(norm) AS normText,
     if(${DB_SYSTEM} IN (${commands}), any(norm), substring(argMax(${DB_STATEMENT}, n), 1, ${LIST_STATEMENT_CHARS})) AS statement,
     sum(n) AS calls, sum(bad) AS failed, sum(t) AS sumUs, quantileMerge(0.95)(q) AS p95Ns,
     groupUniqArray(5)(svc) AS services
@@ -84,6 +89,61 @@ LIMIT ${MAX_DB_QUERIES}`,
   };
 }
 
+/**
+ * DC-DB-01 on long ranges (contracts/probe.ts): the exact list normalises every statement of the range
+ * (24 h: 22 s, 13.7 M rows). Here the (database, namespace, normalised statement) of each client
+ * `(service, span name)` and their shares come from the probe windows; calls, failures, time and p95
+ * are counted over the whole range on ordering-key columns and split by share. The p95 is the
+ * call-weighted mean of the span names' p95.
+ */
+function dbQueriesProbeSql(input: DbBase & { rangeSeconds: number }): string {
+  const table = `${quoteIdentifier(input.database)}.${quoteIdentifier(input.tracesTable)}`;
+  const probeSpans = dbSpansSql({
+    ...input,
+    columns: ['SpanName'],
+    windowSql: probeWindowsSql(input.rangeSeconds),
+    anyDatabase: true,
+  });
+  const norm = normalisedStatement(DB_STATEMENT, DB_SYSTEM);
+  const commands = COMMAND_SYSTEMS.map(quoteString).join(', ');
+  const where = [
+    'Timestamp >= $__fromTime AND Timestamp <= $__toTime',
+    `SpanKind = ${quoteString(RAW_KIND.client)}`,
+    ...input.conditions,
+  ];
+  return `WITH routes AS (
+  SELECT svc, spanName, ${DB_SYSTEM}, ${DB_NAMESPACE}, hash, normText, statement, cnt / sum(cnt) OVER (PARTITION BY svc, spanName) AS w
+  FROM (
+    SELECT svc, spanName, ${DB_SYSTEM}, ${DB_NAMESPACE}, ${queryHash('norm')} AS hash, any(norm) AS normText,
+      if(${DB_SYSTEM} IN (${commands}), any(norm), substring(argMax(${DB_STATEMENT}, n), 1, ${LIST_STATEMENT_CHARS})) AS statement, sum(n) AS cnt
+    FROM (
+      SELECT svc, spanName, ${DB_SYSTEM}, ${DB_NAMESPACE}, ${DB_STATEMENT}, n, ${norm} AS norm
+      FROM (
+        SELECT svc, SpanName AS spanName, ${DB_SYSTEM}, ${DB_NAMESPACE}, ${DB_STATEMENT}, count() AS n
+        FROM (${probeSpans})
+        GROUP BY svc, spanName, ${DB_SYSTEM}, ${DB_NAMESPACE}, ${DB_STATEMENT}
+      )
+    )
+    GROUP BY svc, spanName, ${DB_SYSTEM}, ${DB_NAMESPACE}, cityHash64(norm)
+  )
+), volume AS (
+  SELECT ServiceName AS svc, SpanName AS spanName, count() AS vCalls, countIf(${DB_FAILED}) AS vBad,
+    sum(Duration) / 1000 AS vUs, quantile(0.95)(Duration) AS vP95
+  FROM ${table}
+  WHERE ${where.join('\n    AND ')}
+  GROUP BY svc, spanName
+)
+SELECT r.${DB_SYSTEM} AS ${DB_SYSTEM}, r.${DB_NAMESPACE} AS ${DB_NAMESPACE}, r.hash AS hash, any(r.normText) AS normText,
+    argMax(r.statement, v.vCalls * r.w) AS statement,
+    sum(v.vCalls * r.w) AS calls, sum(v.vBad * r.w) AS failed, sum(v.vUs * r.w) AS sumUs,
+    sum(v.vP95 * v.vCalls * r.w) / calls AS p95Ns, groupUniqArray(5)(v.svc) AS services
+FROM volume AS v INNER JOIN routes AS r ON v.svc = r.svc AND v.spanName = r.spanName
+WHERE r.${DB_SYSTEM} != ''
+GROUP BY r.${DB_SYSTEM}, r.${DB_NAMESPACE}, r.hash
+ORDER BY sumUs DESC
+LIMIT ${MAX_DB_QUERIES}`;
+}
+
 export interface DbQueryStatements {
   /** Distinct raw statements of the query, most frequent first. */
   statements: string[];
@@ -96,10 +156,15 @@ export interface DbQueryStatements {
 
 /** DC-DB-02: the raw statements behind one query id (what every other panel filters by). */
 export function dbQueryStatementsQuery(
-  input: DbBase & { system: string; hash: string }
+  input: DbRange & { system: string; hash: string }
 ): ContractQuery<DbQueryStatements> {
   assertHash(input.hash);
-  const spans = dbSpansSql({ ...input, columns: ['SpanName'], extra: [`${DB_SYSTEM} = ${quoteString(input.system)}`] });
+  const spans = dbSpansSql({
+    ...input,
+    columns: ['SpanName'],
+    extra: [`${DB_SYSTEM} = ${quoteString(input.system)}`],
+    ...probeWindow(input.rangeSeconds),
+  });
   return {
     id: 'DC-DB-02',
     source: 'raw',
@@ -137,21 +202,27 @@ export interface DbMatch {
   spanNames?: string[];
 }
 
-export interface DbSeriesInput extends DbBase {
+export interface DbSeriesInput extends DbRange {
   match: DbMatch;
   bucketSeconds: number;
 }
 
 /** DC-DB-03: calls, failures and time per bucket. */
 export function dbQuerySeriesQuery(input: DbSeriesInput): ContractQuery<SeriesPoint[]> {
-  return {
-    id: 'DC-DB-03',
-    source: 'raw',
-    sql: `SELECT toStartOfInterval(Timestamp, INTERVAL ${Math.round(input.bucketSeconds)} SECOND) AS bucket,
+  const probe = isProbeRange(input.rangeSeconds);
+  const exact = `SELECT toStartOfInterval(Timestamp, INTERVAL ${Math.round(input.bucketSeconds)} SECOND) AS bucket,
     toInt64(count()) AS calls, toInt64(countIf(${DB_FAILED})) AS failures, sum(Duration) / 1000 AS sumUs
 FROM (${matchedSpans(input, ['Timestamp'])})
 GROUP BY bucket
-ORDER BY bucket`,
+ORDER BY bucket`;
+  return {
+    id: 'DC-DB-03',
+    source: 'raw',
+    sql: probe
+      ? `${matchedProbe(input, input.rangeSeconds as number, 'bucket', input.bucketSeconds)}
+GROUP BY bucket
+ORDER BY bucket`
+      : exact,
     map: (rows) =>
       rows.map((r) => ({
         time: toMillis(r.bucket),
@@ -171,15 +242,22 @@ export interface DbServiceRow {
 }
 
 /** DC-DB-04: the services that run the query. */
-export function dbQueryServicesQuery(input: DbBase & { match: DbMatch }): ContractQuery<DbServiceRow[]> {
-  return {
-    id: 'DC-DB-04',
-    source: 'raw',
-    sql: `SELECT svc, toInt64(count()) AS calls, toInt64(countIf(${DB_FAILED})) AS failures, sum(Duration) / 1000 AS sumUs
+export function dbQueryServicesQuery(input: DbRange & { match: DbMatch }): ContractQuery<DbServiceRow[]> {
+  const probe = isProbeRange(input.rangeSeconds);
+  const exact = `SELECT svc, toInt64(count()) AS calls, toInt64(countIf(${DB_FAILED})) AS failures, sum(Duration) / 1000 AS sumUs
 FROM (${matchedSpans(input)})
 GROUP BY svc
 ORDER BY sumUs DESC
-LIMIT 100`,
+LIMIT 100`;
+  return {
+    id: 'DC-DB-04',
+    source: 'raw',
+    sql: probe
+      ? `${matchedProbe(input, input.rangeSeconds as number, 'svc')}
+GROUP BY svc
+ORDER BY sumUs DESC
+LIMIT 100`
+      : exact,
     map: (rows) =>
       rows.map((r) => {
         const calls = Number(r.calls ?? 0);
@@ -207,7 +285,7 @@ export interface DbTransactionRow {
  * DC-DB-05: the transactions that depend on the query: the root spans of its newest traces
  * (a sample of {@link DEPENDENT_TRACE_SAMPLE}; counts are of the sample).
  */
-export function dbQueryTransactionsQuery(input: DbBase & { match: DbMatch }): ContractQuery<DbTransactionRow[]> {
+export function dbQueryTransactionsQuery(input: DbRange & { match: DbMatch }): ContractQuery<DbTransactionRow[]> {
   const traces = `SELECT TraceId FROM (${matchedSpans(input, ['Timestamp', 'TraceId'])})
     GROUP BY TraceId ORDER BY max(Timestamp) DESC LIMIT ${DEPENDENT_TRACE_SAMPLE}`;
   return {
@@ -242,7 +320,7 @@ export interface DbSampleRow {
 }
 
 /** DC-DB-06: the slowest executions (HyperDX: "Slowest 5% of Queries"), each links to its trace. */
-export function dbQuerySamplesQuery(input: DbBase & { match: DbMatch; limit?: number }): ContractQuery<DbSampleRow[]> {
+export function dbQuerySamplesQuery(input: DbRange & { match: DbMatch; limit?: number }): ContractQuery<DbSampleRow[]> {
   return {
     id: 'DC-DB-06',
     source: 'raw',
@@ -279,22 +357,38 @@ export function summarise(points: SeriesPoint[], rangeSeconds: number) {
 }
 
 /** Spans of one query: the system plus its statements (SQL) or its command (redis...). */
-function matchedSpans(input: DbBase & { match: DbMatch }, columns?: string[]): string {
-  const { system, hash, statements, services, spanNames } = input.match;
-  assertHash(hash);
-  const keyed = [
+function matchedSpans(input: DbRange & { match: DbMatch }, columns?: string[]): string {
+  const { services, spanNames } = input.match;
+  return dbSpansSql({
+    ...input,
+    conditions: [...input.conditions, ...keyConditions(services, spanNames)],
+    columns,
+    extra: matchPredicate(input.match),
+    ...probeWindow(input.rangeSeconds),
+  });
+}
+
+/** Primary-key conditions that narrow a scan to the services and span names that run the query. */
+function keyConditions(services?: string[], spanNames?: string[]): string[] {
+  return [
     ...(services?.length ? [`ServiceName IN (${services.map(quoteString).join(', ')})`] : []),
     ...(spanNames?.length ? [`SpanName IN (${spanNames.map(quoteString).join(', ')})`] : []),
   ];
+}
+
+/** The span is of this query: the system plus its statements (SQL) or its command (redis...). */
+function matchPredicate(match: DbMatch): string[] {
+  const { system, hash, statements } = match;
+  assertHash(hash);
   const byStatement = isCommandSystem(system)
     ? `${queryHash(commandNorm(DB_STATEMENT))} = ${quoteString(hash)}`
     : `${DB_STATEMENT} IN (${statements.map(quoteString).join(', ') || "''"})`;
-  return dbSpansSql({
-    ...input,
-    conditions: [...input.conditions, ...keyed],
-    columns,
-    extra: [`${DB_SYSTEM} = ${quoteString(system)}`, byStatement],
-  });
+  return [`${DB_SYSTEM} = ${quoteString(system)}`, byStatement];
+}
+
+/** Samples and statements of a long range come from the probe windows only (approximate). */
+function probeWindow(rangeSeconds?: number): { windowSql?: string } {
+  return rangeSeconds !== undefined && isProbeRange(rangeSeconds) ? { windowSql: probeWindowsSql(rangeSeconds) } : {};
 }
 
 function toQueryRow(r: Row, rangeSeconds: number): DbQueryRow {
@@ -335,4 +429,49 @@ function uniqueOf(rows: Row[], key: string): string[] {
   return [
     ...new Set(rows.flatMap((r) => (Array.isArray(r[key]) ? (r[key] as unknown[]).map(String) : [])).filter(Boolean)),
   ];
+}
+
+/**
+ * DC-DB-03 / 04 on long ranges: the whole range is counted per `(service, span name)` on ordering-key
+ * columns, and each count is scaled by the share of that span name's client spans that run this query,
+ * measured in the probe windows (the exact path matches the statement on every span of the range).
+ */
+function matchedProbe(
+  input: DbRange & { match: DbMatch },
+  rangeSeconds: number,
+  by: 'bucket' | 'svc',
+  bucketSeconds?: number
+): string {
+  const { services, spanNames } = input.match;
+  const table = `${quoteIdentifier(input.database)}.${quoteIdentifier(input.tracesTable)}`;
+  const keyed = keyConditions(services, spanNames);
+  const spans = dbSpansSql({
+    ...input,
+    conditions: [...input.conditions, ...keyed],
+    columns: ['SpanName'],
+    windowSql: probeWindowsSql(rangeSeconds),
+    anyDatabase: true,
+  });
+  const where = [
+    'Timestamp >= $__fromTime AND Timestamp <= $__toTime',
+    `SpanKind = ${quoteString(RAW_KIND.client)}`,
+    ...input.conditions,
+    ...keyed,
+  ];
+  const bucket = bucketSeconds ? `toStartOfInterval(Timestamp, INTERVAL ${Math.round(bucketSeconds)} SECOND)` : '0';
+  return `WITH share AS (
+  SELECT svc, SpanName AS spanName, countIf(${matchPredicate(input.match).join(' AND ')}) / count() AS w
+  FROM (${spans})
+  GROUP BY svc, spanName
+  HAVING w > 0
+), volume AS (
+  SELECT ServiceName AS svc, SpanName AS spanName, ${bucket} AS bucket, count() AS vCalls, countIf(${DB_FAILED}) AS vBad,
+    sum(Duration) / 1000 AS vUs
+  FROM ${table}
+  WHERE ${where.join('\n    AND ')}
+  GROUP BY svc, spanName, bucket
+)
+SELECT v.${by} AS ${by}, toInt64(round(sum(v.vCalls * s.w))) AS calls, toInt64(round(sum(v.vBad * s.w))) AS failures,
+    sum(v.vUs * s.w) AS sumUs
+FROM volume AS v INNER JOIN share AS s ON v.svc = s.svc AND v.spanName = s.spanName`;
 }

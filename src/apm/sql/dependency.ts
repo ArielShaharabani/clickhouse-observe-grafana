@@ -51,6 +51,14 @@ export interface ExitSpanInput {
   withCallee?: boolean;
   /** Extra columns to select from the exit span (`SpanName`, `Timestamp`...). */
   columns?: string[];
+  /** Probe mode: a time predicate replacing the whole range (a few short windows); see contracts/probe.ts. */
+  windowSql?: string;
+  /** Probe mode: keep exit-kind spans that name no destination too (`dep` = ''), so their share is known. */
+  anyDestination?: boolean;
+  /** Probe mode: a predicate replacing `ServiceName NOT IN (browser services)`, so the lookup runs once per query. */
+  notRum?: string;
+  /** Probe mode: callees are classified from this many of the last minutes instead of CLASSIFICATION_MINUTES. */
+  classifyMinutes?: number;
 }
 
 const attr = (key: string) => `SpanAttributes[${quoteString(key)}]`;
@@ -103,11 +111,11 @@ function exitSelect(input: ExitSpanInput, recentOnly: boolean): string {
   const table = tableOf(input);
   const where = [
     recentOnly
-      ? `Timestamp >= greatest($__fromTime, $__toTime - INTERVAL ${CLASSIFICATION_MINUTES} MINUTE) AND Timestamp <= $__toTime`
-      : 'Timestamp >= $__fromTime AND Timestamp <= $__toTime',
+      ? `Timestamp >= greatest($__fromTime, $__toTime - INTERVAL ${classificationMinutes(input)} MINUTE) AND Timestamp <= $__toTime`
+      : input.windowSql ?? 'Timestamp >= $__fromTime AND Timestamp <= $__toTime',
     `SpanKind IN (${quoteString(RAW_KIND.client)}, ${quoteString(RAW_KIND.producer)})`,
-    `ServiceName NOT IN (${rumServicesSql(table)})`,
-    "dep != ''",
+    input.notRum ?? `ServiceName NOT IN (${rumServicesSql(table)})`,
+    ...(input.anyDestination && !recentOnly ? [] : ["dep != ''"]),
     ...input.conditions,
     ...(input.extra ?? []),
   ];
@@ -136,7 +144,7 @@ function withCallee(input: ExitSpanInput, exit: string): string {
     SELECT ParentSpanId, any(ServiceName) AS callee
     FROM ${table}
     WHERE SpanKind IN (${consumers}) AND ParentSpanId IN (SELECT spanId FROM (${sample}))
-      AND Timestamp >= greatest($__fromTime, $__toTime - INTERVAL ${CLASSIFICATION_MINUTES} MINUTE) AND Timestamp <= ${lookahead}
+      AND Timestamp >= greatest($__fromTime, $__toTime - INTERVAL ${classificationMinutes(input)} MINUTE) AND Timestamp <= ${lookahead}
     GROUP BY ParentSpanId
   ) AS c ON c.ParentSpanId = s.spanId
   GROUP BY s.dep`;
@@ -144,12 +152,16 @@ function withCallee(input: ExitSpanInput, exit: string): string {
 }
 
 /** Services whose SDK is the browser one, probed at both ends of the range (ordering-key time slices). */
-export function rumServicesSql(table: string): string {
-  const probe = `INTERVAL ${RUM_PROBE_MINUTES} MINUTE`;
+export function rumServicesSql(table: string, minutes = RUM_PROBE_MINUTES): string {
+  const probe = `INTERVAL ${minutes} MINUTE`;
   return `SELECT DISTINCT ServiceName FROM ${table}
       WHERE ((Timestamp >= greatest($__fromTime, $__toTime - ${probe}) AND Timestamp <= $__toTime)
           OR (Timestamp >= $__fromTime AND Timestamp < least($__toTime, $__fromTime + ${probe})))
         AND ${firstResourceAttr(RES_ATTR.language)} = ${quoteString(RUM_SDK_LANGUAGE)}`;
+}
+
+function classificationMinutes(input: ExitSpanInput): number {
+  return input.classifyMinutes ?? CLASSIFICATION_MINUTES;
 }
 
 function tableOf(input: ExitSpanInput): string {

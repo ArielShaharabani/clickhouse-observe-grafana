@@ -1,3 +1,4 @@
+import { createHash } from 'crypto';
 import {
   dbQueriesQuery,
   dbQuerySamplesQuery,
@@ -235,5 +236,56 @@ describe('links', () => {
   it('leaves out a namespace list that is too long', () => {
     const many = Array.from({ length: 20 }, (_, i) => `n${i}`);
     expect(dbQueryKql('postgresql', 'SELECT 1', { namespaces: many })).not.toContain('db.namespace');
+  });
+});
+
+describe('queries list probe mode (DC-DB-01)', () => {
+  it('keeps the exact SQL byte for byte up to 3 h (sha256 prefix of the SQL before the probe existed)', () => {
+    const sql = dbQueriesQuery({ ...base, rangeSeconds: 3 * 3600 }).sql;
+    expect(createHash('sha256').update(sql).digest('hex').slice(0, 16)).toBe('20ee5641c722c573');
+    expect(dbQueriesQuery({ ...base, rangeSeconds: 600 }).sql).toBe(sql);
+  });
+
+  it('above 3 h learns statements from windows and counts the range without reading attributes', () => {
+    const sql = dbQueriesQuery({ ...base, rangeSeconds: 24 * 3600 }).sql;
+    const [routes, volume] = sql.split('), volume AS (');
+    expect(routes).toContain('normalizeQuery');
+    expect(routes).toContain('INTERVAL 17244 SECOND');
+    expect(volume).not.toContain('SpanAttributes');
+    expect(volume).toContain('GROUP BY svc, spanName');
+    expect(sql).toContain("WHERE r.dbsys != ''");
+  });
+});
+
+describe('query detail probe mode (DC-DB-02..06)', () => {
+  const long = { ...base, rangeSeconds: 24 * 3600 };
+  const exactSeries = dbQuerySeriesQuery({ ...base, match, bucketSeconds: 600 }).sql;
+
+  it('keeps the exact SQL byte for byte up to 3 h or without a range', () => {
+    expect(dbQuerySeriesQuery({ ...base, rangeSeconds: 3 * 3600, match, bucketSeconds: 600 }).sql).toBe(exactSeries);
+    expect(dbQueryServicesQuery({ ...base, rangeSeconds: 600, match }).sql).toBe(dbQueryServicesQuery({ ...base, match }).sql);
+    expect(dbQueryStatementsQuery({ ...base, rangeSeconds: 600, system: 'postgresql', hash: match.hash }).sql).toBe(
+      dbQueryStatementsQuery({ ...base, system: 'postgresql', hash: match.hash }).sql
+    );
+  });
+
+  it('series and services scale the range volume by the statement share seen in the windows', () => {
+    const series = dbQuerySeriesQuery({ ...long, match, bucketSeconds: 600 }).sql;
+    const [share, volume] = series.split('), volume AS (');
+    expect(share).toContain("stmt IN ('SELECT");
+    expect(share).toContain('INTERVAL 17244 SECOND');
+    expect(volume).not.toContain('SpanAttributes');
+    expect(series).toContain('GROUP BY bucket');
+    expect(dbQueryServicesQuery({ ...long, match }).sql).toContain('GROUP BY svc');
+  });
+
+  it('statements, transactions and samples read the probe windows only', () => {
+    for (const q of [
+      dbQueryStatementsQuery({ ...long, system: 'postgresql', hash: match.hash }),
+      dbQueryTransactionsQuery({ ...long, match }),
+      dbQuerySamplesQuery({ ...long, match }),
+    ]) {
+      expect(q.sql).toContain('INTERVAL 17244 SECOND');
+    }
   });
 });

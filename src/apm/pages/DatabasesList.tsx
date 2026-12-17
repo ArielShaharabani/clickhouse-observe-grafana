@@ -23,6 +23,7 @@ import { useApm } from '../ApmContext';
 import { DbStatement } from '../components/DbStatement';
 import { APM_URL } from '../constants';
 import { dbQueriesQuery, DbQueryRow } from '../contracts/databases';
+import { APPROXIMATE_NOTE, isProbeRange } from '../contracts/probe';
 import { useContract } from '../contracts/useContract';
 import { DB_QUERY_NOT_FOUND, dbQueryLink } from '../databasesLinks';
 import {
@@ -59,6 +60,7 @@ export function DatabasesList() {
     conditions,
     rangeSeconds: rangeSecondsOf(timeRange),
   });
+  const sourceNote = isProbeRange(rangeSecondsOf(timeRange)) ? SOURCE_NOTE + APPROXIMATE_NOTE : SOURCE_NOTE;
   const list = useContract(query, config.datasourceUid, timeRange, refreshNonce);
   const notFound = Boolean((location.state as Record<string, unknown> | null)?.[DB_QUERY_NOT_FOUND]);
   useEffect(() => setLoading(LOADING_KEY, list.loading), [list.loading, setLoading]);
@@ -126,8 +128,8 @@ export function DatabasesList() {
         />
         <span className={styles.caption}>
           {filtered.length} queries
-          <Tooltip content={SOURCE_NOTE}>
-            <Icon name="info-circle" size="sm" aria-label={SOURCE_NOTE} />
+          <Tooltip content={sourceNote}>
+            <Icon name="info-circle" size="sm" aria-label={sourceNote} />
           </Tooltip>
         </span>
       </div>
