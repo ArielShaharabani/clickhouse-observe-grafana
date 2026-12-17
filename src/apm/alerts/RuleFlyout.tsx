@@ -20,10 +20,11 @@ import { formatDuration } from '../format';
 import { createApmRule, createContactPoint, listContactPoints, RuleContext, updateApmRule } from './api';
 import { CONTACT_POINT_TYPES, WINDOW_UNITS, WindowUnit } from './constants';
 import { ALERT_LABEL_COLUMNS, executorSource, executorSql } from './executors';
-import { effectiveGroupBy, groupByOptions } from './groupBy';
+import { defaultTags, effectiveGroupBy, groupByOptions } from './groupBy';
 import { compileKql } from './kqlFilter';
 import { previewSeriesQuery } from './previewSeries';
-import { KIND_LABEL, KIND_UNIT } from './ruleModel';
+import { KIND_LABEL, KIND_UNIT, ruleName } from './ruleModel';
+import { serviceNamesQuery } from './serviceNames';
 import { GroupByField, LatencyAggregation, RuleParams } from './types';
 import { useAsync } from './useAsync';
 
@@ -72,9 +73,13 @@ export function RuleFlyout({ initial, uid, onClose, onSaved }: Props) {
   const ctx: RuleContext = { datasourceUid: config.datasourceUid, database };
   const patch = (next: Partial<RuleParams>) => setP((cur) => ({ ...cur, ...next }));
   const creatingContact = p.contactPoint === NEW_CONTACT_POINT;
+  // Opened from a global page (no service on screen): the service is picked here.
+  const pickService = !uid && initial.service === '';
+  const services = useContract(pickService ? serviceNamesQuery(database) : null, config.datasourceUid, search.timeRange, refreshNonce);
+  const chooseService = (service: string) => patch({ service, name: ruleName(p.kind, service), tags: defaultTags(service) });
 
   const preview = useContract(previewQuery(database, p), config.datasourceUid, search.timeRange, refreshNonce);
-  const invalid = Boolean(kql.error) || !p.name.trim() || !(p.threshold >= 0) || p.windowSize < 1 || (creatingContact && (!contact.name.trim() || !contact.target.trim()));
+  const invalid = !p.service || Boolean(kql.error) || !p.name.trim() || !(p.threshold >= 0) || p.windowSize < 1 || (creatingContact && (!contact.name.trim() || !contact.target.trim()));
 
   const save = async () => {
     setSaving(true);
@@ -106,7 +111,19 @@ export function RuleFlyout({ initial, uid, onClose, onSaved }: Props) {
         <div className={styles.facts}>
           <div>
             <div className={styles.factLabel}>Service</div>
-            <div data-testid="apm-rule-service">{p.service}</div>
+            {pickService ? (
+              <Combobox
+                width={30}
+                value={p.service || null}
+                placeholder="Select a service"
+                loading={pending(services)}
+                options={(services.data ?? []).map((s) => ({ value: s, label: s }))}
+                onChange={(o) => chooseService(o.value)}
+                id="apm-rule-service-select"
+              />
+            ) : (
+              <div data-testid="apm-rule-service">{p.service}</div>
+            )}
           </div>
           <div>
             <div className={styles.factLabel}>Environment</div>

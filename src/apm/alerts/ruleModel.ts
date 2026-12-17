@@ -45,7 +45,7 @@ export const KIND_UNIT: Record<AlertKind, string> = {
 export function defaultParams(kind: AlertKind, ctx: { service: string; environment: string; transactionType: string }): RuleParams {
   return {
     kind,
-    name: `${KIND_LABEL[kind]} | ${ctx.service}`,
+    name: ruleName(kind, ctx.service),
     service: ctx.service,
     environment: ctx.environment,
     transactionType: kind === 'errorCount' ? '' : ctx.transactionType,
@@ -62,6 +62,11 @@ export function defaultParams(kind: AlertKind, ctx: { service: string; environme
     kqlCondition: '',
     tags: defaultTags(ctx.service),
   };
+}
+
+/** Kibana's default rule name; without a service (the global header menu) just the kind. */
+export function ruleName(kind: AlertKind, service: string): string {
+  return service ? `${KIND_LABEL[kind]} | ${service}` : KIND_LABEL[kind];
 }
 
 export function groupName(intervalMinutes: number): string {

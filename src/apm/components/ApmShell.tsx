@@ -23,6 +23,7 @@ import { tableKey } from '../../state/sharedSearch';
 import { prefixRoute } from '../../utils/utils.routing';
 import { DEFAULT_LOGS_QUERY_STATE } from '../../types';
 import { ApmContext, ApmContextValue } from '../ApmContext';
+import { AlertsMenu } from '../alerts/AlertsMenu';
 import { APM_ROUTE, APM_URL, ENVIRONMENT_ALL } from '../constants';
 import { environmentCondition, environmentLabel, environmentsQuery } from '../contracts/environments';
 import { useContract } from '../contracts/useContract';
@@ -59,6 +60,8 @@ export function ApmShell({ children }: { children: React.ReactNode }) {
   return <ApmShellBody>{children}</ApmShellBody>;
 }
 
+/** Pages without a service on screen: the services, traces, dependencies and service map lists. */
+const GLOBAL_PAGE = /\/apm\/(services|traces|dependencies|service-map)\/?$/;
 const SEARCH_PLACEHOLDER = 'Filter spans with KQL  ·  ServiceName:checkout  ·  ResourceAttributes.service.version:3.2.0';
 const SERVICE_SEARCH_PLACEHOLDER = 'Filter spans with KQL  ·  SpanName:"GET /api"  ·  ResourceAttributes.service.version:3.2.0';
 
@@ -72,6 +75,7 @@ function ApmShellBody({ children }: { children: React.ReactNode }) {
   // The Traces list shows an invalid query as its empty state (Kibana), not as an error bar.
   const { pathname } = useLocation();
   const onTracesList = /\/apm\/traces\/?$/.test(pathname);
+  const onGlobalPage = GLOBAL_PAGE.test(pathname);
   // A service page is already scoped to one service: its example filters on other fields.
   const searchPlaceholder = /\/apm\/services\/[^/]+/.test(pathname) ? SERVICE_SEARCH_PLACEHOLDER : SEARCH_PLACEHOLDER;
 
@@ -214,6 +218,12 @@ function ApmShellBody({ children }: { children: React.ReactNode }) {
               })
             }
           />
+          {/* Header Alerts menu on the global pages (APM-GLOBAL-02); service pages have their own. */}
+          {onGlobalPage && (
+            <ApmContext.Provider value={value}>
+              <AlertsMenu service="" environment={search.environment} transactionType="" />
+            </ApmContext.Provider>
+          )}
         </div>
       </div>
       <ApmContext.Provider value={value}>{children}</ApmContext.Provider>

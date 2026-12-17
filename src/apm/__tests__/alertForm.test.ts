@@ -1,9 +1,10 @@
+import { serviceNamesQuery } from '../alerts/serviceNames';
 import { buildAlertRows, filterRows } from '../alerts/alertRows';
 import { labelsOfTags, toHistoryEvent } from '../alerts/api';
 import { executorSource, executorSql, rawGroup } from '../alerts/executors';
 import { effectiveGroupBy, tagsLabel } from '../alerts/groupBy';
 import { recoveredAlerts } from '../alerts/history';
-import { buildRule, defaultParams, summary } from '../alerts/ruleModel';
+import { buildRule, defaultParams, ruleName, summary } from '../alerts/ruleModel';
 import { AlertHistoryEvent, ApmRule, ApmRuleState, RuleParams } from '../alerts/types';
 
 const ctx = { service: 'checkout', environment: 'ENVIRONMENT_ALL', transactionType: 'request' };
@@ -209,5 +210,22 @@ describe('alert history from Grafana 13 annotations', () => {
     const out = recoveredAlerts([toHistoryEvent(fired, 'uid-1'), toHistoryEvent(recovered, 'uid-1')]);
     expect(out).toHaveLength(1);
     expect(out[0]).toMatchObject({ ruleUid: 'uid-1', start: fired.time, end: recovered.time });
+  });
+});
+
+describe('rules from the global header menu (no service on screen)', () => {
+  it('names the rule after its kind only until a service is picked', () => {
+    const blank = defaultParams('latency', { ...ctx, service: '' });
+    expect(blank.service).toBe('');
+    expect(blank.name).toBe('Latency threshold');
+    expect(ruleName('errorCount', 'checkout')).toBe('Error count threshold | checkout');
+  });
+});
+
+describe('service names for the rule form picker', () => {
+  it('reads distinct spanmetrics services and drops blanks', () => {
+    const q = serviceNamesQuery('otel');
+    expect(q.sql).toContain('SELECT DISTINCT ServiceName');
+    expect(q.map([{ service: 'b' }, { service: '' }, { service: 'a' }])).toEqual(['b', 'a']);
   });
 });
