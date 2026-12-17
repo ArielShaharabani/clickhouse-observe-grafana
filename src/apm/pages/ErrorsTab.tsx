@@ -48,6 +48,7 @@ const SORTABLE: ErrorSortField[] = ['groupId', 'type', 'message', 'lastSeen', 'o
 /** Keys of this tab that mean nothing on another page (trace page, transaction page). */
 const ERRORS_TAB_KEYS: string[] = [
   APM_URL.sampleIndex,
+  APM_URL.errorId,
   APM_URL.detailTab,
   APM_URL.traceId,
   APM_URL.spanId,

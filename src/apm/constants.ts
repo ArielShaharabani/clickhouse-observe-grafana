@@ -82,6 +82,8 @@ export const APM_URL = {
   spanId: 'span',
   /** Transaction detail: 0-based index into the trace sample list (APM-WATERFALL-01). */
   sampleIndex: 'sample',
+  /** Error group page: the stable id of the shown occurrence (wins over the `sample` index). */
+  errorId: 'errorId',
   /** Waterfall flyout tab: metadata (default) | logs. */
   flyoutTab: 'ftab',
   /** Waterfall critical path switch: '1' = on. */
