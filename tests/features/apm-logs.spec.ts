@@ -54,3 +54,28 @@ test.describe('APM logs', () => {
     await expect(page.getByTestId('apm-error-logs')).toBeVisible();
   });
 });
+
+// Discover <-> APM (APM-LOGS-06/09): inbound spanId and the flyout's Open in APM / trace summary.
+test.describe('Discover APM links', () => {
+  const PLUGIN = '/a/poortuna-clickhouse-observe-app';
+
+  test('inbound spanId seeds a SpanId pill next to the TraceId pill', async ({ page }) => {
+    await page.goto(`${APM}/services/frontend/logs?${LAB}`);
+    await page.getByRole('button', { name: 'Open in Discover' }).click();
+    const url = new URL(page.url());
+    url.searchParams.set('spanId', '0123456789abcdef');
+    url.searchParams.set('traceId', '0123456789abcdef0123456789abcdef');
+    await page.goto(url.toString());
+    await expect(page.getByText('SpanId').first()).toBeVisible();
+    await expect(page.getByText('TraceId').first()).toBeVisible();
+  });
+
+  test('a log row with a trace opens the flyout with Open in APM and a trace summary', async ({ page }) => {
+    await page.goto(`${PLUGIN}/logs?ds=shared_apm_logs&from=now-1h&to=now&q=TraceId%20!%3D%20%22%22`);
+    await page.getByRole('row').nth(1).click();
+    await expect(page.getByTestId('log-open-trace-apm')).toBeVisible();
+    await expect(page.getByTestId('log-trace-summary')).toBeVisible();
+    await page.getByTestId('log-open-trace-apm').click();
+    await expect(page).toHaveURL(/\/apm\/traces\//);
+  });
+});

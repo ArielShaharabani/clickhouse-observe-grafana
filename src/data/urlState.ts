@@ -41,6 +41,8 @@ export interface DecodedLogsUrlState {
   // here these are deliberately absent from EncodeLogsUrlStateInput/encodeLogsState below. Never
   // round-tripped, only consumed once at mount (App.tsx / LogsExplorer.tsx).
   traceId?: string;
+  /** Inbound-only like `traceId` (APM -> Discover, APM-LOGS-06/09): seeds a span id pill. */
+  spanId?: string;
   dsUid?: string;
 }
 
@@ -239,6 +241,11 @@ export function decodeLogsState(searchParams: URLSearchParams): DecodedLogsUrlSt
   const traceId = searchParams.get('traceId');
   if (traceId) {
     result.traceId = traceId;
+  }
+
+  const spanId = searchParams.get('spanId');
+  if (spanId) {
+    result.spanId = spanId;
   }
 
   const dsUid = searchParams.get('dsUid');

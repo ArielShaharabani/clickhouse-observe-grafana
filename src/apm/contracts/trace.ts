@@ -268,12 +268,12 @@ function zipPairs(keys: unknown, values: unknown): KeyValue[] {
 }
 
 /** The trace's time window from the lookup table; `Start`/`End` are whole seconds, hence the +1 s. */
-function traceWindow(input: TraceInput): string {
+export function traceWindow(input: TraceInput): string {
   const lookup = `${quoteIdentifier(input.database)}.${quoteIdentifier(`${input.tracesTable}${TRACE_LOOKUP_SUFFIX}`)}`;
   return `WITH win AS (SELECT min(Start) AS s, max(End) + 1 AS e FROM ${lookup} WHERE TraceId = ${quoteString(input.traceId)})`;
 }
 
-function tracesFrom(input: TraceInput, join = ''): string {
+export function tracesFrom(input: TraceInput, join = ''): string {
   return `FROM ${quoteIdentifier(input.database)}.${quoteIdentifier(input.tracesTable)}${join ? `\n${join}` : ''}
 WHERE TraceId = ${quoteString(input.traceId)} AND Timestamp BETWEEN (SELECT s FROM win) AND (SELECT e FROM win)`;
 }

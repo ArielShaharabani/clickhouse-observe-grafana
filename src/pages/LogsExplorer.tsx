@@ -36,7 +36,7 @@ import { buildColumnsByRowIdQuery, buildCountQuery, buildLogsQuery, buildLogDeta
 import { mergeColumnRows, missingColumns } from '../data/columnMerge';
 import { buildFieldIndex } from '../sql/fields';
 import { isConvertedTimestamp } from '../sql/timeExpr';
-import { addFilterPill, makeFilter, sanitizeFilterPills } from '../sql/filters';
+import { sanitizeFilterPills } from '../sql/filters';
 import { LoadedQuery } from '../components/QueryMenu/QueryMenu';
 import { SourceConfigContext, DataViewContext } from '../components/App/App';
 import { viewCapabilities } from '../sql/capabilities';
@@ -53,6 +53,9 @@ import {
 } from '../types';
 import type { FieldModel } from '../sql/fieldModel';
 import { BreakdownUrl, decodeLogsState, encodeLogsState, resolveBreakdownField } from '../data/urlState';
+import { withInboundIdPills } from '../data/inboundIds';
+import { useApmSettings } from '../apm/settings';
+import { LogApmLinks } from '../apm/components/LogApmLinks';
 import { loadPinnedFilters, filtersForDiscoverSwitch, mergePinnedFilters, normalizePinnedFlags, tableKey } from '../state/sharedSearch';
 import { rememberSearchContext } from '../state/lastSearch';
 import { TAB_PARAM } from '../state/discoverTabs';
@@ -114,6 +117,7 @@ export function LogsExplorer({ tabId, tabStrip, onTitle }: LogsExplorerProps = {
   const styles = useStyles2(getStyles);
   const config = useContext(SourceConfigContext);
   const defaultTime = useContext(DefaultTimeRangeContext);
+  const apmSettings = useApmSettings();
   const { activeView, setActiveViewId, views } = useContext(DataViewContext);
   const caps = viewCapabilities(config);
 
@@ -156,10 +160,9 @@ export function LogsExplorer({ tabId, tabStrip, onTitle }: LogsExplorerProps = {
       // it, appended after the URL's own `filters` so both survive. Only when this view actually
       // has a trace column mapped — config is available here because App.tsx already resolved the
       // right Data View (possibly via the trace picker modal) before LogsExplorer ever mounted.
-      const filters =
-        initialUrlState.traceId && config.columns.traceId
-          ? addFilterPill(baseFilters, makeFilter(config.columns.traceId, initialUrlState.traceId, '='))
-          : baseFilters;
+      // `?spanId=` (APM -> Discover) adds a span id pill the same way; data/inboundIds.ts says which
+      // column it filters.
+      const filters = withInboundIdPills(baseFilters, initialView, initialUrlState, apmSettings);
       return {
         ...init,
         ...(initialUrlState.search !== undefined ? { search: initialUrlState.search } : {}),
@@ -2165,6 +2168,7 @@ export function LogsExplorer({ tabId, tabStrip, onTitle }: LogsExplorerProps = {
                       onAddFilter={onAddFilter}
                       onToggleColumn={onToggleColumn}
                       getTraceHref={config.columns.traceId ? getTraceHref : undefined}
+                      apmSlot={<LogApmLinks row={detailRow ?? selectedRow} config={{ ...config, id: activeView?.id }} />}
                       onPrev={docNav.prev !== null ? () => goToDoc(docNav.prev!) : undefined}
                       onNext={docNav.next !== null ? () => goToDoc(docNav.next!) : undefined}
                       onFirst={docNav.first !== null ? () => goToDoc(docNav.first!) : undefined}
