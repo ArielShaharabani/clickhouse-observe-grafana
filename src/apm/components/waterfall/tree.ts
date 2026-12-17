@@ -159,6 +159,25 @@ export function foldableIds(rows: WaterfallRow[]): string[] {
   return rows.filter((r) => r.childIds.length > 0).map((r) => r.id);
 }
 
+/** Tolerance (microseconds) before a child counts as outliving its parent (clock rounding). */
+const ASYNC_TOLERANCE_US = 1000;
+
+/** Ids of the spans that end after their parent ends (async work: a consumer, a fire-and-forget call). */
+export function asyncSpanIds(rows: WaterfallRow[]): Set<string> {
+  const byId = new Map(rows.map((r) => [r.id, r]));
+  const endOf = (r: WaterfallRow) => r.offset + r.skew + r.durationUs;
+  const out = new Set<string>();
+  for (const parent of rows) {
+    for (const id of parent.childIds) {
+      const child = byId.get(id);
+      if (child && endOf(child) > endOf(parent) + ASYNC_TOLERANCE_US) {
+        out.add(id);
+      }
+    }
+  }
+  return out;
+}
+
 /** The ids from a row's parent up to the root (opened when a row is focused or selected). */
 export function ancestorsOf(rows: WaterfallRow[], id: string): string[] {
   const parentOf = new Map<string, string>();

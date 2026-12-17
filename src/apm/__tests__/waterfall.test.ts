@@ -9,7 +9,7 @@ import {
   spanFacts,
   statusSeverity,
 } from '../components/waterfall/spanInfo';
-import { ancestorsOf, buildWaterfall, foldableIds, visibleRows } from '../components/waterfall/tree';
+import { ancestorsOf, asyncSpanIds, buildWaterfall, foldableIds, visibleRows } from '../components/waterfall/tree';
 
 const T0 = 1_000_000_000;
 function item(
@@ -328,5 +328,16 @@ describe('span facts and labels', () => {
     ];
     expect(spanFacts(attrs, 'Server').httpLine).toBe('GET /api/cart');
     expect(spanFacts([...attrs, { key: 'url.full', value: 'http://h/api/cart' }], 'Server').httpLine).toBe('GET http://h/api/cart');
+  });
+});
+
+describe('asyncSpanIds', () => {
+  it('marks spans that end after their parent and ignores nested ones', () => {
+    const w = buildWaterfall([
+      item('r', '', 0, 100_000),
+      item('inner', 'r', 10_000, 20_000),
+      item('late', 'r', 50_000, 200_000),
+    ]);
+    expect(Array.from(asyncSpanIds(w.rows))).toEqual(['late']);
   });
 });

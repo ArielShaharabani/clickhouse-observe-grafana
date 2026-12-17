@@ -26,7 +26,7 @@ import { criticalPath } from './waterfall/criticalPath';
 import { SpanFlyout } from './waterfall/SpanFlyout';
 import { pluralize } from './waterfall/spanInfo';
 import { WaterfallRowView } from './waterfall/WaterfallRowView';
-import { ancestorsOf, buildWaterfall, foldableIds, visibleRows, WaterfallRow } from './waterfall/tree';
+import { ancestorsOf, asyncSpanIds, buildWaterfall, foldableIds, visibleRows, WaterfallRow } from './waterfall/tree';
 
 export interface TraceWaterfallProps {
   traceId: string;
@@ -77,6 +77,7 @@ export function TraceWaterfall({
   useEffect(() => () => setLoading(loadKey, false), [loadKey, setLoading]);
 
   const waterfall = useMemo(() => buildWaterfall(items.data ?? [], errors.data ?? []), [items.data, errors.data]);
+  const asyncIds = useMemo(() => asyncSpanIds(waterfall.rows), [waterfall.rows]);
   const isEmpty = items.data !== undefined && waterfall.state === 'empty';
   useEffect(() => onEmpty?.(isEmpty), [isEmpty, onEmpty]);
   const [ownSelected, setOwnSelected] = useState<string | undefined>();
@@ -185,6 +186,7 @@ export function TraceWaterfall({
               showPath={showPath}
               marks={markers.get(row.id)}
               logCount={logCounts?.get(row.id)}
+              isAsync={asyncIds.has(row.id)}
               traceId={traceId}
               onToggle={() => setCollapsed(toggled(collapsed, row.id))}
               onSelect={() => select(row.id)}
