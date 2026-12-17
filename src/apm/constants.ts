@@ -72,6 +72,8 @@ export const ENVIRONMENT_ALL = 'ENVIRONMENT_ALL';
 
 /** APM-only URL keys, beside the shared q / filters / from / to / ds (decision D7). */
 export const APM_URL = {
+  /** Service group scoping the inventory and the map (id of a saved group; absent = all services). */
+  serviceGroup: 'sgroup',
   environment: 'env',
   transactionType: 'type',
   transactionName: 'txn',

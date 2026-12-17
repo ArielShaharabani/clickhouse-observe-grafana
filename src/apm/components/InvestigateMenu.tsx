@@ -13,9 +13,12 @@ import { Button, Dropdown, Menu } from '@grafana/ui';
 import { useLocation } from 'react-router-dom';
 import { prefixRoute } from '../../utils/utils.routing';
 import { useApm } from '../ApmContext';
-import { APM_ROUTE, APM_URL } from '../constants';
+import { APM_ROUTE, APM_URL, ENVIRONMENT_ALL, ENVIRONMENT_NOT_DEFINED, RES_ATTR } from '../constants';
+import { customLinksFor, LinkContext } from '../customLinks';
 import { resourceLogsDiscoverUrl, traceDiscoverUrl } from '../handoff';
 import { InvestigateItem, investigateItems, InvestigateTarget } from '../investigate';
+import { useApmSettings } from '../settings';
+import { ApmSearch } from '../state/useApmSearch';
 import { useLogsScope } from '../state/useLogsScope';
 import { traceLogsDiscoverUrl, traceLogsRange } from './TraceLogs';
 
@@ -31,11 +34,13 @@ interface Props {
   spanId?: string;
 }
 
+const CUSTOM_LINKS_SECTION = 'Custom links';
 const MAP_HOPS = '1';
 const DISCOVER_PADDING_MS = 60_000;
 
 export function InvestigateMenu({ traceId, resource, service, start, end, spanId }: Props) {
-  const { view } = useApm();
+  const { view, search } = useApm();
+  const settings = useApmSettings();
   const logsScope = useLogsScope();
   const location = useLocation();
   const items = investigateItems({ resource: resource ?? {}, service, hasLogsView: Boolean(logsScope.view) });
@@ -59,6 +64,8 @@ export function InvestigateMenu({ traceId, resource, service, start, end, spanId
     }
   };
 
+  const customLinks = customLinksFor(settings.customLinks, linkContext({ resource, service, traceId, spanId, search }));
+
   const menu = (
     <Menu>
       {sections(items).map(([section, group]) => (
@@ -73,6 +80,13 @@ export function InvestigateMenu({ traceId, resource, service, start, end, spanId
           ))}
         </Menu.Group>
       ))}
+      {customLinks.length > 0 && (
+        <Menu.Group label={CUSTOM_LINKS_SECTION}>
+          {customLinks.map((l) => (
+            <Menu.Item key={l.id} label={l.label} url={l.href} target="_blank" icon="external-link-alt" testId={`apm-custom-link-${l.label}`} />
+          ))}
+        </Menu.Group>
+      )}
     </Menu>
   );
 
@@ -83,6 +97,32 @@ export function InvestigateMenu({ traceId, resource, service, start, end, spanId
       </Button>
     </Dropdown>
   );
+}
+
+/** The values custom-link placeholders resolve to, from the span / sample and the page's URL context. */
+function linkContext({
+  resource,
+  service,
+  traceId,
+  spanId,
+  search,
+}: {
+  resource?: Record<string, string>;
+  service?: string;
+  traceId: string;
+  spanId?: string;
+  search: ApmSearch;
+}): LinkContext {
+  const fromResource = RES_ATTR.environment.map((k) => resource?.[k]).find(Boolean);
+  const urlEnvironment = search.environment === ENVIRONMENT_ALL || search.environment === ENVIRONMENT_NOT_DEFINED ? undefined : search.environment;
+  return {
+    'service.name': service,
+    'service.environment': fromResource ?? urlEnvironment,
+    'transaction.type': search.get(APM_URL.transactionType),
+    'transaction.name': search.get(APM_URL.transactionName),
+    'trace.id': traceId,
+    'span.id': spanId,
+  };
 }
 
 /** Items grouped by section, in first-seen order. */

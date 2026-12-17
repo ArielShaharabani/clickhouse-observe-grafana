@@ -26,16 +26,21 @@ import { ApmContext, ApmContextValue } from '../ApmContext';
 import { APM_ROUTE, APM_URL, ENVIRONMENT_ALL } from '../constants';
 import { environmentCondition, environmentLabel, environmentsQuery } from '../contracts/environments';
 import { useContract } from '../contracts/useContract';
+import { ServiceGroupBar } from './ServiceGroupBar';
+import { groupById, groupCondition } from '../serviceGroups';
 import { resolveApmSettings, useApmSettings } from '../settings';
 import { useApmSearch } from '../state/useApmSearch';
 
 /** Top-level APM pages, in tab order. */
+const SERVICE_GROUPS_TAB = 'service-groups';
+
 export const APM_TABS = [
   { id: 'services', label: 'Services', icon: 'list-ul' },
   { id: 'traces', label: 'Traces', icon: 'gf-traces' },
   { id: 'dependencies', label: 'Dependencies', icon: 'sitemap' },
   { id: 'databases', label: 'Databases', icon: 'database' },
   { id: 'service-map', label: 'Service map', icon: 'share-alt' },
+  { id: SERVICE_GROUPS_TAB, label: 'Service groups', icon: 'folder' },
 ] as const;
 
 export function ApmShell({ children }: { children: React.ReactNode }) {
@@ -87,9 +92,14 @@ function ApmShellBody({ children }: { children: React.ReactNode }) {
   // Search + pills + environment, compiled once per change. A query that does not parse is shown
   // under the bar and leaves the pages on their last good conditions.
   const [invalidQuery, setInvalidQuery] = useState<string | null>(null);
+  const group = groupById(settings.serviceGroups, search.get(APM_URL.serviceGroup));
   const compiled = useMemo(() => {
     try {
       const out = [...buildFilterConditions(search.filters, config, fieldIndex)];
+      // The open service group scopes every page (inventory, map...) like one more search term.
+      if (group) {
+        out.unshift(groupCondition(group, config, fieldIndex));
+      }
       if (search.search.trim()) {
         // Parenthesised: a top-level `a or b` compiles to `(a) OR (b)`, which must not bind to the
         // service / time conditions the contracts AND after it.
@@ -100,7 +110,7 @@ function ApmShellBody({ children }: { children: React.ReactNode }) {
     } catch (e) {
       return { conditions: null, error: e instanceof Error ? e.message : String(e) };
     }
-  }, [search.search, search.filters, search.environment, config, fieldIndex]);
+  }, [search.search, search.filters, search.environment, group, config, fieldIndex]);
   const [lastGood, setLastGood] = useState<string[]>([]);
   useEffect(() => {
     if (compiled.conditions) {
@@ -137,12 +147,13 @@ function ApmShellBody({ children }: { children: React.ReactNode }) {
       config,
       database,
       search,
+      fieldIndex,
       conditions: compiled.conditions ?? lastGood,
       queryError,
       refreshNonce,
       setLoading,
     }),
-    [activeView, config, database, search, compiled.conditions, lastGood, queryError, refreshNonce, setLoading]
+    [activeView, config, database, search, fieldIndex, compiled.conditions, lastGood, queryError, refreshNonce, setLoading]
   );
 
   return (
@@ -195,6 +206,7 @@ function ApmShellBody({ children }: { children: React.ReactNode }) {
           {queryError}
         </Alert>
       )}
+      <ServiceGroupBar />
       <div className={styles.navRow}>
         <ApmTabs />
         <div className={styles.env}>
@@ -241,11 +253,21 @@ function ApmTabs() {
           label={t.label}
           icon={t.icon}
           active={current === t.id}
-          onChangeTab={() => navigate({ pathname: prefixRoute(`${APM_ROUTE}/${t.id}`), search: location.search })}
+          onChangeTab={() => navigate({ pathname: prefixRoute(`${APM_ROUTE}/${t.id}`), search: tabSearch(t.id, location.search) })}
         />
       ))}
     </TabsBar>
   );
+}
+
+/** A tab click keeps the search context; the groups list drops the open group (Kibana). */
+function tabSearch(tab: string, search: string): string {
+  if (tab !== SERVICE_GROUPS_TAB) {
+    return search;
+  }
+  const params = new URLSearchParams(search);
+  params.delete(APM_URL.serviceGroup);
+  return params.toString();
 }
 
 function NoTracesView() {

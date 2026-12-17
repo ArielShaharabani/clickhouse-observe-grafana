@@ -8,6 +8,7 @@ import { DataView } from '../../types';
 import { LOGS_TABLE, TRACES_TABLE } from '../constants';
 import { DEFAULT_LOG_ROLES } from '../contracts/logs';
 import { ApmSettings, DEFAULT_MAX_SERVICES, logRolesOf, MAX_MAX_SERVICES, MIN_MAX_SERVICES, resolveApmSettings } from '../settings';
+import { CustomLinksEditor } from './CustomLinksEditor';
 import { LogCorrelationHealth } from './LogCorrelationHealth';
 
 interface Props {
@@ -103,6 +104,7 @@ export function ApmSettingsSection({ views, value, onChange }: Props) {
           onChange={(e) => onChange({ ...value, maxServices: e.currentTarget.value ? Number(e.currentTarget.value) : undefined })}
         />
       </Field>
+      <CustomLinksEditor links={value.customLinks ?? []} onChange={(links) => onChange({ ...value, customLinks: links.length ? links : undefined })} />
       {resolved.logsView && resolved.tracesView && (
         <Field label="Correlation health" description="Share of each service's logs (last hour) that carry a trace id and reach their trace and span.">
           <LogCorrelationHealth logsView={resolved.logsView} tracesView={resolved.tracesView} roles={logRolesOf(value)} />

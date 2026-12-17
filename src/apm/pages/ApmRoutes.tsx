@@ -9,6 +9,7 @@ import { ApmShell } from '../components/ApmShell';
 import { APM_ROUTE } from '../constants';
 import { DatabasesPage } from './DatabasesPage';
 import { DependenciesPage } from './DependenciesPage';
+import { ServiceGroupsPage } from './ServiceGroupsPage';
 import { ServiceMapPage } from './ServiceMapPage';
 import { ServicePage } from './ServicePage';
 import { TracePage } from './TracePage';
@@ -26,6 +27,7 @@ export function ApmRoutes() {
         <Route path="traces/:traceId" element={<TracePage />} />
         <Route path="dependencies/*" element={<DependenciesPage />} />
         <Route path="databases/*" element={<DatabasesPage />} />
+        <Route path="service-groups" element={<ServiceGroupsPage />} />
         <Route path="service-map" element={<ServiceMapPage />} />
         <Route
           path="*"
