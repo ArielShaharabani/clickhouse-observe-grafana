@@ -77,8 +77,8 @@ export async function listRuleStates(): Promise<Map<string, ApmRuleState>> {
 }
 
 /** State transitions of the APM rules over the last days (Grafana's alert state history, as annotations). */
-export async function listAlertHistory(ruleUids: string[]): Promise<AlertHistoryEvent[]> {
-  if (ruleUids.length === 0) {
+export async function listAlertHistory(rules: Array<Pick<ApmRule, 'uid' | 'title'>>): Promise<AlertHistoryEvent[]> {
+  if (rules.length === 0) {
     return [];
   }
   const to = Date.now();
@@ -89,8 +89,12 @@ export async function listAlertHistory(ruleUids: string[]): Promise<AlertHistory
     undefined,
     QUIET
   );
-  const wanted = new Set(ruleUids);
-  return items.map(toHistoryEvent).filter((e) => wanted.has(e.ruleUid));
+  // Grafana's alert annotations name the rule (alertName) and its numeric id, not its uid: join on the title.
+  const uidByTitle = new Map(rules.map((r) => [r.title, r.uid]));
+  return items.flatMap((a) => {
+    const uid = uidByTitle.get(String(a.alertName ?? ''));
+    return uid ? [toHistoryEvent(a, uid)] : [];
+  });
 }
 
 export async function listContactPoints(): Promise<string[]> {
@@ -145,14 +149,26 @@ function toInstance(a: Record<string, unknown>): ApmAlertInstance {
   };
 }
 
-function toHistoryEvent(a: Record<string, unknown>): AlertHistoryEvent {
-  const data = (a.data ?? {}) as { labels?: Record<string, string> };
+/** One alert annotation (Grafana 13: states like "Normal (Updated)", the instance labels as "key:value" tags). */
+export function toHistoryEvent(a: Record<string, unknown>, ruleUid: string): AlertHistoryEvent {
   return {
-    ruleUid: String(a.alertUID ?? ''),
+    ruleUid,
     time: Number(a.time ?? 0),
     prevState: String(a.prevState ?? ''),
     newState: String(a.newState ?? ''),
-    labels: data.labels ?? {},
+    labels: labelsOfTags((a.tags ?? []) as string[]),
     text: String(a.text ?? ''),
   };
+}
+
+/** `["alertname:x", "apm_service:checkout"]` -> labels (values may contain ':'). */
+export function labelsOfTags(tags: string[]): Record<string, string> {
+  const out: Record<string, string> = {};
+  for (const t of tags) {
+    const i = t.indexOf(':');
+    if (i > 0) {
+      out[t.slice(0, i)] = t.slice(i + 1);
+    }
+  }
+  return out;
 }

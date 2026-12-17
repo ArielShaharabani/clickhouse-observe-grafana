@@ -1,4 +1,5 @@
 import { buildAlertRows, filterRows } from '../alerts/alertRows';
+import { labelsOfTags, toHistoryEvent } from '../alerts/api';
 import { executorSource, executorSql, rawGroup } from '../alerts/executors';
 import { effectiveGroupBy, tagsLabel } from '../alerts/groupBy';
 import { recoveredAlerts } from '../alerts/history';
@@ -185,5 +186,28 @@ describe('Alerts tab rows', () => {
     expect(filterRows(rows, 'recovered', 'all').map((r) => r.status)).toEqual(['recovered']);
     expect(filterRows(rows, 'all', 'all')).toHaveLength(2);
     expect(filterRows(rows, 'all', 'errorCount')).toHaveLength(0);
+  });
+});
+
+describe('alert history from Grafana 13 annotations', () => {
+  // Shape captured from /api/annotations?type=alert on the lab Grafana (a probe rule fired, then recovered).
+  const fired = {
+    alertId: 6,
+    alertName: 'zz history probe',
+    newState: 'Alerting',
+    prevState: 'Normal',
+    time: 1797477030000,
+    tags: ['alertname:zz history probe', 'apm_service:probe', 'url:http://x:1/a'],
+  };
+  const recovered = { ...fired, newState: 'Normal (Updated)', prevState: 'Alerting', time: 1797477100018 };
+
+  it('reads labels from tags (values keep their colons)', () => {
+    expect(labelsOfTags(fired.tags)).toEqual({ alertname: 'zz history probe', apm_service: 'probe', url: 'http://x:1/a' });
+  });
+
+  it('a fired then "Normal (Updated)" pair is one recovered alert', () => {
+    const out = recoveredAlerts([toHistoryEvent(fired, 'uid-1'), toHistoryEvent(recovered, 'uid-1')]);
+    expect(out).toHaveLength(1);
+    expect(out[0]).toMatchObject({ ruleUid: 'uid-1', start: fired.time, end: recovered.time });
   });
 });

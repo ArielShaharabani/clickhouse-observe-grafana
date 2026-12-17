@@ -76,7 +76,8 @@ export function ServiceAlertsTab({ service }: { service: string }) {
     () =>
       status === 'active'
         ? Promise.resolve([])
-        : listAlertHistory(ruleUids ? ruleUids.split(',') : []).then(recoveredAlerts),
+        : listAlertHistory(rules).then(recoveredAlerts),
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- the uids identify the rule set; `rules` is rebuilt every render
     [status, ruleUids, refreshNonce]
   );
   // Durations of active alerts run to the time of the last poll.
