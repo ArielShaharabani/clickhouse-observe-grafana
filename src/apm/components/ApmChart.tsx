@@ -3,12 +3,12 @@
  * charts look, hover and brush-zoom exactly like Visualize's. A panel = title, optional source
  * note, actions (Edit in Visualize, Open in Discover), and the chart.
  */
-import React, { useMemo } from 'react';
+import React, { createContext, useContext, useMemo, useState } from 'react';
 import { css, cx } from '@emotion/css';
 import { GrafanaTheme2, TimeRange } from '@grafana/data';
 import { Icon, Tooltip, useStyles2, useTheme2 } from '@grafana/ui';
 import { LensResult } from '../../lens/compile';
-import { XyChart } from '../../lens/render/XyChart';
+import { CursorSync, XyChart } from '../../lens/render/XyChart';
 import { MetricDim } from '../../lens/state';
 import { ValueFormat } from '../../lens/metricOptions';
 
@@ -18,6 +18,8 @@ export interface ApmSeries {
   name: string;
   color: string;
   points: Array<{ time: number; value: number | null }>;
+  /** Drawn dashed (the comparison period). */
+  dashed?: boolean;
 }
 
 export interface ApmAnnotation {
@@ -66,8 +68,23 @@ const FORMATS: Record<ApmValueFormat, ValueFormat> = {
   number: { id: 'custom', pattern: '0,0.##' },
 };
 
+/** Charts inside share one hover cursor: the crosshair and tooltip follow across them (APM-OVR-04). */
+export function ApmChartGroup({ className, children }: { className?: string; children: React.ReactNode }) {
+  const [time, setTime] = useState<number | null>(null);
+  const sync = useMemo(() => ({ time, onTime: setTime }), [time]);
+  return (
+    <CursorContext.Provider value={sync}>
+      <div className={className}>{children}</div>
+    </CursorContext.Provider>
+  );
+}
+
+const CursorContext = createContext<CursorSync | undefined>(undefined);
+
 export function ApmChart(p: Props) {
   const styles = useStyles2(getStyles);
+  const cursorSync = useContext(CursorContext);
+  const dashedSeries = useMemo(() => p.series.filter((s) => s.dashed).map((s) => s.name), [p.series]);
   const { result, metrics } = useMemo(() => toLensResult(withData(p.series), p.format), [p.series, p.format]);
   const theme = useTheme2();
   const layers = useMemo(
@@ -103,6 +120,8 @@ export function ApmChart(p: Props) {
               bucketMs={p.bucketMs}
               onBrush={p.onBrush}
               layers={layers}
+              cursorSync={cursorSync}
+              dashedSeries={dashedSeries}
               timeRange={{ from: p.timeRange.from.valueOf(), to: p.timeRange.to.valueOf() }}
             />
           ) : (

@@ -2,6 +2,7 @@ import { dateTime } from '@grafana/data';
 import { quoteString } from '../../sql/queryBuilder';
 import {
   clampSample,
+  selectedSampleIndex,
   errorDetailQuery,
   errorDistributionQuery,
   errorGroupSparklinesQuery,
@@ -149,6 +150,16 @@ describe('error helpers', () => {
     expect(isGroupId(GROUP)).toBe(true);
     expect(isGroupId('deadbeef')).toBe(false);
     expect(isGroupId("x' OR 1=1")).toBe(false);
+  });
+
+  it('selects the sample by errorId, falling back to the clamped index', () => {
+    const list = ['a', 'b', 'c'].map((errorId, i) => ({ errorId, traceId: 't', spanId: 's', time: i }));
+    expect(selectedSampleIndex(list, 'c', 0)).toBe(2);
+    // a newer error shifted the list: the id still finds its occurrence, the stale index would not
+    expect(selectedSampleIndex([{ ...list[0], errorId: 'new' }, ...list], 'b', 2)).toBe(2);
+    expect(selectedSampleIndex(list, 'gone', 1)).toBe(1);
+    expect(selectedSampleIndex(list, undefined, 9)).toBe(2);
+    expect(selectedSampleIndex([], 'a', 0)).toBe(0);
   });
 
   it('clamps the sample index', () => {

@@ -8,7 +8,7 @@ import {
   transactionGroupsQuery,
   transactionTypesQuery,
 } from '../contracts/serviceOverview';
-import { comparisonOf, shiftRange } from '../pages/ServicePage';
+import { comparisonHint, comparisonOf, comparisonOptions, shiftRange } from '../pages/ServicePage';
 
 const base = {
   database: 'otel',
@@ -184,10 +184,26 @@ describe('transaction groups (DC-OVR-04)', () => {
 });
 
 describe('comparison', () => {
-  it('defaults to Day before up to a day, off beyond', () => {
-    expect(comparisonOf(undefined, range(1)).value).toBe('1d');
-    expect(comparisonOf(undefined, range(48)).value).toBe('off');
-    expect(comparisonOf('1w', range(1)).seconds).toBe(7 * 86400);
+  const NOW_RETAINED = Date.UTC(2026, 11, 16, 12); // range(h) ends here
+  const NOW_FRESH = Date.UTC(2026, 11, 16, 12) + 3600_000;
+  it('defaults to Day before up to 24 h (range edge included), Week before beyond', () => {
+    expect(comparisonOf(undefined, range(1), NOW_RETAINED).value).toBe('1d');
+    expect(comparisonOf(undefined, range(24), NOW_RETAINED).value).toBe('1d');
+    // 24 h + 1 s: Week before is the default, but its window is gone in a 72 h lab
+    expect(comparisonOf(undefined, range(24 + 1 / 3600), NOW_RETAINED).value).toBe('off');
+  });
+  it('turns a comparison off when its window starts before the 72 h retention', () => {
+    // range 12:00-13:00 minus 1 d starts 47 h before now: kept
+    expect(comparisonOf('1d', range(1), NOW_RETAINED).value).toBe('1d');
+    // 72 h ago exactly is the edge: kept; one hour later it is not
+    expect(comparisonOf('1d', range(1), range(1).from.valueOf() - 86400_000 + 72 * 3600_000).value).toBe('1d');
+    expect(comparisonOf('1d', range(1), range(1).from.valueOf() - 86400_000 + 72 * 3600_000 + 1).value).toBe('off');
+    expect(comparisonOf('1w', range(1), NOW_FRESH).value).toBe('off');
+    expect(comparisonOf('off', range(1), NOW_RETAINED).value).toBe('off');
+  });
+  it('offers only the comparisons that can have data, and says why', () => {
+    expect(comparisonOptions(range(1), NOW_RETAINED).map((o) => o.value)).toEqual(['off', '1d']);
+    expect(comparisonHint(range(1), NOW_RETAINED)).toContain('Week before');
   });
   it('shifts the range back by the offset', () => {
     const r = range(1);

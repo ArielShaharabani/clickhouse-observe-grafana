@@ -5,7 +5,7 @@ import { GrafanaTheme2 } from '@grafana/data';
 import { Combobox, useStyles2 } from '@grafana/ui';
 import { useApm } from '../ApmContext';
 import { APM_URL } from '../constants';
-import { COMPARISONS, comparisonOf } from '../pages/ServicePage';
+import { comparisonOf, comparisonOptions } from '../pages/ServicePage';
 
 export function ComparisonSelect() {
   const styles = useStyles2(getStyles);
@@ -20,7 +20,7 @@ export function ComparisonSelect() {
         id="apm-dep-comparison"
         width={20}
         value={comparison.value}
-        options={COMPARISONS.map((c) => ({ value: c.value, label: c.label }))}
+        options={comparisonOptions(search.timeRange)}
         onChange={(o) => search.setApm({ [APM_URL.comparison]: o.value })}
       />
     </span>

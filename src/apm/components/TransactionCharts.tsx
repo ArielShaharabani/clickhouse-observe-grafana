@@ -15,7 +15,7 @@ import { ApmChartKind, ApmScope } from '../handoff';
 import { bucketSeconds, CHART_BUCKETS, rangeSecondsOf } from '../sql/buckets';
 import { SpanSource } from '../sql/source';
 import { COMPARISONS, shiftRange } from '../pages/ServicePage';
-import { ApmChart, ApmSeries, ApmValueFormat } from './ApmChart';
+import { ApmChart, ApmChartGroup, ApmSeries, ApmValueFormat } from './ApmChart';
 import { useDeployments } from './useDeployments';
 import { HandoffButtons } from './HandoffButtons';
 
@@ -81,7 +81,7 @@ export function TransactionCharts({ service, transactionType, transactionName, c
   const chart = (kind: ApmChartKind, title: string, format: ApmValueFormat, pick: (p: TimePoint) => number | null, name: string, color: string, help?: string) => {
     const lines: ApmSeries[] = [{ name, color, points: current.map((p) => ({ time: p.time, value: pick(p) })) }];
     if (comparisonLabel) {
-      lines.push({ name: comparisonLabel, color: theme.colors.text.disabled, points: before.map((p) => ({ time: p.time, value: pick(p) })) });
+      lines.push({ name: comparisonLabel, color: theme.colors.text.disabled, dashed: true, points: before.map((p) => ({ time: p.time, value: pick(p) })) });
     }
     return (
       <ApmChart
@@ -93,7 +93,7 @@ export function TransactionCharts({ service, transactionType, transactionName, c
         bucketMs={chartBucket * 1000}
         onBrush={onBrush}
         loading={series.loading}
-        annotations={deployments}
+        annotations={kind === 'latency' ? deployments : undefined}
         note={[help, sourceNote(series.source)].filter(Boolean).join(' ')}
         actions={<HandoffButtons scope={scope} kind={kind} />}
       />
@@ -114,11 +114,11 @@ export function TransactionCharts({ service, transactionType, transactionName, c
           onChange={(o) => search.setApm({ [APM_URL.latencyAgg]: o.value === 'avg' ? undefined : o.value })}
         />
       </div>
-      <div className={styles.charts}>
+      <ApmChartGroup className={styles.charts}>
         {chart('latency', 'Latency', 'duration', latencyPick, latencyName, theme.visualization.getColorByName('blue'))}
         {chart('throughput', 'Throughput (tpm)', 'tpm', (p) => p.tpm, 'Throughput', theme.visualization.getColorByName('green'), THROUGHPUT_HELP)}
         {chart('failureRate', 'Failed transaction rate', 'percent', (p) => p.failureRate, 'Failed transaction rate (avg.)', theme.visualization.getColorByName('red'), FAILED_HELP)}
-      </div>
+      </ApmChartGroup>
     </div>
   );
 }

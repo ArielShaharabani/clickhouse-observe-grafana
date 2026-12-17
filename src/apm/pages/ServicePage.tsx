@@ -6,7 +6,7 @@
 import React from 'react';
 import { css } from '@emotion/css';
 import { dateTime, GrafanaTheme2, TimeRange } from '@grafana/data';
-import { Combobox, Icon, Tab, TabsBar, useStyles2 } from '@grafana/ui';
+import { Combobox, Icon, LoadingPlaceholder, Tab, TabsBar, useStyles2 } from '@grafana/ui';
 import { Link, Navigate, Route, Routes, useLocation, useNavigate, useParams } from 'react-router-dom';
 import { prefixRoute } from '../../utils/utils.routing';
 import { useApm } from '../ApmContext';
@@ -15,6 +15,7 @@ import { transactionTypesQuery } from '../contracts/serviceOverview';
 import { useContract } from '../contracts/useContract';
 import { rangeSecondsOf } from '../sql/buckets';
 import { AlertsMenu } from '../alerts/AlertsMenu';
+import { ServiceHeaderAlertBadge } from '../alerts/ServiceAlertBadge';
 import { ServiceAlertsTab } from '../alerts/ServiceAlertsTab';
 import { InfrastructureTab } from './InfrastructureTab';
 import { MetricsTab } from './MetricsTab';
@@ -45,6 +46,12 @@ export const COMPARISONS = [
   { value: '1w', label: 'Week before', seconds: 7 * 86_400 },
 ] as const;
 
+/** Raw spans are kept 72 h (otel_traces TTL 3 days); a comparison window older than that is empty. */
+const COMPARISON_RETENTION_HOURS = 72;
+/** Ranges up to this default to "Day before", longer ones to "Week before". */
+const COMPARISON_DEFAULT_DAY_MAX_SECONDS = 86_400;
+const NO_TYPE_LABEL = 'No transaction type available';
+
 export function ServicePage() {
   const styles = useStyles2(getStyles);
   const service = decodeURIComponent(useParams().service ?? '');
@@ -58,9 +65,22 @@ export function ServicePage() {
     search.timeRange,
     refreshNonce
   );
-  const transactionType = search.get(APM_URL.transactionType) ?? types.data?.[0] ?? 'request';
+  const transactionType = search.get(APM_URL.transactionType) ?? types.data?.[0];
+  const typesPending = types.data === undefined && !types.error;
+  const noTypes = types.data !== undefined && types.data.length === 0 && transactionType === undefined;
   const comparison = comparisonOf(search.get(APM_URL.comparison), search.timeRange);
   const base = `${APM_ROUTE}/services/${encodeURIComponent(service)}`;
+  /** The type-dependent children wait for the types: a placeholder while they load, an empty state when none exist. */
+  const typed = (render: (type: string) => React.ReactElement) =>
+    transactionType !== undefined ? (
+      render(transactionType)
+    ) : noTypes ? (
+      <div className={styles.empty} data-testid="apm-no-txn-types">
+        {NO_TYPE_LABEL} for this service in the time range
+      </div>
+    ) : (
+      <LoadingPlaceholder text="Loading transaction types..." />
+    );
   const tab = location.pathname.split(`/services/`)[1]?.split('/')[1] ?? 'overview';
 
   return (
@@ -70,6 +90,7 @@ export function ServicePage() {
           <Icon name="arrow-left" /> Services
         </Link>
         <h2 className={styles.title}>{service}</h2>
+        <ServiceHeaderAlertBadge service={service} />
         <div className={styles.controls}>
           <label className={styles.label} htmlFor="apm-txn-type">
             Transaction type
@@ -77,8 +98,10 @@ export function ServicePage() {
           <Combobox
             id="apm-txn-type"
             width={20}
-            value={transactionType}
-            options={(types.data ?? [transactionType]).map((t) => ({ value: t, label: t }))}
+            value={noTypes ? NO_TYPE_LABEL : (transactionType ?? null)}
+            disabled={noTypes || typesPending}
+            placeholder={typesPending ? 'Loading...' : undefined}
+            options={(noTypes ? [NO_TYPE_LABEL] : (types.data ?? [])).map((t) => ({ value: t, label: t }))}
             onChange={(o) => search.setApm({ [APM_URL.transactionType]: o.value })}
           />
           <label className={styles.label} htmlFor="apm-comparison">
@@ -88,10 +111,15 @@ export function ServicePage() {
             id="apm-comparison"
             width={20}
             value={comparison.value}
-            options={COMPARISONS.map((c) => ({ value: c.value, label: c.label }))}
+            options={comparisonOptions(search.timeRange)}
             onChange={(o) => search.setApm({ [APM_URL.comparison]: o.value })}
           />
-          <AlertsMenu service={service} environment={search.environment} transactionType={transactionType} />
+          {comparisonHint(search.timeRange) && (
+            <span className={styles.label} title={comparisonHint(search.timeRange)} data-testid="apm-comparison-hint">
+              <Icon name="info-circle" />
+            </span>
+          )}
+          <AlertsMenu service={service} environment={search.environment} transactionType={transactionType ?? ''} />
         </div>
       </div>
       <TabsBar>
@@ -107,10 +135,15 @@ export function ServicePage() {
       <Routes>
         <Route
           path="overview"
-          element={<ServiceOverview service={service} transactionType={transactionType} comparisonSeconds={comparison.seconds} />}
+          element={typed((type) => (
+            <ServiceOverview service={service} transactionType={type} comparisonSeconds={comparison.seconds} />
+          ))}
         />
-        <Route path="transactions" element={<TransactionsTab service={service} transactionType={transactionType} />} />
-        <Route path="transactions/view" element={<TransactionPage service={service} transactionType={transactionType} />} />
+        <Route path="transactions" element={typed((type) => <TransactionsTab service={service} transactionType={type} />)} />
+        <Route
+          path="transactions/view"
+          element={typed((type) => <TransactionPage service={service} transactionType={type} />)}
+        />
         <Route path="dependencies" element={<ServiceDependenciesTab service={service} />} />
         <Route path="errors" element={<ErrorsTab service={service} />} />
         <Route path="errors/:groupId" element={<ErrorGroupPage service={service} />} />
@@ -124,13 +157,34 @@ export function ServicePage() {
   );
 }
 
-/** The comparison in the URL; unset = "Day before" for ranges up to a day (Kibana's default), else off. */
-export function comparisonOf(value: string | undefined, range: TimeRange) {
-  const found = COMPARISONS.find((c) => c.value === value);
-  if (found) {
-    return found;
-  }
-  return rangeSecondsOf(range) <= 86_400 ? COMPARISONS[1] : COMPARISONS[0];
+/**
+ * The comparison in the URL; unset = "Day before" up to 24 h and "Week before" beyond (OVR-03 rule 2).
+ * A comparison whose window starts before the span retention would be empty, so it is off instead.
+ */
+export function comparisonOf(value: string | undefined, range: TimeRange, now = Date.now()) {
+  const choice = COMPARISONS.find((c) => c.value === value) ?? defaultComparison(range);
+  return isComparisonAvailable(choice, range, now) ? choice : COMPARISONS[0];
+}
+
+/** The comparisons the select offers: "No comparison" plus those whose window is still inside the retention. */
+export function comparisonOptions(range: TimeRange, now = Date.now()) {
+  return COMPARISONS.filter((c) => isComparisonAvailable(c, range, now)).map((c) => ({ value: c.value, label: c.label }));
+}
+
+/** Why an option is missing from the select (shown next to it), or undefined when all are offered. */
+export function comparisonHint(range: TimeRange, now = Date.now()): string | undefined {
+  const hidden = COMPARISONS.filter((c) => !isComparisonAvailable(c, range, now));
+  return hidden.length > 0
+    ? `${hidden.map((c) => c.label).join(', ')}: older than the ${COMPARISON_RETENTION_HOURS} h of kept spans`
+    : undefined;
+}
+
+function defaultComparison(range: TimeRange) {
+  return rangeSecondsOf(range) <= COMPARISON_DEFAULT_DAY_MAX_SECONDS ? COMPARISONS[1] : COMPARISONS[2];
+}
+
+function isComparisonAvailable(c: (typeof COMPARISONS)[number], range: TimeRange, now: number): boolean {
+  return c.seconds === 0 || range.from.valueOf() - c.seconds * 1000 >= now - COMPARISON_RETENTION_HOURS * 3_600_000;
 }
 
 /** The range `seconds` earlier (the comparison query's range). */
@@ -170,6 +224,11 @@ const getStyles = (theme: GrafanaTheme2) => ({
     align-items: center;
     gap: ${theme.spacing(1)};
     margin-left: auto;
+  `,
+  empty: css`
+    color: ${theme.colors.text.secondary};
+    padding: ${theme.spacing(4)};
+    text-align: center;
   `,
   label: css`
     color: ${theme.colors.text.secondary};

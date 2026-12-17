@@ -37,6 +37,9 @@ import { formatAxisNumber, formatNumber } from '../../utils/axisNumber';
 
 export { formatAxisNumber, formatNumber };
 
+/** Dash pattern of `dashedSeries`. */
+const DASHED_SERIES = '5 4';
+
 export interface XySelection {
   xIndex: number;
   seriesIndex: number;
@@ -66,6 +69,15 @@ interface Props {
   timeRange?: { from: number; to: number };
   /** Legend ⋮ → colour: a `#rrggbb`, or undefined to go back to the automatic colour. */
   onSeriesColor?: (seriesName: string, color: string | undefined) => void;
+  /** Time cursor shared with sibling charts (APM-OVR-04): `time` is where another chart is hovered, `onTime` reports this chart's hover. */
+  cursorSync?: CursorSync;
+  /** Line / area series (by name) drawn dashed, e.g. a comparison period. */
+  dashedSeries?: string[];
+}
+
+export interface CursorSync {
+  time: number | null;
+  onTime: (time: number | null) => void;
 }
 
 /** Rows came back but no series has a finite value (NaN / inf only): the chart would be empty with no reason. */
@@ -193,6 +205,23 @@ export function timeSlots(result: LensResult, bucketMs: number | undefined, hori
 }
 
 /** The start of every slot: the buckets' own, and the empty ones spread evenly between their neighbours. */
+/** The X index nearest to a time shared by a sibling chart, or -1 (no time, not a time axis, or off this chart). */
+export function syncedIndex(result: LensResult, time: number | null, bucketMs: number | undefined): number {
+  if (time === null || !result.xIsTime || result.xs.length === 0) {
+    return -1;
+  }
+  let best = -1;
+  let bestD = Infinity;
+  result.xs.forEach((x, xi) => {
+    const d = Math.abs(Number(x) - time);
+    if (d < bestD) {
+      best = xi;
+      bestD = d;
+    }
+  });
+  return bestD <= (bucketMs ?? 0) / 2 || bestD === 0 ? best : -1;
+}
+
 export function slotStarts(xs: LensResult['xs'], slots: number[]): number[] {
   const out: number[] = [];
   slots.forEach((s, i) => {
@@ -231,6 +260,8 @@ export function XyChart({
   layers,
   timeRange,
   onSeriesColor,
+  cursorSync,
+  dashedSeries,
 }: Props) {
   const styles = useStyles2(getStyles);
   const { timeZone } = useTimeZoneSettings(); // axis, tooltip and annotation times follow the chosen zone
@@ -249,6 +280,17 @@ export function XyChart({
   const suppressClick = useRef(false);
   // Crosshair tooltip: the hovered (or focused) X position and series, and where to show it.
   const [hover, setHover] = useState<{ xi: number; si: number | null; px: number; py: number } | null>(null);
+
+  // Report this chart's own hover to the sibling charts (not the cursor they show for each other).
+  const onTime = cursorSync?.onTime;
+  const hoverTime = hover ? Number(result.xs[hover.xi]) : null;
+  const reported = useRef<number | null>(null);
+  useEffect(() => {
+    if (reported.current !== hoverTime) {
+      reported.current = hoverTime;
+      onTime?.(hoverTime);
+    }
+  }, [hoverTime, onTime]);
 
   useEffect(() => {
     const el = boxRef.current;
@@ -427,6 +469,9 @@ export function XyChart({
   const axisXs = tSlots ? slotStarts(result.xs, tSlots) : result.xs;
   // Category centre along the category axis (x for vertical charts, y for horizontal bars).
   const cx0 = (xi: number) => (horizontal ? m.top + band * slotOf(xi) + band / 2 : m.left + band * slotOf(xi) + band / 2);
+  // A sibling chart's hover shows here as the same crosshair and tooltip (nearest bucket within one bucket).
+  const syncXi = hover ? -1 : syncedIndex(result, cursorSync?.time ?? null, bucketMs);
+  const hv = hover ?? (syncXi >= 0 && !horizontal ? { xi: syncXi, si: null, px: cx0(syncXi), py: m.top + 12 } : null);
   const spanMs =
     result.xIsTime && result.xs.length > 1 ? Number(result.xs[result.xs.length - 1]) - Number(result.xs[0]) : 0;
   const labelEvery = Math.max(
@@ -1178,12 +1223,12 @@ export function XyChart({
               />
             ))}
             {/* Hovered X: a shaded band for bars, a crosshair for lines. */}
-            {hover &&
+            {hv &&
               (chartType === 'bar' ? (
                 horizontal ? (
                   <rect
                     x={m.left}
-                    y={m.top + band * slotOf(hover.xi)}
+                    y={m.top + band * slotOf(hv.xi)}
                     width={plotW}
                     height={band}
                     className={styles.hoverBand}
@@ -1191,7 +1236,7 @@ export function XyChart({
                   />
                 ) : (
                   <rect
-                    x={m.left + band * slotOf(hover.xi)}
+                    x={m.left + band * slotOf(hv.xi)}
                     y={m.top}
                     width={band}
                     height={plotH}
@@ -1201,8 +1246,8 @@ export function XyChart({
                 )
               ) : (
                 <line
-                  x1={cx0(hover.xi)}
-                  x2={cx0(hover.xi)}
+                  x1={cx0(hv.xi)}
+                  x2={cx0(hv.xi)}
                   y1={m.top}
                   y2={m.top + plotH}
                   className={styles.crosshair}
@@ -1299,21 +1344,21 @@ export function XyChart({
                   return (
                     <g key={si}>
                       {chartType === 'area' && <path d={area} fill={color(si)} opacity={0.35} pointerEvents="none" />}
-                      <path d={line} fill="none" stroke={color(si)} strokeWidth={2} pointerEvents="none" />
+                      <path d={line} fill="none" stroke={color(si)} strokeWidth={2} strokeDasharray={dashedSeries?.includes(s.name) ? DASHED_SERIES : undefined} pointerEvents="none" />
                       {/* Plain lines (Kibana): a point shows on hover / focus, or when it has no neighbour to join. */}
                       {pts.map((p, xi) => {
                         if (!p) {
                           return null;
                         }
-                        const shown = hover?.xi === xi || (!pts[xi - 1] && !pts[xi + 1]);
+                        const shown = hv?.xi === xi || (!pts[xi - 1] && !pts[xi + 1]);
                         return (
                           <circle
                             key={xi}
                             cx={p[0]}
                             cy={p[1]}
-                            r={hover?.xi === xi ? 4 : 3}
+                            r={hv?.xi === xi ? 4 : 3}
                             fill={color(si)}
-                            stroke={hover?.xi === xi ? theme.colors.background.primary : undefined}
+                            stroke={hv?.xi === xi ? theme.colors.background.primary : undefined}
                             opacity={shown ? 1 : 0}
                             role="button"
                             tabIndex={0}
@@ -1346,7 +1391,7 @@ export function XyChart({
             )}
           </svg>
         )}
-        {hover && !brush && tooltipEl(hover)}
+        {hv && !brush && tooltipEl(hv)}
         {inside && legendEl}
       </div>
       {!inside && (lg.alignment === 'bottom' || lg.alignment === 'right') && legendEl}

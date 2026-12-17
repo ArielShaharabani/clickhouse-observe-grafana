@@ -23,6 +23,7 @@ import {
   errorSamplesQuery,
   fillBuckets,
   isGroupId,
+  selectedSampleIndex,
   shortGroupId,
 } from '../contracts/errors';
 import { useContract } from '../contracts/useContract';
@@ -63,7 +64,7 @@ export function ErrorGroupPage({ service }: { service: string }) {
     refreshNonce
   );
   const list = samples.data ?? [];
-  const index = clampSample(Number(search.get(APM_URL.sampleIndex) ?? 0), list.length);
+  const index = selectedSampleIndex(list, search.get(APM_URL.errorId), Number(search.get(APM_URL.sampleIndex) ?? 0));
   const sample = list[index];
   const detail = useContract(
     sample ? errorDetailQuery({ ...base, sample }) : null,
@@ -84,8 +85,13 @@ export function ErrorGroupPage({ service }: { service: string }) {
   const errorsPath = `${APM_ROUTE}/services/${encodeURIComponent(service)}/errors`;
   const scope = errorScope({ view, search: search.search, filters: search.filters, timeRange, service });
 
-  const setIndex = (i: number) =>
-    search.setApm({ [APM_URL.sampleIndex]: i === 0 ? undefined : String(clampSample(i, list.length)) });
+  const setIndex = (i: number) => {
+    const next = clampSample(i, list.length);
+    search.setApm({
+      [APM_URL.sampleIndex]: next === 0 ? undefined : String(next),
+      [APM_URL.errorId]: list[next]?.errorId,
+    });
+  };
   const error = distribution.error ?? samples.error ?? detail.error;
 
   return (
@@ -176,6 +182,7 @@ export function ErrorGroupPage({ service }: { service: string }) {
 function backSearch(search: string): string {
   const params = new URLSearchParams(search);
   params.delete(APM_URL.sampleIndex);
+  params.delete(APM_URL.errorId);
   params.delete(APM_URL.detailTab);
   return params.toString();
 }
@@ -246,6 +253,7 @@ function Sample({
       <div className={styles.summary} data-testid="apm-error-summary">
         <span title={dateTimeFormat(detail.time)}>{dateTime(detail.time).fromNow()}</span>
         <span>{dateTimeFormat(detail.time)}</span>
+        {!detail.handled && <Badge text="Unhandled" color="red" data-testid="apm-error-unhandled" />}
         {detail.transactionName && (
           <Link className={styles.link} to={transactionUrl}>
             {detail.transactionName}

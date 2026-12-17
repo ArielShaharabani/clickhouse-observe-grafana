@@ -336,6 +336,15 @@ export function clampSample(index: number, total: number): number {
 }
 
 /**
+ * The shown sample's index (ERRORS-02): the stable `errorId` wins when it is in the list, so a shared
+ * link keeps its error while newer ones arrive; else the `sample` index, clamped.
+ */
+export function selectedSampleIndex(list: ErrorSample[], errorId: string | undefined, fallbackIndex: number): number {
+  const found = errorId ? list.findIndex((s) => s.errorId === errorId) : -1;
+  return found >= 0 ? found : clampSample(fallbackIndex, list.length);
+}
+
+/**
  * The `errs` CTE. `outer` conditions use the CTE's columns (grouping_key, error_id, ts); `inner`
  * ones the span columns. Span-level scope: service, the search conditions, and the exception filter
  * that prunes spans before the array join.
