@@ -25,6 +25,7 @@ import {
 import { environmentCondition } from '../contracts/environments';
 import { firstResourceAttr, RAW_ENVIRONMENT, RAW_TRANSACTION_TYPE } from '../sql/raw';
 import { ALERT_MIN_SM_WINDOW_SECONDS, GROUP_BY_FIELDS } from './constants';
+import { baselineScoreSql } from './baselineExecutor';
 import { effectiveGroupBy } from './groupBy';
 import { GroupByField, RuleParams } from './types';
 import { windowSeconds } from './window';
@@ -54,7 +55,7 @@ export type ExecutorSource = 'sm' | 'raw';
  * only, and so is a KQL filter (it may read any span column).
  */
 export function executorSource(params: RuleParams): ExecutorSource {
-  if (params.kind === 'errorCount' || params.kqlCondition) {
+  if (params.kind === 'errorCount' || params.kind === 'baseline' || params.kqlCondition) {
     return 'raw';
   }
   return windowSeconds(params) >= ALERT_MIN_SM_WINDOW_SECONDS ? 'sm' : 'raw';
@@ -70,6 +71,8 @@ export function executorSql(database: string, params: RuleParams): string {
       return source === 'sm' ? smFailedRateSql(database, params) : rawFailedRateSql(database, params);
     case 'errorCount':
       return rawErrorCountSql(database, params);
+    case 'baseline':
+      return baselineScoreSql(database, params, ALERT_LABEL_COLUMNS);
   }
 }
 

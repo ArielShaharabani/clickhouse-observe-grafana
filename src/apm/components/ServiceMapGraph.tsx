@@ -23,6 +23,7 @@ import { useNavigate } from 'react-router-dom';
 import { useApm } from '../ApmContext';
 import { APM_URL } from '../constants';
 import { useFiringAlerts } from '../alerts/useFiringAlerts';
+import { useBaseline } from '../baseline/useBaseline';
 import {
   isProbeRange,
   messagingConsumersQuery,
@@ -345,6 +346,7 @@ function Canvas({
   const [openPopover, setPopover] = useState<Popover | undefined>();
   const [findText, setFindText] = useState('');
   const [step, setStep] = useState(0);
+  const baseline = useBaseline(!compact);
   const [legendOpen, setLegendOpen] = useState(false);
   const [showLabels, setShowLabels] = useState(false);
   const fullscreen = useFullscreen(wrapper);
@@ -370,9 +372,9 @@ function Canvas({
         position: positions[n.id] ?? n.position,
         measured: sizes[n.id],
         selected: popover?.kind === 'node' && popover.id === n.id,
-        data: { ...n.data, matched: matchedIds.has(n.id), alerts: alertCounts.get(n.data.node.name) ?? 0 },
+        data: { ...n.data, matched: matchedIds.has(n.id), alerts: alertCounts.get(n.data.node.name) ?? 0, baseline: baseline.get(n.data.node.name) },
       })),
-    [base.nodes, positions, sizes, matchedIds, popover, alertCounts]
+    [base.nodes, positions, sizes, matchedIds, popover, alertCounts, baseline]
   );
   const edges = useMemo(
     () =>

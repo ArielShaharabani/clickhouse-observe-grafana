@@ -1,6 +1,6 @@
 import { WindowUnit } from './constants';
 
-export type AlertKind = 'latency' | 'failedRate' | 'errorCount';
+export type AlertKind = 'latency' | 'failedRate' | 'errorCount' | 'baseline';
 export type LatencyAggregation = 'avg' | 'p95' | 'p99';
 /** Kibana's "Group alerts by" fields. */
 export type GroupByField = 'service.name' | 'service.environment' | 'transaction.type' | 'transaction.name';

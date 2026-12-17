@@ -3,6 +3,7 @@
  * rule: our parameters live in an annotation as JSON, the labels make the rules findable.
  * Air-gapped: notifications go to Grafana contact points (email, webhook); no SaaS channel types.
  */
+import { DEFAULT_ALERT_SCORE } from '../baseline/model';
 
 /** Folder that holds every APM rule (created on first use). */
 export const ALERT_FOLDER_UID = 'apm-alerts';
@@ -54,6 +55,8 @@ export const ALERT_DEFAULTS = {
   latency: { threshold: 1500, unit: 'ms' },
   failedRate: { threshold: 30, unit: '%' },
   errorCount: { threshold: 25, unit: 'errors' },
+  /** Baseline deviation: the threshold is a robust z-score (baseline/model.ts), the warning cut by default. */
+  baseline: { threshold: DEFAULT_ALERT_SCORE, unit: 'score' },
   windowSize: 5,
   windowUnit: 'm',
   intervalMinutes: 1,
@@ -66,6 +69,7 @@ export const ALERT_RULE_TYPE_ID = {
   latency: 'apm.transaction_duration',
   failedRate: 'apm.transaction_error_rate',
   errorCount: 'apm.error_rate',
+  baseline: 'apm.baseline_deviation',
 } as const;
 
 /** Group-by fields per rule type (Kibana: error count has no transaction type). */
@@ -76,6 +80,7 @@ export const GROUP_BY_FIELDS = {
   name: 'transaction.name',
 } as const;
 export const GROUP_BY_OPTIONS = [GROUP_BY_FIELDS.service, GROUP_BY_FIELDS.environment, GROUP_BY_FIELDS.type, GROUP_BY_FIELDS.name] as const;
+export const BASELINE_GROUP_BY_OPTIONS = [GROUP_BY_FIELDS.service] as const;
 export const ERROR_COUNT_GROUP_BY_OPTIONS = [GROUP_BY_FIELDS.service, GROUP_BY_FIELDS.environment, GROUP_BY_FIELDS.name] as const;
 
 /** Alert history is read this far back (Grafana keeps it at least this long by default). */

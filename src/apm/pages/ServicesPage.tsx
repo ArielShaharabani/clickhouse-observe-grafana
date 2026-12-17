@@ -23,6 +23,8 @@ import {
 import { Link, useLocation } from 'react-router-dom';
 import { prefixRoute } from '../../utils/utils.routing';
 import { useApm } from '../ApmContext';
+import { HealthBadge } from '../baseline/HealthBadge';
+import { useBaseline } from '../baseline/useBaseline';
 import { ServiceAlertBadge } from '../alerts/ServiceAlertBadge';
 import { useFiringAlerts } from '../alerts/useFiringAlerts';
 import { CellActions } from '../components/CellActions';
@@ -41,6 +43,7 @@ import {
   DEFAULT_SERVICE_SORT,
   environmentsLabel,
   filterServices,
+  HealthScores,
   parseServiceSort,
   SERVICE_SORT_FIELD_OF_COLUMN,
   ServiceSort,
@@ -70,6 +73,7 @@ export function ServicesPage() {
   const settings = useApmSettings();
   const { timeRange } = search;
   const alertCounts = useFiringAlerts(refreshNonce, search.environment);
+  const health = useBaseline();
   const rangeSeconds = rangeSecondsOf(timeRange);
   const input = { database, tracesTable: config.logsTable, conditions, rangeSeconds };
 
@@ -84,8 +88,8 @@ export function ServicesPage() {
   // The inventory cap keeps the busiest services (Kibana's composite size), before the name filter.
   const capped = useMemo(() => byThroughput.slice(0, maxServices), [byThroughput, maxServices]);
   const rows = useMemo(
-    () => sortServices(filterServices(capped, nameQuery), sort, alertCounts),
-    [capped, nameQuery, sort.field, sort.direction, alertCounts] // eslint-disable-line react-hooks/exhaustive-deps
+    () => sortServices(filterServices(capped, nameQuery), sort, alertCounts, health),
+    [capped, nameQuery, sort.field, sort.direction, alertCounts, health] // eslint-disable-line react-hooks/exhaustive-deps
   );
   const page = parsePage(search.get(APM_URL.page), rows.length, pageSize);
   const pageRows = useMemo(() => rows.slice(page * pageSize, (page + 1) * pageSize), [rows, page, pageSize]);
@@ -149,7 +153,7 @@ export function ServicesPage() {
   useEffect(() => setLoading('inventory', loading), [loading, setLoading]);
   useEffect(() => () => setLoading('inventory', false), [setLoading]);
 
-  const columns = useServiceColumns(spark.data, alertCounts, sort.field === 'alerts', previous);
+  const columns = useServiceColumns(spark.data, alertCounts, sort.field === 'alerts', previous, health);
 
   if (table.error) {
     return (
@@ -233,7 +237,8 @@ function useServiceColumns(
   spark: Map<string, SparkPoint[]> | undefined,
   alertCounts: AlertCounts,
   sortedByAlerts: boolean,
-  previous: PreviousServices | undefined
+  previous: PreviousServices | undefined,
+  health: HealthScores
 ) {
   const styles = useStyles2(getStyles);
   const theme = useTheme2();
@@ -270,6 +275,13 @@ function useServiceColumns(
       cell: ({ row }: { row: { original: ServiceRow } }) => (
         <ServiceAlertBadge service={row.original.service} count={alertCounts.get(row.original.service) ?? 0} />
       ),
+    };
+    const healthColumn = {
+      id: 'health',
+      header: 'Health',
+      sortType: 'basic' as const,
+      sortDescFirst: true,
+      cell: ({ row }: { row: { original: ServiceRow } }) => <HealthBadge health={health.get(row.original.service)} />,
     };
     return [
       {
@@ -369,6 +381,7 @@ function useServiceColumns(
           ),
       },
     ]
+      .concat(health.size > 0 ? [healthColumn] : [])
       .concat(alertCounts.size > 0 || sortedByAlerts ? [alertsColumn] : [])
       .concat([
         {
@@ -378,7 +391,7 @@ function useServiceColumns(
           ),
         },
       ]);
-  }, [spark, styles, theme, search, location.search, alertCounts, sortedByAlerts, previous]);
+  }, [spark, styles, theme, search, location.search, alertCounts, sortedByAlerts, previous, health]);
 }
 
 /** Kibana's "What are these metrics?" help popover. */
