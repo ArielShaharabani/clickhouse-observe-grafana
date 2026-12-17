@@ -49,6 +49,7 @@ export function LogVolumeChart({ points, loading, bucketSeconds: bucket, title, 
   }, [points, theme, kind]);
   return (
     <ApmChart
+      partialWarning
       data-testid={kind === 'errors' ? 'apm-logs-errors-chart' : 'apm-logs-volume'}
       title={title ?? (kind === 'errors' ? 'Error logs' : 'Log volume')}
       note={
