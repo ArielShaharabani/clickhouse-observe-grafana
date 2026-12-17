@@ -110,8 +110,8 @@ export function dispatch(catalog: CatalogEntry[]): Dispatch {
       return metric ? [{ ...p, metric, toSeconds: LEGACY_MS.has(metric) ? 0.001 : 1 }] : [];
     }),
     hasDatabase: names.some((n) => n.startsWith('db.')),
-    hasMessaging: names.some((n) => n.startsWith('kafka.')),
-    hasSdkHealth: names.some((n) => n.startsWith('otel.sdk.')),
+    hasMessaging: names.some((n) => n.startsWith('kafka.') || n.startsWith('messaging.')),
+    hasSdkHealth: names.some((n) => n.startsWith('otel.sdk.') || n.startsWith('otelcol_')),
     emitted,
   };
 }
@@ -127,8 +127,8 @@ export function chosenRuntime(d: Dispatch, forced: string | undefined): Runtime 
 
 /** Metric families a dedicated section or dashboard draws; never auto-panelled (APM-MET-12). */
 const CLAIMED_PREFIXES = [
-  'jvm.', 'dotnet.', 'go.', 'v8js.', 'nodejs.', 'cpython.', 'process.', 'http.server.', 'http.client.', 'rpc.', 'db.', 'kafka.',
-  'otel.sdk.', 'kestrel.', 'aspnetcore.', 'system.', 'dns.', 'traces.span.metrics.', 'traces_service_graph_',
+  'jvm.', 'dotnet.', 'go.', 'v8js.', 'nodejs.', 'cpython.', 'process.', 'http.server.', 'http.client.', 'rpc.', 'db.', 'kafka.', 'messaging.',
+  'otel.sdk.', 'otelcol_', 'kestrel.', 'aspnetcore.', 'system.', 'dns.', 'traces.span.metrics.', 'traces_service_graph_',
 ];
 export const MAX_AUTO_PANELS = 6;
 

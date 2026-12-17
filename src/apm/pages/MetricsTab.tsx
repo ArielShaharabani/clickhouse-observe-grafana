@@ -17,6 +17,7 @@ import { useContract } from '../contracts/useContract';
 import { autoPanels, chosenRuntime } from '../metrics/dispatch';
 import { instanceChoices, NOT_SEEN_NOTE } from '../metrics/instanceChoices';
 import { INSTANCE_COLUMNS } from '../metrics/instanceColumns';
+import { SectionDef, visibleSections } from '../metrics/sections';
 import { RUNTIME_LABEL, RUNTIME_PANELS, resolvePanels } from '../metrics/panels';
 import { MetricsState, useMetricsScope } from '../metrics/useMetricsScope';
 
@@ -47,6 +48,7 @@ export function MetricsTab({ service }: { service: string }) {
           <RequestsSection protocols={d.protocols} scope={state.scope} handoff={state.handoff} />
         </CollapsableSection>
       )}
+      <Sections state={state} />
       <OtherMetrics state={state} />
       <CollapsableSection label={`Metric catalog (${catalog.length})`} isOpen={d.runtimes.length === 0}>
         <MetricCatalog catalog={catalog} handoff={state.handoff} />
@@ -148,6 +150,36 @@ function Runtime({ state }: { state: MetricsState }) {
           {missing.join(', ')}
         </details>
       )}
+    </CollapsableSection>
+  );
+}
+
+function Sections({ state }: { state: MetricsState }) {
+  const emitted = state.dispatch!.emitted;
+  const sections = useMemo(() => visibleSections(emitted), [emitted]);
+  return (
+    <>
+      {sections.map((s) => (
+        <PanelSection key={s.id} section={s} state={state} />
+      ))}
+    </>
+  );
+}
+
+function PanelSection({ section, state }: { section: SectionDef; state: MetricsState }) {
+  const styles = useStyles2(getStyles);
+  const emitted = state.dispatch!.emitted;
+  const { drawn } = useMemo(() => resolvePanels(section.panels, emitted), [section, emitted]);
+  if (drawn.length === 0) {
+    return null;
+  }
+  return (
+    <CollapsableSection label={section.label} isOpen={!section.collapsed}>
+      <div className={styles.grid} data-testid={`apm-metrics-section-${section.id}`}>
+        {drawn.map((def) => (
+          <MetricPanel key={def.id} def={def} scope={state.scope} handoff={state.handoff} />
+        ))}
+      </div>
     </CollapsableSection>
   );
 }

@@ -15,6 +15,7 @@ import { autoPanel, autoPanels, chosenRuntime, dispatch, PROTOCOLS } from '../me
 import { discoverMetricUrl, metricKql, visualizeMetricUrl } from '../metrics/handoff';
 import { INSTANCE_COLUMNS } from '../metrics/instanceColumns';
 import { JAVA_PANELS, PYTHON_PANELS, resolvePanels, RUNTIME_PANELS, RUNTIMES } from '../metrics/panels';
+import { SECTIONS, visibleSections } from '../metrics/sections';
 import { parseInstances } from '../metrics/useMetricsScope';
 import { requestPanels } from '../components/RequestsSection';
 import { toApmSeries } from '../components/MetricPanel';
@@ -176,7 +177,7 @@ describe('dispatch', () => {
 describe('panels', () => {
   it('drops series whose metric is absent and lists the missing names', () => {
     const { drawn, missing } = resolvePanels(JAVA_PANELS, new Set(['jvm.memory.used', 'jvm.memory.committed']));
-    expect(drawn.map((p) => p.id)).toEqual(['J03', 'J04']);
+    expect(drawn.map((p) => p.id)).toEqual(['J03', 'J04', 'J05']);
     expect(drawn[0].series).toHaveLength(2);
     expect(missing).toContain('jvm.memory.limit');
     expect(missing).toContain('jvm.cpu.time');
@@ -269,5 +270,63 @@ describe('infrastructure', () => {
     expect(q.sql).toContain('LEFT JOIN');
     const [row] = q.map([{ inst: 'i', host: 'h', container: 'c', cpu_cores: null, memory_bytes: 3, mem_src: 'jvm.memory.used', last_seen: 1000 }]);
     expect(row).toMatchObject({ cpuCores: null, memoryBytes: 3, container: 'c' });
+  });
+});
+
+describe('database, messaging and SDK sections', () => {
+  it('a section shows only when one of its metric families is emitted', () => {
+    expect(visibleSections(new Set(['jvm.thread.count'])).map((s) => s.id)).toEqual([]);
+    expect(visibleSections(new Set(['db.sql.connection.open', 'otel.sdk.span.live'])).map((s) => s.id)).toEqual(['database', 'sdk']);
+    expect(visibleSections(new Set(['messaging.process.duration'])).map((s) => s.id)).toEqual(['messaging']);
+    expect(SECTIONS.find((s) => s.id === 'sdk')?.collapsed).toBe(true);
+  });
+
+  it('dispatch flags messaging and SDK health from semconv and collector names', () => {
+    expect(dispatch([entry('messaging.client.sent.messages', 'counter')]).hasMessaging).toBe(true);
+    expect(dispatch([entry('otelcol_exporter_sent_spans', 'counter')]).hasSdkHealth).toBe(true);
+    expect(autoPanels([entry('messaging.client.sent.messages', 'counter')], false)).toEqual([]);
+  });
+
+  it('panel ids are unique and every panel has series', () => {
+    for (const s of SECTIONS) {
+      const ids = s.panels.map((p) => p.id);
+      expect(new Set(ids).size).toBe(ids.length);
+      s.panels.forEach((p) => expect(p.series.length).toBeGreaterThan(0));
+    }
+  });
+
+  it('draws only the pool panel of the emitted flavour', () => {
+    const db = SECTIONS[0].panels;
+    const go = resolvePanels(db, new Set(['db.sql.connection.open', 'db.sql.connection.max_open'])).drawn;
+    expect(go.map((p) => p.id)).toEqual(['D04']);
+    const net = resolvePanels(db, new Set(['db.client.connection.count', 'db.client.operation.duration'])).drawn;
+    expect(net.map((p) => p.id)).toEqual(['D01', 'D08', 'D03']);
+  });
+
+  it('pool SQL keys by pool name and hides an unlimited max_open', () => {
+    const d03 = SECTIONS[0].panels.find((p) => p.id === 'D03')!;
+    expect(seriesSql(scope, d03.series[0])).toContain("Attributes['db.client.connection.pool.name']");
+    const d04 = SECTIONS[0].panels.find((p) => p.id === 'D04')!;
+    expect(seriesSql(scope, d04.series[1])).toContain('Value > 0');
+    expect(seriesSql(scope, d04.series[1])).toContain('otel_metrics_gauge');
+  });
+
+  it('SDK exports split ok / failed by error.type and read the signal from the name', () => {
+    const s01 = SECTIONS[2].panels[0];
+    expect(s01.series[0].metrics).toContain('otel.sdk.exporter.log.exported');
+    const sql = seriesSql(scope, s01.series[0]);
+    expect(sql).toContain("splitByChar('.', MetricName)[4]");
+    expect(sql).toContain("Attributes['error.type'] != ''");
+  });
+
+  it('latency panels say percentiles are estimated; kafka latency converts ms to seconds', () => {
+    expect(SECTIONS[0].panels.find((p) => p.id === 'D08')!.note).toContain('estimated');
+    const kc3 = SECTIONS[1].panels.find((p) => p.id === 'KC3')!;
+    expect(kc3.series.every((s) => s.scale === 0.001)).toBe(true);
+  });
+
+  it('JVM memory pools panel keys by pool name', () => {
+    const j05 = JAVA_PANELS.find((p) => p.id === 'J05')!;
+    expect(seriesSql(scope, j05.series[0])).toContain("Attributes['jvm.memory.pool.name']");
   });
 });

@@ -76,6 +76,13 @@ export const JAVA_PANELS: PanelDef[] = [
   heapPanel('J03', 'Heap memory', 'heap'),
   heapPanel('J04', 'Non-heap memory', 'non_heap'),
   {
+    id: 'J05',
+    title: 'Memory used by pool',
+    note: `jvm.memory.used by jvm.memory.pool.name (heap and non-heap pools; the pool list is data-driven). ${levelNote}`,
+    format: 'bytes',
+    series: [level('sum', { label: 'pool', metric: 'jvm.memory.used', keyExpr: attr('jvm.memory.pool.name') })],
+  },
+  {
     id: 'J07',
     title: 'Threads by state',
     note: `jvm.thread.count (up-down counter). ${levelNote}`,
