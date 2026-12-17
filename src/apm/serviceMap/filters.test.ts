@@ -83,18 +83,19 @@ describe('applyMapFilters', () => {
     expect(names({ text: ' STR' })).toEqual(['stripe']);
   });
 
-  it('keeps the most-called nodes under a cap and groups the cut dependencies', () => {
+  it('keeps the busiest nodes (calls in or out) under a cap and groups the cut dependencies', () => {
     const r = applyMapFilters(GRAPH, { ...NONE, maxVisible: 3 }, { alertCounts: NO_ALERTS });
     const kept = r.graph.nodes.map((n) => n.name);
-    expect(kept).toEqual(expect.arrayContaining(['api', 'pg', 'web']));
+    // ingress receives nothing but sends 200: an entry service is never the first one cut
+    expect(kept).toEqual(expect.arrayContaining(['ingress', 'web', 'api']));
     const group = r.graph.nodes.find((n) => n.id === MORE_DEPENDENCIES_ID);
-    expect(group?.name).toBe('3 more dependencies');
-    expect(group?.members).toEqual(['cache', 'kafka', 'stripe']);
-    expect(r.groupedDependencies).toBe(3);
+    expect(group?.name).toBe('4 more dependencies');
+    expect(group?.members).toEqual(['cache', 'kafka', 'pg', 'stripe']);
+    expect(r.groupedDependencies).toBe(4);
     // callers keep one edge each into the group, summed
     const into = r.graph.edges.filter((e) => e.target === MORE_DEPENDENCIES_ID);
     expect(into.map((e) => [e.source, e.calls]).sort()).toEqual([
-      ['api', 40],
+      ['api', 120],
       ['web', 20],
     ]);
     expect(r.shown).toBe(3);
@@ -112,7 +113,7 @@ describe('applyMapFilters', () => {
 
   it('drops a service beyond the cap instead of grouping it', () => {
     const r = applyMapFilters(GRAPH, { ...NONE, kinds: ['service'], maxVisible: 2 }, { alertCounts: NO_ALERTS });
-    expect(r.graph.nodes.map((n) => n.name).sort()).toEqual(['api', 'web']);
+    expect(r.graph.nodes.map((n) => n.name).sort()).toEqual(['ingress', 'web']);
     expect(r.graph.nodes.some((n) => n.id === MORE_DEPENDENCIES_ID)).toBe(false);
     expect(r.cut).toBe(2);
   });

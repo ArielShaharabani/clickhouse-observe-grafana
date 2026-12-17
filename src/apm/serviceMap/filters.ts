@@ -196,7 +196,11 @@ function capNodes(graph: ServiceGraph, max: number | null, reveal: boolean): { g
   if (max === null || graph.nodes.length <= max) {
     return { graph, grouped: 0 };
   }
-  const ranked = [...graph.nodes].sort((a, b) => b.calls - a.calls || a.name.localeCompare(b.name));
+  // Rank by traffic in either direction: an entry service (load generator, browser) receives no calls but sends many.
+  const sent = new Map<string, number>();
+  graph.edges.forEach((e) => sent.set(e.source, (sent.get(e.source) ?? 0) + e.calls));
+  const traffic = (n: ServiceGraph['nodes'][number]) => Math.max(n.calls, sent.get(n.id) ?? 0);
+  const ranked = [...graph.nodes].sort((a, b) => traffic(b) - traffic(a) || a.name.localeCompare(b.name));
   const kept = new Set(ranked.slice(0, max).map((n) => n.id));
   const cutDependencies = ranked.slice(max).filter((n) => n.kind !== 'service');
   if (reveal) {
