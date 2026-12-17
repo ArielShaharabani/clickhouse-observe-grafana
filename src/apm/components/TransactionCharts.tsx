@@ -93,7 +93,7 @@ export function TransactionCharts({ service, transactionType, transactionName, c
         bucketMs={chartBucket * 1000}
         onBrush={onBrush}
         loading={series.loading}
-        annotations={deployments}
+        annotations={kind === 'latency' ? deployments : undefined}
         note={[help, sourceNote(series.source)].filter(Boolean).join(' ')}
         actions={<HandoffButtons scope={scope} kind={kind} />}
       />
