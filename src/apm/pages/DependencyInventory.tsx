@@ -6,7 +6,7 @@
 import React, { useCallback, useEffect, useMemo } from 'react';
 import { css } from '@emotion/css';
 import { GrafanaTheme2 } from '@grafana/data';
-import { Alert, Icon, LoadingPlaceholder, Tooltip, useStyles2 } from '@grafana/ui';
+import { Alert, Combobox, Icon, LoadingPlaceholder, Pagination, Tooltip, useStyles2 } from '@grafana/ui';
 import { useLocation } from 'react-router-dom';
 import { useApm } from '../ApmContext';
 import { DependencyName } from '../components/DependencyName';
@@ -18,6 +18,8 @@ import { APPROXIMATE_NOTE, isProbeRange } from '../contracts/probe';
 import { useContract } from '../contracts/useContract';
 import { bucketSeconds, rangeSecondsOf, SPARKLINE_BUCKETS } from '../sql/buckets';
 import { APM_URL } from '../constants';
+import { DEFAULT_DEPENDENCY_SORT, DependencySortField, parseDependencySort, sortDependencies } from '../dependenciesTable';
+import { DEFAULT_TRACE_PAGE_SIZE, parsePage, parsePageSize, TRACE_PAGE_SIZES } from '../tracesTable';
 import { comparisonOf, shiftRange } from './ServicePage';
 import { dependencyLink } from './dependencyLinks';
 
@@ -35,10 +37,31 @@ export function DependencyInventory() {
   const rangeSeconds = rangeSecondsOf(timeRange);
   const base = { database, tracesTable: config.logsTable, conditions };
   const table = useContract(dependencyInventoryQuery({ ...base, rangeSeconds }), config.datasourceUid, timeRange, refreshNonce);
-  const rows = useMemo(() => [...(table.data ?? [])].sort((a, b) => b.impact - a.impact), [table.data]);
+  const byImpact = useMemo(() => sortDependencies(table.data ?? [], DEFAULT_DEPENDENCY_SORT), [table.data]);
+  const sort = parseDependencySort(search.get(APM_URL.sortField), search.get(APM_URL.sortDirection));
+  const rows = useMemo(() => sortDependencies(table.data ?? [], sort), [table.data, sort.field, sort.direction]); // eslint-disable-line react-hooks/exhaustive-deps
+  const pageSize = parsePageSize(search.get(APM_URL.pageSize));
+  const page = parsePage(search.get(APM_URL.page), rows.length, pageSize);
+  const pageRows = useMemo(() => rows.slice(page * pageSize, (page + 1) * pageSize), [rows, page, pageSize]);
+  const { setApm } = search;
+  const onSort = useCallback(
+    (sortBy: Array<{ id: string; desc?: boolean }>) => {
+      const next = sortBy[0] ? { field: sortBy[0].id as DependencySortField, direction: sortBy[0].desc ? 'desc' : 'asc' } : DEFAULT_DEPENDENCY_SORT;
+      if (next.field === sort.field && next.direction === sort.direction) {
+        return;
+      }
+      const isDefault = next.field === DEFAULT_DEPENDENCY_SORT.field && next.direction === DEFAULT_DEPENDENCY_SORT.direction;
+      setApm({
+        [APM_URL.sortField]: isDefault ? undefined : next.field,
+        [APM_URL.sortDirection]: isDefault ? undefined : next.direction,
+        [APM_URL.page]: undefined,
+      });
+    },
+    [setApm, sort.field, sort.direction]
+  );
   const bucket = bucketSeconds(rangeSeconds, SPARKLINE_BUCKETS);
   const sourceNote = isProbeRange(rangeSeconds) ? DEPENDENCY_SOURCE_NOTE + APPROXIMATE_NOTE : DEPENDENCY_SOURCE_NOTE;
-  const destinations = rows.slice(0, SPARKLINE_DEPENDENCIES).map((r) => r.name);
+  const destinations = byImpact.slice(0, SPARKLINE_DEPENDENCIES).map((r) => r.name);
   const spark = useContract(
     destinations.length > 0
       ? dependencySeriesQuery({ ...base, bucketSeconds: bucket, by: 'dependency', scope: { destinations }, rangeSeconds })
@@ -117,7 +140,34 @@ export function DependencyInventory() {
           <ComparisonSelect />
         </span>
       </div>
-      <DependencyTable previous={previous} rows={rows} nameHeader="Dependency" renderName={renderName} renderActions={renderActions} series={spark.data} bucketSeconds={bucket} />
+      <DependencyTable
+        previous={previous}
+        rows={pageRows}
+        nameHeader="Dependency"
+        renderName={renderName}
+        renderActions={renderActions}
+        series={spark.data}
+        bucketSeconds={bucket}
+        controlledSort={{ id: sort.field, desc: sort.direction === 'desc', onSort }}
+      />
+      <div className={styles.pager} data-testid="apm-dependencies-pager">
+        <span>Rows per page</span>
+        <Combobox
+          aria-label="Rows per page"
+          width={8}
+          value={pageSize}
+          options={TRACE_PAGE_SIZES.map((n) => ({ label: String(n), value: n }))}
+          onChange={(o) =>
+            setApm({ [APM_URL.pageSize]: o.value === DEFAULT_TRACE_PAGE_SIZE ? undefined : String(o.value), [APM_URL.page]: undefined })
+          }
+        />
+        <Pagination
+          currentPage={page + 1}
+          numberOfPages={Math.max(1, Math.ceil(rows.length / pageSize))}
+          onNavigate={(p) => setApm({ [APM_URL.page]: p > 1 ? String(p - 1) : undefined })}
+          hideWhenSinglePage
+        />
+      </div>
     </div>
   );
 }
@@ -133,6 +183,15 @@ export const getStyles = (theme: GrafanaTheme2) => ({
   `,
   comparison: css`
     margin-left: auto;
+  `,
+  pager: css`
+    display: flex;
+    align-items: center;
+    justify-content: flex-end;
+    gap: ${theme.spacing(1)};
+    margin-top: ${theme.spacing(1)};
+    color: ${theme.colors.text.secondary};
+    font-size: ${theme.typography.bodySmall.fontSize};
   `,
   nameCell: css`
     display: inline-flex;

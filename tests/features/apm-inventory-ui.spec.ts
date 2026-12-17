@@ -23,4 +23,10 @@ test.describe('APM inventory UI', () => {
     await page.getByTestId('apm-services-help-link').click();
     await expect(page.getByTestId('apm-services-help')).toContainText('Failed transaction rate');
   });
+  test('dependencies sort lives in the URL', async ({ page }) => {
+    await page.goto(`${APM}/dependencies?${LAB}`);
+    await expect(page.getByTestId('apm-dependencies')).toBeVisible();
+    await page.getByTestId('apm-dependencies').getByRole('button', { name: 'Latency (avg.)' }).click();
+    await expect(page).toHaveURL(/sortField=latencyMs/);
+  });
 });
