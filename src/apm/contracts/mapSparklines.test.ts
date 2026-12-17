@@ -12,7 +12,10 @@ describe('mapSparklinesQuery', () => {
     expect(sql).toContain('INTERVAL 60 SECOND');
   });
   it('an edge to a dependency filters the destination of the source client spans', () => {
-    const { sql } = mapSparklinesQuery({ ...base, scope: { kind: 'edgeToDependency', source: 'a', destinations: ['pg'] } });
+    const { sql } = mapSparklinesQuery({
+      ...base,
+      scope: { kind: 'edgeToDependency', source: 'a', destinations: ['pg'] },
+    });
     expect(sql).toContain("ServiceName = 'a'");
     expect(sql).toContain("SpanKind IN ('Client', 'Producer')");
     expect(sql).toContain("dep IN ('pg')");

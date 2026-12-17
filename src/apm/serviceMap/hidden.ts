@@ -12,7 +12,10 @@ export function hiddenFromUrl(value: string | null | undefined): string[] {
   if (!value) {
     return [];
   }
-  const ids = value.split(LIST_SEP).map(decode).filter((id) => id !== '');
+  const ids = value
+    .split(LIST_SEP)
+    .map(decode)
+    .filter((id) => id !== '');
   return [...new Set(ids)];
 }
 

@@ -9,7 +9,14 @@ const node = (id: string, kind: 'service' | 'db' | 'external', name = id.replace
   failed: 0,
   latencyMs: 1,
 });
-const edge = (source: string, target: string) => ({ id: `${source}->${target}`, source, target, calls: 1, failed: 0, latencyMs: 1 });
+const edge = (source: string, target: string) => ({
+  id: `${source}->${target}`,
+  source,
+  target,
+  calls: 1,
+  failed: 0,
+  latencyMs: 1,
+});
 const graph: ServiceGraph = {
   nodes: [node('a', 'service'), node('b', 'service'), node('>pg', 'db', 'postgresql'), node('>x', 'external', 'x.com')],
   edges: [edge('a', 'b'), edge('a', '>pg'), edge('b', '>pg'), edge('b', '>x')],

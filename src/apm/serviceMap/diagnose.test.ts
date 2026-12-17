@@ -2,7 +2,14 @@ import { diagnosePair, diagnoseService, FINDING_TEXT, missingConnectionsHint } f
 import { ServiceGraph } from './graph';
 
 const svc = (id: string) => ({ id, name: id, kind: 'service' as const, calls: 1, failed: 0, latencyMs: 1 });
-const edge = (source: string, target: string) => ({ id: `${source}-${target}`, source, target, calls: 1, failed: 0, latencyMs: 1 });
+const edge = (source: string, target: string) => ({
+  id: `${source}-${target}`,
+  source,
+  target,
+  calls: 1,
+  failed: 0,
+  latencyMs: 1,
+});
 const graph: ServiceGraph = {
   nodes: [svc('a'), svc('b'), svc('c'), svc('lonely')],
   edges: [edge('a', 'b'), edge('b', 'c')],

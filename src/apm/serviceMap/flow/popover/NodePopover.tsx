@@ -1,12 +1,14 @@
 /** Click popover of a map node (Kibana APM-DEPMAP-09): stats, group members and the hand-off buttons. */
 import React, { useEffect, useMemo } from 'react';
-import { IconButton, LinkButton, useStyles2 } from '@grafana/ui';
+import { Button, IconButton, LinkButton, useStyles2 } from '@grafana/ui';
 import { useApm } from '../../../ApmContext';
 import { serviceResourcesQuery } from '../../../contracts/mapResources';
 import { metricConditions } from '../../../contracts/metrics';
 import { useContract } from '../../../contracts/useContract';
 import { NodePopoverProps } from '../model';
+import { MiniCharts } from './MiniCharts';
 import { popoverStyles } from './Popover.styles';
+import { nodeSparkScope } from './sparkScope';
 import {
   approximateNote,
   callStats,
@@ -18,7 +20,17 @@ import {
   StatLine,
 } from './stats';
 
-export function NodePopover({ node, scale, links, alerts, onClose }: NodePopoverProps) {
+export function NodePopover({
+  node,
+  scale,
+  links,
+  alerts,
+  onHide,
+  dependencyIds = [],
+  connectionsHint,
+  onDiagnose,
+  onClose,
+}: NodePopoverProps) {
   const styles = useStyles2(popoverStyles);
   useEscape(onClose);
   const isGroup = node.kind === 'group';
@@ -53,6 +65,23 @@ export function NodePopover({ node, scale, links, alerts, onClose }: NodePopover
             ...resourceStats(resources),
           ]}
         />
+      )}
+      {!isGroup && <MiniCharts scope={nodeSparkScope(node)} />}
+      {connectionsHint && (
+        <p className={styles.note} data-testid="apm-map-popover-missing">
+          {connectionsHint}{' '}
+          {onDiagnose && (
+            <Button
+              size="sm"
+              variant="secondary"
+              fill="text"
+              onClick={onDiagnose}
+              data-testid="apm-map-popover-diagnose"
+            >
+              {POPOVER_LABEL.diagnose}
+            </Button>
+          )}
+        </p>
       )}
       {!!alerts?.count && (
         <p className={styles.note} data-testid="apm-map-popover-alerts">
