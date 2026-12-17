@@ -1,3 +1,4 @@
+import { serviceDashboardTag, toDashboardRefs } from '../dashboards';
 import { serviceNamesQuery } from '../alerts/serviceNames';
 import { buildAlertRows, filterRows } from '../alerts/alertRows';
 import { labelsOfTags, toHistoryEvent } from '../alerts/api';
@@ -227,5 +228,21 @@ describe('service names for the rule form picker', () => {
     const q = serviceNamesQuery('otel');
     expect(q.sql).toContain('SELECT DISTINCT ServiceName');
     expect(q.map([{ service: 'b' }, { service: '' }, { service: 'a' }])).toEqual(['b', 'a']);
+  });
+});
+
+describe('investigation guide and related dashboards', () => {
+  const buildCtx = { datasourceUid: 'ds', database: 'otel' };
+  it('stores the guide in the description annotation and omits it when blank', () => {
+    const withGuide = buildRule(params('latency', { guide: '# Runbook\nCheck the DB' }), buildCtx) as { annotations: Record<string, string> };
+    expect(withGuide.annotations.description).toBe('# Runbook\nCheck the DB');
+    const blank = buildRule(params('latency', { guide: '  ' }), buildCtx) as { annotations: Record<string, string> };
+    expect(blank.annotations.description).toBeUndefined();
+  });
+  it('maps dashboard search rows and the service tag', () => {
+    expect(serviceDashboardTag('checkout')).toBe('service.name:checkout');
+    expect(toDashboardRefs([{ uid: 'a', title: 'A', url: '/d/a/a', tags: ['x'], folderTitle: 'F' }, { title: 'no uid' }])).toEqual([
+      { uid: 'a', title: 'A', url: '/d/a/a', tags: ['x'], folder: 'F' },
+    ]);
   });
 });

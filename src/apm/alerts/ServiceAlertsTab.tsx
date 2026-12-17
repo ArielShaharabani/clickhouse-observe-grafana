@@ -28,6 +28,7 @@ import { deleteApmRule, listAlertHistory, setRulePaused } from './api';
 import { AlertRow, buildAlertRows, filterRows, StatusFilter } from './alertRows';
 import { ALERT_API } from './constants';
 import { recoveredAlerts } from './history';
+import { GuideMarkdown } from './GuideMarkdown';
 import { KIND_LABEL, KIND_UNIT } from './ruleModel';
 import { RuleFlyout } from './RuleFlyout';
 import { AlertKind, ApmRule, ApmRuleState } from './types';
@@ -325,6 +326,22 @@ function AlertDetails({ row, onClose }: { row: AlertRow; onClose: () => void }) 
           </a>
           <Link to={serviceTo}>Open {params.service}</Link>
         </Stack>
+        {params.guide?.trim() && (
+          <section data-testid="apm-alert-guide">
+            <h5>Investigation guide</h5>
+            <GuideMarkdown text={params.guide} />
+          </section>
+        )}
+        {(params.dashboards ?? []).length > 0 && (
+          <section data-testid="apm-alert-dashboards">
+            <h5>Related dashboards</h5>
+            {(params.dashboards ?? []).map((d) => (
+              <div key={d.uid}>
+                <a href={`${config.appSubUrl}/d/${encodeURIComponent(d.uid)}`}>{d.title}</a>
+              </div>
+            ))}
+          </section>
+        )}
       </div>
     </Drawer>
   );

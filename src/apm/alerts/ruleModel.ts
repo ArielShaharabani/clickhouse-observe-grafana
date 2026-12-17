@@ -6,6 +6,7 @@
 import {
   ALERT_DEFAULTS,
   ALERT_FOLDER_UID,
+  ALERT_GUIDE_ANNOTATION,
   ALERT_GROUP_PREFIX,
   ALERT_LABEL,
   ALERT_PARAMS_ANNOTATION,
@@ -98,6 +99,7 @@ export function buildRule(params: RuleParams, ctx: { datasourceUid: string; data
     annotations: {
       [ALERT_PARAMS_ANNOTATION]: JSON.stringify(params),
       [ALERT_SUMMARY_ANNOTATION]: summary(params),
+      ...(params.guide?.trim() ? { [ALERT_GUIDE_ANNOTATION]: params.guide } : {}),
       [ALERT_VALUE_ANNOTATION]: `{{ printf "%.2f" $values.${ALERT_REF.reduce}.Value }}`,
     },
     ...(params.contactPoint ? { notification_settings: { receiver: params.contactPoint } } : {}),
