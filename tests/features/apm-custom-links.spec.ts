@@ -18,8 +18,11 @@ test('creates a custom link, uses it in the Investigate menu and deletes it', as
   await row.getByLabel('Custom link label').fill(LABEL);
   await row.getByLabel('Custom link URL').fill('https://example.test/t?trace={{trace.id}}&svc={{service.name}}');
   await expect(row.getByTestId('apm-custom-link-preview')).toContainText('svc=checkout');
-  await page.getByRole('button', { name: /^Save/ }).click();
-  await page.waitForLoadState('load');
+  // Wait for the settings write itself, or the next navigation can beat it.
+  await Promise.all([
+    page.waitForResponse((r) => r.url().includes('/settings') && r.request().method() === 'POST'),
+    page.getByRole('button', { name: /^Save/ }).click(),
+  ]);
 
   await page.goto(TXN);
   await page.getByRole('link', { name: /^GET|^POST|\// }).first().click();
@@ -32,8 +35,11 @@ test('creates a custom link, uses it in the Investigate menu and deletes it', as
   await page.goto(CONFIG);
   const mine = page.getByTestId('apm-custom-link-row').filter({ has: page.getByLabel('Custom link label') }).last();
   await mine.getByLabel('Delete custom link').click();
-  await page.getByRole('button', { name: /^Save/ }).click();
-  await page.waitForLoadState('load');
+  // Wait for the settings write itself, or the next navigation can beat it.
+  await Promise.all([
+    page.waitForResponse((r) => r.url().includes('/settings') && r.request().method() === 'POST'),
+    page.getByRole('button', { name: /^Save/ }).click(),
+  ]);
   await page.goto(CONFIG);
   await expect(page.locator(`input[value="${LABEL}"]`)).toHaveCount(0);
 });

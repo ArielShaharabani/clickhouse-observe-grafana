@@ -17,6 +17,8 @@ export interface ResolvedField {
   jsonContainer?: boolean;
   /** Set when the field's ClickHouse type is an integer: a non-integer literal must never be compared to it directly. */
   integer?: IntSpec;
+  /** The plugin's own computed expression (FieldModel.trustedExpr): emitted as is, not quoted as a name. */
+  trustedExpr?: boolean;
 }
 
 /**
@@ -117,6 +119,9 @@ function resolvedOf(field: FieldModel, config: SourceConfig): ResolvedField {
   const integer = integerSpec(field.rawType);
   if (integer && !out.array) {
     out.integer = integer;
+  }
+  if (field.trustedExpr) {
+    out.trustedExpr = true;
   }
   return out;
 }

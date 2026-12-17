@@ -17,6 +17,8 @@ const DESTINATION_FIELD: FieldModel = {
   type: 'string',
   source: 'column',
   rawType: 'String',
+  // The destination expression is the plugin's own SQL, not a column name: the KQL compiler must not quote it.
+  trustedExpr: true,
 };
 
 /** The discovered fields plus the virtual ones (once each). */

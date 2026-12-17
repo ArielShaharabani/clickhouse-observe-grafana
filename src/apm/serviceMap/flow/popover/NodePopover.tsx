@@ -110,6 +110,23 @@ export function NodePopover({
         <LinkButton size="sm" variant="secondary" href={links.discover} data-testid="apm-map-popover-discover">
           {POPOVER_LABEL.discover}
         </LinkButton>
+        {onHide && (
+          <Button size="sm" variant="secondary" fill="text" icon="eye-slash" onClick={() => onHide([node.id])} data-testid="apm-map-popover-hide">
+            Hide node
+          </Button>
+        )}
+        {onHide && dependencyIds.length > 0 && (
+          <Button
+            size="sm"
+            variant="secondary"
+            fill="text"
+            icon="eye-slash"
+            onClick={() => onHide(dependencyIds)}
+            data-testid="apm-map-popover-hide-deps"
+          >
+            Hide its dependencies ({dependencyIds.length})
+          </Button>
+        )}
       </div>
     </div>
   );

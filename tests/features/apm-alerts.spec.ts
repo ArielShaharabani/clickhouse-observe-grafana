@@ -30,7 +30,8 @@ test.describe('APM alerts', () => {
     const flyout = page.getByTestId('apm-rule-flyout');
     await expect(flyout.getByRole('textbox', { name: 'Rule name' })).toHaveValue('Error count threshold');
     await expect(page.getByTestId('apm-rule-save')).toBeDisabled();
-    await flyout.locator('#apm-rule-service-select').click();
+    // The picker lists every service in a scrolling list: type to filter it to one.
+    await flyout.locator('#apm-rule-service-select').fill('payment');
     await page.getByRole('option', { name: 'payment' }).click();
     await expect(flyout.getByRole('textbox', { name: 'Rule name' })).toHaveValue('Error count threshold | payment');
     await expect(page.getByTestId('apm-rule-save')).toBeEnabled();
