@@ -29,6 +29,7 @@ import { environmentCondition, environmentLabel, environmentsQuery } from '../co
 import { useContract } from '../contracts/useContract';
 import { resolveApmSettings, useApmSettings } from '../settings';
 import { useApmSearch } from '../state/useApmSearch';
+import { withVirtualFields } from '../virtualFields';
 
 /** Top-level APM pages, in tab order. */
 export const APM_TABS = [
@@ -80,7 +81,9 @@ function ApmShellBody({ children }: { children: React.ReactNode }) {
   const searchPlaceholder = /\/apm\/services\/[^/]+/.test(pathname) ? SERVICE_SEARCH_PLACEHOLDER : SEARCH_PLACEHOLDER;
 
   const discovery = useFieldDiscovery(config, timeRange, { textIndexes: false });
-  const fieldIndex = useMemo(() => buildFieldIndex(discovery.fields), [discovery.fields]);
+  const fields = useMemo(() => withVirtualFields(discovery.fields), [discovery.fields]);
+  const fieldIndex = useMemo(() => buildFieldIndex(fields), [fields]);
+  const fieldsContext = useMemo(() => ({ ...discovery, fields }), [discovery, fields]);
   const { loadValues, loadMapKeys } = useAutocompleteSources({
     config,
     query: { ...DEFAULT_LOGS_QUERY_STATE, search: search.search, filters: search.filters },
@@ -152,7 +155,7 @@ function ApmShellBody({ children }: { children: React.ReactNode }) {
   return (
     <div className={styles.page} data-testid="apm-page">
       <QueryProgress active={anyLoading} variant="bar" />
-      <FieldsContext.Provider value={discovery}>
+      <FieldsContext.Provider value={fieldsContext}>
         <QueryBar
           hideDataViewPicker
           placeholder={searchPlaceholder}

@@ -41,4 +41,11 @@ test.describe('APM dependencies', () => {
     await expect(page.getByTestId('apm-time-spent')).toBeVisible();
     await expect(page.getByTestId('apm-service-dependencies-table')).toBeVisible();
   });
+
+  test('the search bar filters dependencies by span.destination.service.resource', async ({ page }) => {
+    await page.goto(`${APM}/dependencies?${LAB}&q=${encodeURIComponent('span.destination.service.resource:"postgresql"')}`);
+    await expect(page.getByTestId('apm-dependencies')).toBeVisible();
+    await expect(page.getByRole('link', { name: 'postgresql' }).first()).toBeVisible();
+    await expect(page.getByRole('link', { name: 'redis' })).toHaveCount(0);
+  });
 });
