@@ -4,11 +4,15 @@
  * point, or a new email / webhook one: the deployment is air-gapped) and a preview of what the rule's
  * query returns right now.
  */
-import React, { useState } from 'react';
+import React, { useMemo, useState } from 'react';
 import { css } from '@emotion/css';
-import { GrafanaTheme2 } from '@grafana/data';
-import { Alert, Button, Combobox, Drawer, Field, Input, Stack, useStyles2 } from '@grafana/ui';
+import { dateTime, GrafanaTheme2, TimeRange } from '@grafana/data';
+import { Alert, Button, Combobox, Drawer, Field, Input, MultiCombobox, Stack, TagsInput, useStyles2 } from '@grafana/ui';
+import { useFields } from '../../components/FieldsContext';
+import { buildFieldIndex } from '../../sql/fields';
 import { useApm } from '../ApmContext';
+import { ApmChart, ApmSeries } from '../components/ApmChart';
+import { bucketSeconds, CHART_BUCKETS } from '../sql/buckets';
 import { environmentLabel } from '../contracts/environments';
 import { ContractQuery, Row, useContract } from '../contracts/useContract';
 import { errMsg } from '../../errMsg';
@@ -16,8 +20,11 @@ import { formatDuration } from '../format';
 import { createApmRule, createContactPoint, listContactPoints, RuleContext, updateApmRule } from './api';
 import { CONTACT_POINT_TYPES, WINDOW_UNITS, WindowUnit } from './constants';
 import { ALERT_LABEL_COLUMNS, executorSource, executorSql } from './executors';
+import { effectiveGroupBy, groupByOptions } from './groupBy';
+import { compileKql } from './kqlFilter';
+import { previewSeriesQuery } from './previewSeries';
 import { KIND_LABEL, KIND_UNIT } from './ruleModel';
-import { LatencyAggregation, RuleParams } from './types';
+import { GroupByField, LatencyAggregation, RuleParams } from './types';
 import { useAsync } from './useAsync';
 
 interface Props {
@@ -37,11 +44,23 @@ const UNIT_LABELS: Record<WindowUnit, string> = { s: 'seconds', m: 'minutes', h:
 const NO_CONTACT_POINT = '';
 const NEW_CONTACT_POINT = '__new__';
 const PREVIEW_LIMIT = 8;
+/** The preview chart shows the metric over this long, ending now. */
+const PREVIEW_HOURS = 24;
+const HOUR_MS = 3_600_000;
+const PREVIEW_SECONDS = PREVIEW_HOURS * 3600;
+const LINE_COLOR = '#6092C0';
+const THRESHOLD_COLOR = '#E7664C';
+const PERCENT = 100;
 
 export function RuleFlyout({ initial, uid, onClose, onSaved }: Props) {
   const styles = useStyles2(getStyles);
   const { config, database, search, refreshNonce } = useApm();
-  const [p, setP] = useState<RuleParams>(initial);
+  const { fields } = useFields();
+  const fieldIndex = useMemo(() => buildFieldIndex(fields), [fields]);
+  const [draft, setP] = useState<RuleParams>(initial);
+  // The KQL filter is compiled on every edit and travels with the rule as SQL.
+  const kql = useMemo(() => compileKql(draft.kql ?? '', config, fieldIndex), [draft.kql, config, fieldIndex]);
+  const p = useMemo<RuleParams>(() => ({ ...draft, kqlCondition: kql.condition }), [draft, kql.condition]);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string>();
   const [contact, setContact] = useState({
@@ -55,7 +74,7 @@ export function RuleFlyout({ initial, uid, onClose, onSaved }: Props) {
   const creatingContact = p.contactPoint === NEW_CONTACT_POINT;
 
   const preview = useContract(previewQuery(database, p), config.datasourceUid, search.timeRange, refreshNonce);
-  const invalid = !p.name.trim() || !(p.threshold >= 0) || p.windowSize < 1 || (creatingContact && (!contact.name.trim() || !contact.target.trim()));
+  const invalid = Boolean(kql.error) || !p.name.trim() || !(p.threshold >= 0) || p.windowSize < 1 || (creatingContact && (!contact.name.trim() || !contact.target.trim()));
 
   const save = async () => {
     setSaving(true);
@@ -116,6 +135,19 @@ export function RuleFlyout({ initial, uid, onClose, onSaved }: Props) {
             </Field>
           </Stack>
         )}
+        <Field
+          label="KQL filter"
+          description="Optional. Same syntax as the APM search bar, on the span columns; the rule then reads raw spans."
+          invalid={Boolean(kql.error)}
+          error={kql.error}
+        >
+          <Input
+            value={p.kql ?? ''}
+            aria-label="KQL filter"
+            placeholder='SpanName:"GET /api" and ResourceAttributes.service.version:3.2.0'
+            onChange={(e) => patch({ kql: e.currentTarget.value })}
+          />
+        </Field>
         <Stack gap={2} wrap="wrap" alignItems="flex-end">
           {p.kind === 'latency' && (
             <Field label="When">
@@ -158,6 +190,16 @@ export function RuleFlyout({ initial, uid, onClose, onSaved }: Props) {
             </Stack>
           </Field>
         </Stack>
+        <PreviewChart params={p} />
+        <Field label="Group alerts by" description="One alert per distinct value of these fields.">
+          <MultiCombobox
+            width={60}
+            id="apm-rule-groupby"
+            value={effectiveGroupBy(p)}
+            options={groupByOptions(p.kind).map((f) => ({ value: f, label: f }))}
+            onChange={(opts) => patch({ groupBy: opts.map((o) => o.value as GroupByField) })}
+          />
+        </Field>
         <Preview rows={preview.data} loading={preview.loading} error={preview.error} params={p} />
 
         <h4 className={styles.section}>Schedule</h4>
@@ -183,6 +225,11 @@ export function RuleFlyout({ initial, uid, onClose, onSaved }: Props) {
             />
           </Field>
         </Stack>
+
+        <h4 className={styles.section}>Details</h4>
+        <Field label="Tags">
+          <TagsInput tags={p.tags ?? []} placeholder="Add a tag" onChange={(tags) => patch({ tags })} />
+        </Field>
 
         <h4 className={styles.section}>Notification</h4>
         <Field label="Contact point" description="Grafana contact points (email or webhook). Empty: the notification policy decides.">
@@ -252,6 +299,44 @@ function keepFlyoutOpen(e: React.KeyboardEvent) {
     e.stopPropagation();
   }
 }
+
+/** The rule's metric over the last 24 h with the threshold as a dashed line (empty when there is no data). */
+function PreviewChart({ params }: { params: RuleParams }) {
+  const { config, database, refreshNonce } = useApm();
+  const [range] = useState<TimeRange>(() => {
+    const to = Date.now();
+    return { from: dateTime(to - PREVIEW_HOURS * HOUR_MS), to: dateTime(to), raw: { from: `now-${PREVIEW_HOURS}h`, to: 'now' } };
+  });
+  const bucket = bucketSeconds(PREVIEW_SECONDS, CHART_BUCKETS);
+  const query = useMemo(() => previewSeriesQuery(database, params, bucket), [database, params, bucket]);
+  const result = useContract(query, config.datasourceUid, range, refreshNonce);
+  const scale = params.kind === 'failedRate' ? PERCENT : 1;
+  const series = useMemo<ApmSeries[]>(() => {
+    const points = (result.data ?? []).map((pt) => ({ time: pt.time, value: pt.value === null ? null : pt.value / scale }));
+    const threshold = points.map((pt) => ({ time: pt.time, value: params.threshold / scale }));
+    return [
+      { name: KIND_LABEL[params.kind], color: LINE_COLOR, points },
+      { name: 'Threshold', color: THRESHOLD_COLOR, points: threshold, dashed: true },
+    ];
+  }, [result.data, params.kind, params.threshold, scale]);
+  return (
+    <div data-testid="apm-rule-chart">
+      <ApmChart
+        title={`${KIND_LABEL[params.kind]} over the last ${PREVIEW_HOURS} h`}
+        series={series}
+        format={params.kind === 'latency' ? 'duration' : params.kind === 'failedRate' ? 'percent' : 'count'}
+        timeRange={range}
+        bucketMs={bucket * 1000}
+        onBrush={noBrush}
+        loading={result.loading}
+        height={160}
+        note={result.error ?? `From ${result.source === 'sm' ? 'spanmetrics' : 'raw spans'}; all groups together.`}
+      />
+    </div>
+  );
+}
+
+function noBrush() {}
 
 /** The groups the rule's query returns now, with the ones above the threshold marked. */
 function Preview({ rows, loading, error, params }: { rows: PreviewRow[] | undefined; loading: boolean; error?: string; params: RuleParams }) {

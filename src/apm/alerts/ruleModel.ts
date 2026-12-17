@@ -16,6 +16,7 @@ import {
   WINDOW_UNITS,
 } from './constants';
 import { executorSql } from './executors';
+import { defaultTags, groupByOptions, tagsLabel } from './groupBy';
 import { AlertKind, ApmRule, RuleParams } from './types';
 import { windowSeconds } from './window';
 
@@ -56,6 +57,10 @@ export function defaultParams(kind: AlertKind, ctx: { service: string; environme
     intervalMinutes: ALERT_DEFAULTS.intervalMinutes,
     alertDelay: ALERT_DEFAULTS.alertDelay,
     contactPoint: '',
+    groupBy: [...groupByOptions(kind)],
+    kql: '',
+    kqlCondition: '',
+    tags: defaultTags(ctx.service),
   };
 }
 
@@ -83,6 +88,7 @@ export function buildRule(params: RuleParams, ctx: { datasourceUid: string; data
       [ALERT_LABEL.service]: params.service,
       ...(params.transactionType ? { [ALERT_LABEL.type]: params.transactionType } : {}),
       [ALERT_LABEL.environment]: params.environment,
+      ...(tagsLabel(params.tags) ? { [ALERT_LABEL.tags]: tagsLabel(params.tags) } : {}),
     },
     annotations: {
       [ALERT_PARAMS_ANNOTATION]: JSON.stringify(params),
@@ -139,7 +145,8 @@ export function buildRule(params: RuleParams, ctx: { datasourceUid: string; data
 export function summary(p: RuleParams): string {
   const what =
     p.kind === 'latency' ? `Transaction latency (${p.aggregation})` : p.kind === 'failedRate' ? 'Failed transaction rate' : 'Error count';
-  return `${what} of ${p.service} is above ${p.threshold} ${KIND_UNIT[p.kind]} over the last ${windowSeconds(p)} s`;
+  const filtered = p.kql ? ` (filter: ${p.kql})` : '';
+  return `${what} of ${p.service}${filtered} is above ${p.threshold} ${KIND_UNIT[p.kind]} over the last ${windowSeconds(p)} s`;
 }
 
 /** The APM rule behind a Grafana rule; null for rules that are not ours or whose parameters do not parse. */

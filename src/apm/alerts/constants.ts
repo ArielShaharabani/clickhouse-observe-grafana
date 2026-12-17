@@ -18,6 +18,7 @@ export const ALERT_LABEL = {
   service: 'apm_service',
   type: 'apm_txn_type',
   environment: 'apm_env',
+  tags: 'apm_tags',
 } as const;
 /** Annotation holding the JSON of the rule parameters. */
 export const ALERT_PARAMS_ANNOTATION = 'apm_params';
@@ -31,7 +32,9 @@ export const ALERT_API = {
   folders: '/api/folders',
   contactPoints: '/api/v1/provisioning/contact-points',
   folderGroups: `/api/v1/provisioning/folder/${ALERT_FOLDER_UID}/rule-groups`,
-  states:'/api/prometheus/grafana/api/v1/rules',
+  states: '/api/prometheus/grafana/api/v1/rules',
+  /** Grafana's alert state history (annotations of type alert). */
+  history: '/api/annotations',
   /** Where "Manage rules" goes: Grafana's rule list narrowed to APM rules. */
   manageRules: '/alerting/list?search=label:apm%3Dtrue',
 } as const;
@@ -64,6 +67,20 @@ export const ALERT_RULE_TYPE_ID = {
   failedRate: 'apm.transaction_error_rate',
   errorCount: 'apm.error_rate',
 } as const;
+
+/** Group-by fields per rule type (Kibana: error count has no transaction type). */
+export const GROUP_BY_FIELDS = {
+  service: 'service.name',
+  environment: 'service.environment',
+  type: 'transaction.type',
+  name: 'transaction.name',
+} as const;
+export const GROUP_BY_OPTIONS = [GROUP_BY_FIELDS.service, GROUP_BY_FIELDS.environment, GROUP_BY_FIELDS.type, GROUP_BY_FIELDS.name] as const;
+export const ERROR_COUNT_GROUP_BY_OPTIONS = [GROUP_BY_FIELDS.service, GROUP_BY_FIELDS.environment, GROUP_BY_FIELDS.name] as const;
+
+/** Alert history is read this far back (Grafana keeps it at least this long by default). */
+export const ALERT_HISTORY_DAYS = 7;
+export const ALERT_HISTORY_LIMIT = 1000;
 
 /** Contact point types offered by the rule form (no SaaS channels: the deployment is air-gapped). */
 export const CONTACT_POINT_TYPES = ['email', 'webhook'] as const;

@@ -2,6 +2,8 @@ import { WindowUnit } from './constants';
 
 export type AlertKind = 'latency' | 'failedRate' | 'errorCount';
 export type LatencyAggregation = 'avg' | 'p95' | 'p99';
+/** Kibana's "Group alerts by" fields. */
+export type GroupByField = 'service.name' | 'service.environment' | 'transaction.type' | 'transaction.name';
 
 /** What a rule stores (Kibana: serviceName, environment, transactionType, transactionName, aggregationType, threshold, window). */
 export interface RuleParams {
@@ -22,6 +24,13 @@ export interface RuleParams {
   alertDelay: number;
   /** Grafana contact point; '' = the notification policy tree decides. */
   contactPoint: string;
+  /** Fields that split the rule into one alert per value (Kibana groupBy). Missing in rules saved before. */
+  groupBy?: GroupByField[];
+  /** KQL filter as typed ('' = none) and its SQL condition on the raw spans, compiled when the rule is saved. */
+  kql?: string;
+  kqlCondition?: string;
+  /** Rule tags (Kibana: `apm`, `service.name:<service>` by default). */
+  tags?: string[];
 }
 
 /** A rule as the Alerts tab shows it. */
@@ -42,6 +51,27 @@ export interface ApmRuleState {
   lastError: string;
   lastEvaluation: string;
   alerts: ApmAlertInstance[];
+}
+
+/** One state transition of an alert instance, from Grafana's alert state history. */
+export interface AlertHistoryEvent {
+  ruleUid: string;
+  /** Epoch ms of the transition. */
+  time: number;
+  prevState: string;
+  newState: string;
+  labels: Record<string, string>;
+  /** Annotation text (carries the values at the transition). */
+  text: string;
+}
+
+/** An alert instance that fired and went back to normal. */
+export interface RecoveredAlert {
+  ruleUid: string;
+  labels: Record<string, string>;
+  /** Epoch ms the alert started firing (0 when the history does not reach back to it) and recovered. */
+  start: number;
+  end: number;
 }
 
 export interface ApmAlertInstance {

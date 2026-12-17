@@ -35,6 +35,14 @@ test.describe('APM alerts', () => {
     await expect(flyout.getByRole('spinbutton', { name: 'Threshold' })).toHaveValue('1500');
     await expect(flyout.getByRole('spinbutton', { name: 'Window size' })).toHaveValue('5');
     await expect(page.getByTestId('apm-rule-preview')).toBeVisible();
+    await expect(page.getByTestId('apm-rule-chart')).toBeVisible();
+    await expect(flyout.getByRole('textbox', { name: 'KQL filter' })).toHaveValue('');
+    await expect(flyout.getByText('service.name:payment')).toBeVisible();
+    await expect(flyout.getByText('transaction.type')).toBeVisible();
+    // An unparsable KQL filter blocks saving; clearing it re-enables it.
+    await flyout.getByRole('textbox', { name: 'KQL filter' }).fill('SpanName:(');
+    await expect(page.getByTestId('apm-rule-save')).toBeDisabled();
+    await flyout.getByRole('textbox', { name: 'KQL filter' }).fill('');
 
     await flyout.getByRole('textbox', { name: 'Rule name' }).fill(RULE_NAME);
     await page.getByTestId('apm-rule-save').click();
@@ -71,6 +79,14 @@ test.describe('APM alerts', () => {
     await expect(page.getByTestId('apm-alerts-tab')).toBeVisible();
 
     await page.getByRole('button', { name: 'Delete rule' }).first().click();
+  });
+
+  test('the Alerts tab has status and rule type filters, with Recovered selectable', async ({ page }) => {
+    await page.goto(ALERTS);
+    await page.getByRole('combobox', { name: 'Status' }).click();
+    await page.getByRole('option', { name: 'Recovered' }).click();
+    await expect(page.getByTestId('apm-alerts-tab')).toBeVisible();
+    await expect(page.getByRole('combobox', { name: 'Rule' })).toBeVisible();
   });
 
   test('shows the empty state when no alert is active', async ({ page }) => {
