@@ -3,9 +3,18 @@
  * `X-Disable-Provenance` so Grafana's own rule editor can still edit them.
  */
 import { getBackendSrv } from '@grafana/runtime';
-import { ALERT_API, ALERT_FOLDER_TITLE, ALERT_FOLDER_UID, ALERT_VALUE_ANNOTATION, CONTACT_POINT_TYPES } from './constants';
+import {
+  ALERT_API,
+  ALERT_FOLDER_TITLE,
+  ALERT_FOLDER_UID,
+  ALERT_HISTORY_DAYS,
+  ALERT_HISTORY_LIMIT,
+  ALERT_VALUE_ANNOTATION,
+  CONTACT_POINT_TYPES,
+  WINDOW_UNITS,
+} from './constants';
 import { buildRule, groupName, parseRule } from './ruleModel';
-import { ApmAlertInstance, ApmRule, ApmRuleState, RuleParams } from './types';
+import { AlertHistoryEvent, ApmAlertInstance, ApmRule, ApmRuleState, RuleParams } from './types';
 
 const HEADERS = { 'X-Disable-Provenance': 'true' };
 const NOT_FOUND = 404;
@@ -67,6 +76,23 @@ export async function listRuleStates(): Promise<Map<string, ApmRuleState>> {
   return out;
 }
 
+/** State transitions of the APM rules over the last days (Grafana's alert state history, as annotations). */
+export async function listAlertHistory(ruleUids: string[]): Promise<AlertHistoryEvent[]> {
+  if (ruleUids.length === 0) {
+    return [];
+  }
+  const to = Date.now();
+  const from = to - ALERT_HISTORY_DAYS * (WINDOW_UNITS.d * 1000);
+  const items = await getBackendSrv().get<Array<Record<string, unknown>>>(
+    ALERT_API.history,
+    { type: 'alert', from, to, limit: ALERT_HISTORY_LIMIT },
+    undefined,
+    QUIET
+  );
+  const wanted = new Set(ruleUids);
+  return items.map(toHistoryEvent).filter((e) => wanted.has(e.ruleUid));
+}
+
 export async function listContactPoints(): Promise<string[]> {
   const all = await getBackendSrv().get<Array<{ name: string }>>(ALERT_API.contactPoints);
   return Array.from(new Set(all.map((c) => c.name))).sort();
@@ -116,5 +142,17 @@ function toInstance(a: Record<string, unknown>): ApmAlertInstance {
     activeAt: String(a.activeAt ?? ''),
     value: String(((a.annotations ?? {}) as Record<string, string>)[ALERT_VALUE_ANNOTATION] ?? ''),
     labels: (a.labels ?? {}) as Record<string, string>,
+  };
+}
+
+function toHistoryEvent(a: Record<string, unknown>): AlertHistoryEvent {
+  const data = (a.data ?? {}) as { labels?: Record<string, string> };
+  return {
+    ruleUid: String(a.alertUID ?? ''),
+    time: Number(a.time ?? 0),
+    prevState: String(a.prevState ?? ''),
+    newState: String(a.newState ?? ''),
+    labels: data.labels ?? {},
+    text: String(a.text ?? ''),
   };
 }

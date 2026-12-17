@@ -1,31 +1,54 @@
 /**
- * Service Alerts tab (APM-SIG-10): the service's rules with their state, and the alert instances
- * that are firing or pending. Status filter defaults to "active" (firing + pending) as in Kibana.
+ * Service Alerts tab (APM-SIG-10): the service's rules with their state, and the alert instances.
+ * Status filter defaults to "active" (firing + pending) as in Kibana; "recovered" comes from
+ * Grafana's alert state history. Rows sort by any column and open a details flyout.
  */
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import { css } from '@emotion/css';
 import { dateTime, GrafanaTheme2 } from '@grafana/data';
 import { config } from '@grafana/runtime';
-import { Alert, Badge, BadgeColor, Combobox, IconButton, InteractiveTable, Stack, useStyles2 } from '@grafana/ui';
+import {
+  Alert,
+  Badge,
+  BadgeColor,
+  Combobox,
+  Drawer,
+  IconButton,
+  InteractiveTable,
+  Stack,
+  useStyles2,
+} from '@grafana/ui';
+import { Link } from 'react-router-dom';
+import { prefixRoute } from '../../utils/utils.routing';
 import { useApm } from '../ApmContext';
 import { environmentLabel } from '../contracts/environments';
-import { APM_URL, ENVIRONMENT_ALL } from '../constants';
-import { deleteApmRule, setRulePaused } from './api';
+import { formatDuration } from '../format';
+import { APM_ROUTE, APM_URL, ENVIRONMENT_ALL } from '../constants';
+import { deleteApmRule, listAlertHistory, setRulePaused } from './api';
+import { AlertRow, buildAlertRows, filterRows, StatusFilter } from './alertRows';
 import { ALERT_API } from './constants';
+import { recoveredAlerts } from './history';
 import { KIND_LABEL, KIND_UNIT } from './ruleModel';
 import { RuleFlyout } from './RuleFlyout';
-import { ApmAlertInstance, ApmRule, ApmRuleState } from './types';
+import { AlertKind, ApmRule, ApmRuleState } from './types';
 import { useApmAlerts } from './useApmAlerts';
+import { useAsync } from './useAsync';
 
-const STATUS_FILTERS = [
+const STATUS_FILTERS: Array<{ value: StatusFilter; label: string }> = [
   { value: 'active', label: 'Active' },
   { value: 'all', label: 'All' },
   { value: 'recovered', label: 'Recovered' },
-] as const;
-type StatusFilter = (typeof STATUS_FILTERS)[number]['value'];
+];
 const DEFAULT_STATUS: StatusFilter = 'active';
+const ALL_KINDS = 'all';
+const KIND_FILTERS: Array<{ value: AlertKind | typeof ALL_KINDS; label: string }> = [
+  { value: ALL_KINDS, label: 'All rule types' },
+  ...(Object.keys(KIND_LABEL) as AlertKind[]).map((k) => ({ value: k, label: KIND_LABEL[k] })),
+];
 const FIRING = 'firing';
 const PENDING = 'pending';
+const DATE_FORMAT = 'YYYY-MM-DD HH:mm:ss';
+const RULE_VIEW_PATH = '/alerting/grafana';
 
 export function ServiceAlertsTab({ service }: { service: string }) {
   const styles = useStyles2(getStyles);
@@ -33,6 +56,8 @@ export function ServiceAlertsTab({ service }: { service: string }) {
   const alerts = useApmAlerts(refreshNonce);
   const status = statusOf(search.get(APM_URL.alertStatus));
   const [editing, setEditing] = useState<ApmRule>();
+  const [kind, setKind] = useState<AlertKind | typeof ALL_KINDS>(ALL_KINDS);
+  const [opened, setOpened] = useState<AlertRow>();
 
   const rules = useMemo(
     () =>
@@ -45,17 +70,24 @@ export function ServiceAlertsTab({ service }: { service: string }) {
       ),
     [alerts.rules, service, search.environment]
   );
-  const instances = useMemo(() => {
-    const out: Array<{ rule: ApmRule; alert: ApmAlertInstance }> = [];
-    for (const r of rules) {
-      for (const a of alerts.states.get(r.uid)?.alerts ?? []) {
-        out.push({ rule: r, alert: a });
-      }
-    }
-    return out;
-  }, [rules, alerts.states]);
-  const shown = instances.filter(({ alert }) =>
-    status === 'all' ? true : status === 'active' ? isActive(alert.state) : !isActive(alert.state)
+  // The history is only read when recovered alerts can be shown.
+  const ruleUids = rules.map((r) => r.uid).join(',');
+  const history = useAsync(
+    () =>
+      status === 'active'
+        ? Promise.resolve([])
+        : listAlertHistory(ruleUids ? ruleUids.split(',') : []).then(recoveredAlerts),
+    [status, ruleUids, refreshNonce]
+  );
+  // Durations of active alerts run to the time of the last poll.
+  const [now, setNow] = useState(() => Date.now());
+  useEffect(() => {
+    // eslint-disable-next-line react-hooks/set-state-in-effect
+    setNow(Date.now());
+  }, [alerts.states]);
+  const shown = useMemo(
+    () => filterRows(buildAlertRows(rules, alerts.states, history.data ?? [], now), status, kind),
+    [rules, alerts.states, history.data, status, kind, now]
   );
 
   return (
@@ -70,6 +102,16 @@ export function ServiceAlertsTab({ service }: { service: string }) {
           value={status}
           options={[...STATUS_FILTERS]}
           onChange={(o) => search.setApm({ [APM_URL.alertStatus]: o.value === DEFAULT_STATUS ? undefined : o.value })}
+        />
+        <label className={styles.label} htmlFor="apm-alert-kind">
+          Rule
+        </label>
+        <Combobox
+          id="apm-alert-kind"
+          width={32}
+          value={kind}
+          options={KIND_FILTERS}
+          onChange={(o) => setKind(o.value)}
         />
         <span className={styles.label}>Environment: {environmentLabel(search.environment)}</span>
         <a className={styles.manage} href={`${config.appSubUrl}${ALERT_API.manageRules}`}>
@@ -90,24 +132,45 @@ export function ServiceAlertsTab({ service }: { service: string }) {
       ) : (
         <InteractiveTable
           data-testid="apm-alerts-table"
-          getRowId={(r: { rule: ApmRule; alert: ApmAlertInstance }) =>
-            `${r.rule.uid}/${JSON.stringify(r.alert.labels)}`
-          }
+          getRowId={(r: AlertRow) => r.key}
           data={shown}
+          initialSortBy={[{ id: 'lastUpdate', desc: true }]}
           columns={[
-            { id: 'status', header: 'Status', cell: ({ row }) => <StateBadge state={row.original.alert.state} /> },
             {
-              id: 'since',
+              id: 'status',
+              header: 'Status',
+              sortType: by((r) => r.status),
+              cell: ({ row }) => <StateBadge state={row.original.status} />,
+            },
+            {
+              id: 'lastUpdate',
               header: 'Last status update',
-              cell: ({ row }) => dateTime(row.original.alert.activeAt).format('YYYY-MM-DD HH:mm:ss'),
+              sortType: by((r) => r.end ?? r.start),
+              cell: ({ row }) => lastUpdate(row.original),
             },
-            { id: 'rule', header: 'Rule name', cell: ({ row }) => row.original.rule.title },
             {
-              id: 'group',
-              header: 'Group',
-              cell: ({ row }) => row.original.alert.labels.transaction || row.original.alert.labels.service || '',
+              id: 'duration',
+              header: 'Duration',
+              sortType: by((r) => r.durationMs),
+              cell: ({ row }) => durationOf(row.original),
             },
-            { id: 'value', header: 'Reason', cell: ({ row }) => reason(row.original.rule, row.original.alert) },
+            {
+              id: 'ruleName',
+              header: 'Rule name',
+              sortType: by((r) => r.rule.title),
+              cell: ({ row }) => row.original.rule.title,
+            },
+            { id: 'group', header: 'Group', sortType: by((r) => r.group), cell: ({ row }) => row.original.group },
+            {
+              id: 'reason',
+              header: 'Reason',
+              sortType: by((r) => r.reason),
+              cell: ({ row }) => (
+                <button className={styles.link} onClick={() => setOpened(row.original)}>
+                  {row.original.reason}
+                </button>
+              ),
+            },
           ]}
         />
       )}
@@ -159,6 +222,7 @@ export function ServiceAlertsTab({ service }: { service: string }) {
           />
         </div>
       )}
+      {opened && <AlertDetails row={opened} onClose={() => setOpened(undefined)} />}
       {editing && (
         <RuleFlyout
           initial={editing.params}
@@ -203,14 +267,66 @@ function StateBadge({ state }: { state: string }) {
   return <Badge text={text} color={color} />;
 }
 
-function isActive(state: string): boolean {
-  return state === FIRING || state === PENDING || state === 'alerting';
+/** Column sort over a derived value (the rows have no field per column). */
+function by(value: (r: AlertRow) => number | string) {
+  return (a: { original: AlertRow }, b: { original: AlertRow }) => {
+    const [x, y] = [value(a.original), value(b.original)];
+    return x < y ? -1 : x > y ? 1 : 0;
+  };
 }
 
-function reason(rule: ApmRule, alert: ApmAlertInstance): string {
-  const value = Number(alert.value);
-  const shown = Number.isFinite(value) ? `${Math.round(value * 100) / 100}` : alert.value;
-  return `${KIND_LABEL[rule.params.kind]}: ${shown} ${KIND_UNIT[rule.params.kind]} is above ${rule.params.threshold}`;
+/** Recovered alerts show when they recovered, active ones when they started. */
+function lastUpdate(r: AlertRow): string {
+  const t = r.end ?? r.start;
+  return t > 0 ? dateTime(t).format(DATE_FORMAT) : '';
+}
+
+function durationOf(r: AlertRow): string {
+  return r.durationMs > 0 ? formatDuration(r.durationMs) : '';
+}
+
+/** Flyout of one alert: reason, value, threshold, start / end, and links to the rule and the service. */
+function AlertDetails({ row, onClose }: { row: AlertRow; onClose: () => void }) {
+  const styles = useStyles2(getStyles);
+  const { search } = useApm();
+  const { params } = row.rule;
+  const unit = KIND_UNIT[params.kind];
+  const serviceTo = {
+    pathname: prefixRoute(`${APM_ROUTE}/services/${encodeURIComponent(params.service)}/overview`),
+    search: search.params.toString(),
+  };
+  const facts: Array<[string, React.ReactNode]> = [
+    ['Status', <StateBadge key="s" state={row.status} />],
+    ['Rule', row.rule.title],
+    ['Rule type', KIND_LABEL[params.kind]],
+    ['Group', row.group],
+    ['Reason', row.reason],
+    ['Value', row.value === null ? 'Not recorded' : `${row.value} ${unit}`],
+    ['Threshold', `${params.threshold} ${unit}`],
+    ['Started', row.start > 0 ? dateTime(row.start).format(DATE_FORMAT) : 'Before the history'],
+    ['Ended', row.end === null ? 'Still active' : dateTime(row.end).format(DATE_FORMAT)],
+    ['Duration', durationOf(row)],
+  ];
+  return (
+    <Drawer title={`Alert: ${row.rule.title}`} onClose={onClose} size="md">
+      <div data-testid="apm-alert-details">
+        <dl className={styles.facts}>
+          {facts.map(([k, v]) => (
+            <React.Fragment key={k}>
+              <dt>{k}</dt>
+              <dd>{v}</dd>
+            </React.Fragment>
+          ))}
+        </dl>
+        <Stack gap={2}>
+          <a href={`${config.appSubUrl}${RULE_VIEW_PATH}/${encodeURIComponent(row.rule.uid)}/view`}>
+            Open the rule in Grafana
+          </a>
+          <Link to={serviceTo}>Open {params.service}</Link>
+        </Stack>
+      </div>
+    </Drawer>
+  );
 }
 
 const getStyles = (theme: GrafanaTheme2) => ({
@@ -223,6 +339,26 @@ const getStyles = (theme: GrafanaTheme2) => ({
     color: ${theme.colors.text.secondary};
     font-size: ${theme.typography.bodySmall.fontSize};
     margin: 0;
+  `,
+  link: css`
+    background: none;
+    border: 0;
+    padding: 0;
+    color: ${theme.colors.text.link};
+    cursor: pointer;
+    text-align: left;
+  `,
+  facts: css`
+    display: grid;
+    grid-template-columns: max-content 1fr;
+    gap: ${theme.spacing(1, 3)};
+    margin: 0 0 ${theme.spacing(2)};
+    dt {
+      color: ${theme.colors.text.secondary};
+    }
+    dd {
+      margin: 0;
+    }
   `,
   manage: css`
     margin-left: auto;
