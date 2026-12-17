@@ -105,7 +105,7 @@ const QUANTILES = '0.5, 0.95, 0.99';
 const NS_PER_MS = 1e6;
 const IN_RANGE = 'Timestamp >= $__fromTime AND Timestamp <= $__toTime';
 /** SDK language of browser (RUM) services. */
-const RUM_LANGUAGE = 'webjs';
+export const RUM_LANGUAGE = 'webjs';
 
 /** Edges + nodes (the HyperDX shape): the map draws from this first. Exact up to EXACT_MAX_SECONDS, probe above. */
 export function serviceMapEdgesQuery(input: ServiceMapEdgesInput): ContractQuery<ServiceMapData> {
