@@ -1,3 +1,4 @@
+import { canEditApmSettings } from '../settingsStore';
 import { OTEL_COLUMN_MAPPING, SourceConfig } from '../../types';
 import { groupById, groupCondition, groupError, groupMembers, groupQueryError, ServiceGroup, visibleGroups } from '../serviceGroups';
 import { ApmSettings } from '../settings';
@@ -71,5 +72,14 @@ describe('settings round-trip', () => {
       customLinks: [{ id: 'l', label: 'L', url: 'https://x/{{trace.id}}', filters: [{ key: 'service.name', value: 'a' }] }],
     };
     expect(JSON.parse(JSON.stringify(settings))).toEqual(settings);
+  });
+});
+
+describe('service group editing permission (decision P16)', () => {
+  it('is Admin-only: the plugin settings Grafana stores groups in are Admin-writable', () => {
+    expect(canEditApmSettings('Admin')).toBe(true);
+    expect(canEditApmSettings('Editor')).toBe(false);
+    expect(canEditApmSettings('Viewer')).toBe(false);
+    expect(canEditApmSettings(undefined)).toBe(false);
   });
 });

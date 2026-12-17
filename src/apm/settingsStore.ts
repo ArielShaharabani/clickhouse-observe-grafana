@@ -26,9 +26,12 @@ export async function saveApmSettings(patch: Partial<ApmSettings>): Promise<void
   );
 }
 
-/** True when the user may edit groups: Editor or Admin (viewers read). */
+/**
+ * True when the user may edit groups: Admins only. Groups live in the plugin settings, which Grafana lets
+ * only Admins write (decision P16: Admin-only, as a team-wide setup); everyone else reads.
+ */
 export function canEditApmSettings(orgRole: string | undefined): boolean {
-  return orgRole === 'Editor' || orgRole === 'Admin';
+  return orgRole === 'Admin';
 }
 
 /** The signed-in user's check for editing groups. */
