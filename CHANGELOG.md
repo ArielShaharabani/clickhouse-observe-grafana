@@ -10,6 +10,12 @@ Versions track the plugin's release history. `Unreleased` collects commits not y
 
 ---
 
+## [0.89.0] — 2026-12-17
+
+- APM: stored annotations on the service overview (Grafana annotations API): add a time or range with text and tags, shown in orange beside the version markers; authors and Admins edit or delete. Full APM e2e green on 0.88.0.
+
+---
+
 ## [0.88.0] — 2026-12-17
 
 APM: the last Kibana-parity gaps (a static audit of 167 Kibana APM behaviours finds 145 done; the rest are open product decisions or deliberate deviations).
