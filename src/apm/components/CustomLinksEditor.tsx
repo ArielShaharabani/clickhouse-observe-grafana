@@ -68,7 +68,7 @@ function LinkRow({ link, onChange, onDelete }: { link: CustomLink; onChange: (pa
       <Stack gap={1} alignItems="flex-start">
         <Input aria-label="Custom link label" width={24} placeholder="Label, e.g. Support tickets" value={link.label} onChange={(e) => onChange({ label: e.currentTarget.value })} />
         <Input aria-label="Custom link URL" width={60} placeholder={URL_PLACEHOLDER} value={link.url} onChange={(e) => onChange({ url: e.currentTarget.value })} />
-        <IconButton name="trash-alt" tooltip="Delete link" aria-label="Delete custom link" onClick={onDelete} />
+        <IconButton name="trash-alt" tooltip="Delete custom link" aria-label="Delete custom link" onClick={onDelete} />
       </Stack>
       {link.filters.map((f, i) => (
         <Stack key={f.key} gap={1}>

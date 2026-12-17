@@ -384,14 +384,17 @@ function useServiceColumns(
       .concat(health.size > 0 ? [healthColumn] : [])
       .concat(alertCounts.size > 0 || sortedByAlerts ? [alertsColumn] : [])
       .concat([
-        {
-          ...ROW_ACTIONS_COLUMN,
-          cell: ({ row }: { row: { original: ServiceRow } }) => (
-            <RowActions target={{ kind: 'service', service: row.original.service, transactionType: row.original.transactionType }} />
-          ),
-        },
+        { ...ROW_ACTIONS_COLUMN, cell: ServiceActionsCell },
       ]);
   }, [spark, styles, theme, search, location.search, alertCounts, sortedByAlerts, previous, health]);
+}
+
+/**
+ * The row Actions cell, defined once: an inline cell changes identity whenever the columns rebuild (alert
+ * counts, baseline, comparison arriving), which remounts it and closes an open menu.
+ */
+function ServiceActionsCell({ row }: { row: { original: ServiceRow } }) {
+  return <RowActions target={{ kind: 'service', service: row.original.service, transactionType: row.original.transactionType }} />;
 }
 
 /** Kibana's "What are these metrics?" help popover. */
