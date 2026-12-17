@@ -14,6 +14,7 @@ import { useApm } from '../ApmContext';
 import { ServiceAlertBadge } from '../alerts/ServiceAlertBadge';
 import { useFiringAlerts } from '../alerts/useFiringAlerts';
 import { CellActions } from '../components/CellActions';
+import { ROW_ACTIONS_COLUMN, RowActions } from '../components/RowActions';
 import { Spark } from '../components/Spark';
 import { APM_ROUTE, APM_URL } from '../constants';
 import { serviceInventoryQuery, serviceSparklinesQuery, ServiceRow, SparkPoint } from '../contracts/inventory';
@@ -238,7 +239,16 @@ function useServiceColumns(spark: Map<string, SparkPoint[]> | undefined, alertCo
             theme.visualization.getColorByName('red')
           ),
       },
-    ].concat(alertCounts.size > 0 || sortedByAlerts ? [alertsColumn] : []);
+    ]
+      .concat(alertCounts.size > 0 || sortedByAlerts ? [alertsColumn] : [])
+      .concat([
+        {
+          ...ROW_ACTIONS_COLUMN,
+          cell: ({ row }: { row: { original: ServiceRow } }) => (
+            <RowActions target={{ kind: 'service', service: row.original.service, transactionType: row.original.transactionType }} />
+          ),
+        },
+      ]);
   }, [spark, styles, theme, search, location.search, alertCounts, sortedByAlerts]);
 }
 
