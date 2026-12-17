@@ -20,6 +20,7 @@ import { ApmChart, ApmChartGroup, ApmSeries, ApmValueFormat } from '../component
 import { OverviewLogCharts } from '../components/OverviewLogCharts';
 import { useDeployments } from '../components/useDeployments';
 import { InstancesPanel } from '../components/InstancesPanel';
+import { ROW_ACTIONS_COLUMN, RowActions } from '../components/RowActions';
 import { OverviewPanels } from '../components/overview/OverviewPanels';
 import { Spark, SPARK_COMPACT_WIDTH } from '../components/Spark';
 import { APM_ROUTE, APM_URL } from '../constants';
@@ -316,10 +317,11 @@ function TransactionsPanel(p: TransactionsProps) {
         ),
       },
       {
-        id: 'actions',
-        header: '',
+        ...ROW_ACTIONS_COLUMN,
         cell: ({ row }: { row: { original: TransactionGroup } }) => (
-          <HandoffButtons scope={{ ...p.scope, transactionName: row.original.name }} />
+          <RowActions
+            target={{ kind: 'transaction', service: p.scope.service ?? '', name: row.original.name, transactionType: p.transactionType }}
+          />
         ),
       },
     ];
