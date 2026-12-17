@@ -11,11 +11,14 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import { css } from '@emotion/css';
 import { dateTime, GrafanaTheme2, SelectableValue } from '@grafana/data';
-import { Alert, Combobox, IconButton, Input, InteractiveTable, Tooltip, useStyles2, useTheme2 } from '@grafana/ui';
+import { Alert, Checkbox, Combobox, IconButton, Input, InteractiveTable, Tooltip, useStyles2, useTheme2 } from '@grafana/ui';
 import { locationService } from '@grafana/runtime';
 import { Link, useLocation } from 'react-router-dom';
 import { prefixRoute } from '../../utils/utils.routing';
 import { useApm } from '../ApmContext';
+import { BaselineMetric } from '../baseline/model';
+import { bandSeries, BAND_LABEL } from '../baseline/band';
+import { useBaseline } from '../baseline/useBaseline';
 import { ApmChart, ApmChartGroup, ApmSeries, ApmValueFormat } from '../components/ApmChart';
 import { OverviewLogCharts } from '../components/OverviewLogCharts';
 import { useDeployments } from '../components/useDeployments';
@@ -47,6 +50,9 @@ interface Props {
   comparisonSeconds: number;
 }
 
+/** Charts that can show the baseline's expected range. */
+const BAND_METRIC: Partial<Record<ApmChartKind, BaselineMetric>> = { latency: 'latency', throughput: 'throughput', failureRate: 'failureRate' };
+
 type LatencyAgg = 'avg' | 'p95' | 'p99';
 
 const LATENCY_AGGS: Array<SelectableValue<LatencyAgg> & { value: LatencyAgg; column: string }> = [
@@ -72,6 +78,8 @@ export function ServiceOverview({ service, transactionType, comparisonSeconds }:
   const { timeRange } = search;
   const rangeSeconds = rangeSecondsOf(timeRange);
   const chartBucket = bucketSeconds(rangeSeconds, CHART_BUCKETS);
+  const [showBand, setShowBand] = useState(false);
+  const baseline = useBaseline(showBand);
   const latencyAgg = (LATENCY_AGGS.find((a) => a.value === search.get(APM_URL.latencyAgg)) ?? LATENCY_AGGS[0]).value;
 
   const probe = useContract(
@@ -155,6 +163,11 @@ export function ServiceOverview({ service, transactionType, comparisonSeconds }:
     if (comparisonLabel) {
       lines.push({ name: comparisonLabel, color: theme.colors.text.disabled, dashed: true, points: before.map((p) => ({ time: p.time, value: pick(p) })) });
     }
+    // Baseline deviation's expected range (off by default); the latency band is the average's, so only on the average.
+    const bandMetric = BAND_METRIC[kind];
+    if (showBand && bandMetric && (kind !== 'latency' || latencyAgg === 'avg')) {
+      lines.push(...bandSeries(baseline.get(service), bandMetric, current.map((p) => p.time), theme.colors.text.secondary));
+    }
     return (
       <ApmChart
         partialWarning
@@ -187,6 +200,12 @@ export function ServiceOverview({ service, transactionType, comparisonSeconds }:
           value={latencyAgg}
           options={LATENCY_AGGS.map(({ value, label }) => ({ value, label }))}
           onChange={(o) => search.setApm({ [APM_URL.latencyAgg]: o.value === 'avg' ? undefined : o.value })}
+        />
+        <Checkbox
+          label={BAND_LABEL}
+          value={showBand}
+          data-testid="apm-band-toggle"
+          onChange={(e) => setShowBand(e.currentTarget.checked)}
         />
       </div>
       <ApmChartGroup className={styles.charts}>

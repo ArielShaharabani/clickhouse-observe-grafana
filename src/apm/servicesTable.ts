@@ -4,10 +4,11 @@
  * reuse the traces list helpers (`parsePage`, `parsePageSize`). URL values are untrusted: anything
  * unknown falls back to the default.
  */
+import { ServiceHealth } from './baseline/model';
 import { ServiceRow } from './contracts/inventory';
 import { SortDirection } from './tracesTable';
 
-export type ServiceSortField = 'serviceName' | 'transactionType' | 'latency' | 'throughput' | 'failureRate' | 'alerts';
+export type ServiceSortField = 'serviceName' | 'transactionType' | 'latency' | 'throughput' | 'failureRate' | 'alerts' | 'health';
 
 export interface ServiceSort {
   field: ServiceSortField;
@@ -24,18 +25,26 @@ export const SERVICE_SORT_FIELD_OF_COLUMN: Record<string, ServiceSortField> = {
   throughput: 'throughput',
   failureRate: 'failureRate',
   alerts: 'alerts',
+  health: 'health',
 };
 
 /** Firing alerts per service name (alerts/useFiringAlerts); services without any count 0. */
 export type AlertCounts = ReadonlyMap<string, number>;
 
-const PICK: Record<ServiceSortField, (r: ServiceRow, alerts: AlertCounts) => string | number> = {
+/** Baseline deviation per service (baseline/model.ts); services without a score sort last. */
+export type HealthScores = ReadonlyMap<string, ServiceHealth>;
+
+const PICK: Record<ServiceSortField, (r: ServiceRow, alerts: AlertCounts, health: HealthScores) => string | number> = {
   serviceName: (r) => r.service.toLowerCase(),
   transactionType: (r) => r.transactionType.toLowerCase(),
   latency: (r) => r.latencyMs ?? -Infinity,
   throughput: (r) => r.throughput,
   failureRate: (r) => r.failureRate ?? -Infinity,
   alerts: (r, alerts) => alerts.get(r.service) ?? 0,
+  health: (r, _alerts, health) => {
+    const h = health.get(r.service);
+    return h && !h.insufficient ? h.score : -Infinity;
+  },
 };
 
 export function parseServiceSort(field: string | undefined, direction: string | undefined): ServiceSort {
@@ -46,12 +55,17 @@ export function parseServiceSort(field: string | undefined, direction: string | 
 }
 
 /** Nulls last whatever the direction; ties keep the inventory's order. */
-export function sortServices(rows: ServiceRow[], sort: ServiceSort, alerts: AlertCounts = new Map()): ServiceRow[] {
+export function sortServices(
+  rows: ServiceRow[],
+  sort: ServiceSort,
+  alerts: AlertCounts = new Map(),
+  health: HealthScores = new Map()
+): ServiceRow[] {
   const pick = PICK[sort.field];
   const sign = sort.direction === 'asc' ? 1 : -1;
   return [...rows].sort((a, b) => {
-    const x = pick(a, alerts);
-    const y = pick(b, alerts);
+    const x = pick(a, alerts, health);
+    const y = pick(b, alerts, health);
     return x === y ? 0 : x > y ? sign : -sign;
   });
 }

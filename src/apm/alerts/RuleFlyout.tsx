@@ -11,6 +11,7 @@ import { Alert, Button, Combobox, Drawer, Field, Input, MultiCombobox, Stack, Ta
 import { useFields } from '../../components/FieldsContext';
 import { buildFieldIndex } from '../../sql/fields';
 import { useApm } from '../ApmContext';
+import { BASELINE_LEVELS } from '../baseline/model';
 import { ApmChart, ApmSeries } from '../components/ApmChart';
 import { bucketSeconds, CHART_BUCKETS } from '../sql/buckets';
 import { environmentLabel } from '../contracts/environments';
@@ -132,7 +133,7 @@ export function RuleFlyout({ initial, uid, onClose, onSaved }: Props) {
             <div data-testid="apm-rule-environment">{environmentLabel(p.environment)}</div>
           </div>
         </div>
-        {p.kind !== 'errorCount' && (
+        {p.kind !== 'errorCount' && p.kind !== 'baseline' && (
           <Stack gap={2} wrap="wrap">
             <Field label="Type">
               <Input
@@ -179,6 +180,17 @@ export function RuleFlyout({ initial, uid, onClose, onSaved }: Props) {
               />
             </Field>
           )}
+          {p.kind === 'baseline' && (
+            <Field label="Severity" description="Current hour against the same hour of the previous days (median and MAD).">
+              <Combobox
+                width={22}
+                value={BASELINE_LEVELS.find((l) => l.minScore === p.threshold)?.id ?? null}
+                options={BASELINE_LEVELS.filter((l) => l.minScore > 0).map((l) => ({ value: l.id, label: `${l.label} (score ${l.minScore}+)` }))}
+                onChange={(o) => patch({ threshold: BASELINE_LEVELS.find((l) => l.id === o.value)?.minScore ?? p.threshold })}
+                id="apm-rule-severity"
+              />
+            </Field>
+          )}
           <Field label={`Is above (${KIND_UNIT[p.kind]})`}>
             <Input
               type="number"
@@ -189,6 +201,7 @@ export function RuleFlyout({ initial, uid, onClose, onSaved }: Props) {
               onChange={(e) => patch({ threshold: Number(e.currentTarget.value) })}
             />
           </Field>
+          {p.kind !== 'baseline' && (
           <Field label="For the last">
             <Stack gap={1}>
               <Input
@@ -208,8 +221,9 @@ export function RuleFlyout({ initial, uid, onClose, onSaved }: Props) {
               />
             </Stack>
           </Field>
+          )}
         </Stack>
-        <PreviewChart params={p} />
+        {p.kind !== 'baseline' && <PreviewChart params={p} />}
         <Field label="Group alerts by" description="One alert per distinct value of these fields.">
           <MultiCombobox
             width={60}

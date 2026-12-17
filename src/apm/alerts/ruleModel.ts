@@ -35,12 +35,14 @@ export const KIND_LABEL: Record<AlertKind, string> = {
   latency: 'Latency threshold',
   failedRate: 'Failed transaction rate threshold',
   errorCount: 'Error count threshold',
+  baseline: 'Baseline deviation',
 };
 
 export const KIND_UNIT: Record<AlertKind, string> = {
   latency: ALERT_DEFAULTS.latency.unit,
   failedRate: ALERT_DEFAULTS.failedRate.unit,
   errorCount: ALERT_DEFAULTS.errorCount.unit,
+  baseline: ALERT_DEFAULTS.baseline.unit,
 };
 
 export function defaultParams(kind: AlertKind, ctx: { service: string; environment: string; transactionType: string }): RuleParams {
@@ -49,7 +51,7 @@ export function defaultParams(kind: AlertKind, ctx: { service: string; environme
     name: ruleName(kind, ctx.service),
     service: ctx.service,
     environment: ctx.environment,
-    transactionType: kind === 'errorCount' ? '' : ctx.transactionType,
+    transactionType: kind === 'errorCount' || kind === 'baseline' ? '' : ctx.transactionType,
     transactionName: '',
     aggregation: 'avg',
     threshold: ALERT_DEFAULTS[kind].threshold,
@@ -150,6 +152,9 @@ export function buildRule(params: RuleParams, ctx: { datasourceUid: string; data
 
 /** One-line description kept in the rule's summary annotation (and so in notifications). */
 export function summary(p: RuleParams): string {
+  if (p.kind === 'baseline') {
+    return `Baseline deviation of ${p.service} is above score ${p.threshold} (same hour of the previous days)`;
+  }
   const what =
     p.kind === 'latency' ? `Transaction latency (${p.aggregation})` : p.kind === 'failedRate' ? 'Failed transaction rate' : 'Error count';
   const filtered = p.kql ? ` (filter: ${p.kql})` : '';

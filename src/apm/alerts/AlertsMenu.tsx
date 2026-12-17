@@ -30,6 +30,7 @@ export function AlertsMenu({ service, environment, transactionType, onCreated }:
         <Menu.Item key="failedRate" label="Failed transaction rate" onClick={() => open('failedRate')} />,
       ]} />
       <Menu.Item label="Create error count rule" icon="bug" onClick={() => open('errorCount')} />
+      <Menu.Item label="Create baseline deviation rule" icon="chart-line" onClick={() => open('baseline')} />
       <Menu.Divider />
       <Menu.Item label="Manage rules" icon="external-link-alt" onClick={() => locationService.push(ALERT_API.manageRules)} />
     </Menu>
