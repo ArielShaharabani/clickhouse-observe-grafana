@@ -6,7 +6,7 @@
 import React, { useMemo, useState } from 'react';
 import { css } from '@emotion/css';
 import { GrafanaTheme2 } from '@grafana/data';
-import { Button, Combobox, Input, RadioButtonGroup, Switch, useStyles2 } from '@grafana/ui';
+import { Button, Combobox, Input, RadioButtonGroup, useStyles2 } from '@grafana/ui';
 import { useApm } from '../ApmContext';
 import { DEFAULT_HOPS, ServiceMapGraph } from '../components/ServiceMapGraph';
 import { APM_URL } from '../constants';
@@ -28,7 +28,6 @@ export function ServiceMapPage() {
   const direction = directionOf(search.get(APM_URL.mapLayout));
   const defaultPercent = isProbeRange(rangeSecondsOf(search.timeRange)) ? PROBE_DEFAULT_PERCENT : DEFAULT_SAMPLE_PERCENT;
   const percent = samplePercentOf(search.get(APM_URL.mapSample), defaultPercent);
-  const alertsOnly = search.get(APM_URL.mapAlertsOnly) === 'true';
   // The field may be empty while typing; a valid number applies at once, the rest on blur.
   const [typedHops, setTypedHops] = useState<string | undefined>();
   const applyHops = (text: string) => search.setApm({ [APM_URL.mapHops]: String(hopsOf(text)) });
@@ -99,14 +98,6 @@ export function ServiceMapPage() {
           value={percent}
           onChange={(v) => search.setApm({ [APM_URL.mapSample]: v === defaultPercent ? undefined : String(v) })}
         />
-        <label className={styles.label} htmlFor="apm-map-alerts-only">
-          Only services with active alerts
-        </label>
-        <Switch
-          id="apm-map-alerts-only"
-          value={alertsOnly}
-          onChange={(e) => search.setApm({ [APM_URL.mapAlertsOnly]: e.currentTarget.checked ? 'true' : undefined })}
-        />
         <LayoutToggle
           value={direction}
           onChange={(d) => search.setApm({ [APM_URL.mapLayout]: d === 'TB' ? LAYOUT_VERTICAL : undefined })}
@@ -117,7 +108,6 @@ export function ServiceMapPage() {
         hops={hops}
         direction={direction}
         sampleEvery={sampleEveryOf(percent)}
-        alertsOnly={alertsOnly}
         onGraph={setGraph}
       />
     </div>

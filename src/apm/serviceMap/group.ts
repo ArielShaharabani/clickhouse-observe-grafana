@@ -122,7 +122,7 @@ function groupNode(callerKey: string, members: GraphNode[]): GraphNode {
 }
 
 /** Edges into members of one group are summed per caller into one edge to the group. */
-function rewriteEdges(edges: GraphEdge[], replaced: Map<string, string>): GraphEdge[] {
+export function rewriteEdges(edges: GraphEdge[], replaced: Map<string, string>): GraphEdge[] {
   const out = new Map<string, GraphEdge>();
   for (const e of edges) {
     const target = replaced.get(e.target) ?? e.target;
