@@ -25,6 +25,12 @@ export interface ApmSeries {
 export interface ApmAnnotation {
   time: number;
   text: string;
+  /** A range (stored annotations): the marker spans time..end. */
+  end?: number;
+  /** Theme colour name; default is the derived-marker green. */
+  color?: string;
+  /** Stored annotation id (keeps two markers with the same time and text apart). */
+  id?: number;
 }
 
 interface Props {
@@ -95,10 +101,11 @@ export function ApmChart(p: Props) {
     () => ({
       lines: [],
       events: (p.annotations ?? []).map((a) => ({
-        key: `${a.time}-${a.text}`,
+        key: `${a.id ?? ''}-${a.time}-${a.text}`,
         time: a.time,
+        end: a.end,
         text: a.text,
-        color: theme.visualization.getColorByName(ANNOTATION_COLOR),
+        color: theme.visualization.getColorByName(a.color ?? ANNOTATION_COLOR),
       })),
     }),
     [p.annotations, theme]

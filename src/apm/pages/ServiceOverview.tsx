@@ -22,6 +22,9 @@ import { useBaseline } from '../baseline/useBaseline';
 import { ApmChart, ApmChartGroup, ApmSeries, ApmValueFormat } from '../components/ApmChart';
 import { OverviewLogCharts } from '../components/OverviewLogCharts';
 import { useDeployments } from '../components/useDeployments';
+import { AnnotationsPanel } from '../annotations/AnnotationsPanel';
+import { mergeAnnotations, STORED_ANNOTATION_COLOR } from '../annotations/model';
+import { useStoredAnnotations } from '../annotations/useStoredAnnotations';
 import { InstancesPanel } from '../components/InstancesPanel';
 import { ROW_ACTIONS_COLUMN, RowActions } from '../components/RowActions';
 import { OverviewPanels } from '../components/overview/OverviewPanels';
@@ -98,6 +101,10 @@ export function ServiceOverview({ service, transactionType, comparisonSeconds }:
     refreshNonce
   );
   const deployments = useDeployments(service);
+  const stored = useStoredAnnotations(service);
+  const [showAnnotations, setShowAnnotations] = useState(false);
+  const latencyMarkers = useMemo(() => mergeAnnotations(deployments, stored.items, STORED_ANNOTATION_COLOR), [deployments, stored.items]);
+  const storedMarkers = useMemo(() => mergeAnnotations([], stored.items, STORED_ANNOTATION_COLOR), [stored.items]);
   const comparisonRange = useMemo(() => shiftRange(timeRange, comparisonSeconds), [timeRange, comparisonSeconds]);
   const previous = useContract(
     ready && comparisonSeconds > 0 ? serviceTimeseriesQuery({ ...base, bucketSeconds: chartBucket }) : null,
@@ -179,7 +186,7 @@ export function ServiceOverview({ service, transactionType, comparisonSeconds }:
         bucketMs={chartBucket * 1000}
         onBrush={onBrush}
         loading={pending(series)}
-        annotations={kind === 'latency' ? deployments : undefined}
+        annotations={kind === 'latency' ? latencyMarkers : storedMarkers}
         note={[help, sourceNote(series.source)].filter(Boolean).join(' ')}
         actions={<HandoffButtons scope={scope} kind={kind} />}
       />
@@ -207,7 +214,16 @@ export function ServiceOverview({ service, transactionType, comparisonSeconds }:
           data-testid="apm-band-toggle"
           onChange={(e) => setShowBand(e.currentTarget.checked)}
         />
+        <Checkbox
+          label="Annotations"
+          value={showAnnotations}
+          data-testid="apm-annotations-toggle"
+          onChange={(e) => setShowAnnotations(e.currentTarget.checked)}
+        />
       </div>
+      {showAnnotations && (
+        <AnnotationsPanel service={service} environment={stored.environment} items={stored.items} onChanged={stored.reload} />
+      )}
       <ApmChartGroup className={styles.charts}>
         {chart('latency', 'Latency', 'duration', latencyPick, latencyName, theme.visualization.getColorByName('blue'))}
         {chart('throughput', 'Throughput (tpm)', 'tpm', (p) => p.tpm, 'Throughput', theme.visualization.getColorByName('green'), THROUGHPUT_HELP)}
