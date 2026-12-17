@@ -16,6 +16,7 @@ import { useContract } from '../contracts/useContract';
 import { rangeSecondsOf } from '../sql/buckets';
 import { AlertsMenu } from '../alerts/AlertsMenu';
 import { ServiceHeaderAlertBadge } from '../alerts/ServiceAlertBadge';
+import { ServiceMetadataBadges } from '../components/ServiceMetadataBadges';
 import { ServiceAlertsTab } from '../alerts/ServiceAlertsTab';
 import { InfrastructureTab } from './InfrastructureTab';
 import { MetricsTab } from './MetricsTab';
@@ -91,6 +92,7 @@ export function ServicePage() {
         </Link>
         <h2 className={styles.title}>{service}</h2>
         <ServiceHeaderAlertBadge service={service} />
+        <ServiceMetadataBadges service={service} />
         <div className={styles.controls}>
           <label className={styles.label} htmlFor="apm-txn-type">
             Transaction type
