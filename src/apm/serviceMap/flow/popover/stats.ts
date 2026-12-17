@@ -1,6 +1,8 @@
 /** Pure helpers of the node and edge popovers: the three stats Kibana shows, labels and a11y text. */
 import { formatDuration, formatRate, formatThroughput } from '../../../format';
+import { ServiceResources } from '../../../contracts/mapResources';
 import { Quantiles } from '../../../contracts/serviceMap';
+import { formatCell } from '../../../metrics/format';
 import { GraphNode, NodeKind } from '../../graph';
 import { MapScale } from '../model';
 
@@ -8,6 +10,8 @@ export const POPOVER_LABEL = {
   latency: 'Latency (avg.)',
   throughput: 'Throughput (avg.)',
   failed: 'Failed rate (avg.)',
+  cpu: 'CPU usage (avg.)',
+  memory: 'Memory usage (avg.)',
   p50: 'Latency p50',
   p95: 'Latency p95',
   p99: 'Latency p99',
@@ -70,6 +74,25 @@ export function callStats(
       { label: POPOVER_LABEL.p95, value: formatDuration(quantiles.p95) },
       { label: POPOVER_LABEL.p99, value: formatDuration(quantiles.p99) }
     );
+  }
+  return lines;
+}
+
+/**
+ * The CPU and memory lines of a service; empty when it reports neither. CPU is cores in use, memory is
+ * the bytes with the metric they come from (RSS, JVM used...) because the sources differ.
+ */
+export function resourceStats(resources: ServiceResources | undefined): StatLine[] {
+  if (!resources) {
+    return [];
+  }
+  const lines: StatLine[] = [];
+  if (resources.cpuCores !== null) {
+    lines.push({ label: POPOVER_LABEL.cpu, value: `${formatCell(resources.cpuCores, 'cores')} cores` });
+  }
+  if (resources.memoryBytes !== null) {
+    const source = resources.memorySource ? ` (${resources.memorySource})` : '';
+    lines.push({ label: POPOVER_LABEL.memory, value: formatCell(resources.memoryBytes, 'bytes') + source });
   }
   return lines;
 }

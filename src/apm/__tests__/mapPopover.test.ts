@@ -1,4 +1,4 @@
-import { callStats, edgeAriaLabel, nodeNotes, nodeSubtitle } from '../serviceMap/flow/popover/stats';
+import { callStats, edgeAriaLabel, nodeNotes, nodeSubtitle, resourceStats } from '../serviceMap/flow/popover/stats';
 import { GraphNode, ServiceGraph } from '../serviceMap/graph';
 import { edgeDiscoverUrl, focusUrl, nodeUrls } from '../serviceMap/urls';
 
@@ -63,5 +63,16 @@ describe('popover urls', () => {
     const both = decodeURIComponent(edgeDiscoverUrl(two.edges[0], two, ctx));
     expect(both).toContain('ServiceName:("a")');
     expect(both).toContain('ServiceName:("b")');
+  });
+});
+
+describe('resourceStats', () => {
+  it('formats cores and memory with its source, and skips what is not reported', () => {
+    const lines = resourceStats({ cpuCores: 0.25, memoryBytes: 1048576, memorySource: 'RSS' });
+    expect(lines.map((l) => l.label)).toEqual(['CPU usage (avg.)', 'Memory usage (avg.)']);
+    expect(lines[0].value).toBe('0.250 cores');
+    expect(lines[1].value).toContain('(RSS)');
+    expect(resourceStats({ cpuCores: null, memoryBytes: null, memorySource: '' })).toEqual([]);
+    expect(resourceStats(undefined)).toEqual([]);
   });
 });
