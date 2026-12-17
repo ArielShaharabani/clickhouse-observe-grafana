@@ -26,7 +26,7 @@ import {
 } from '../contracts/databases';
 import { APPROXIMATE_NOTE, isProbeRange } from '../contracts/probe';
 import { SeriesPoint } from '../contracts/dependencies';
-import { useContract } from '../contracts/useContract';
+import { pending, useContract } from '../contracts/useContract';
 import { databasesLink, dbQueryDiscoverUrl, dbTraceLink } from '../databasesLinks';
 import { formatDuration, formatRate, formatThroughput } from '../format';
 import { ApmScope } from '../handoff';
@@ -131,7 +131,7 @@ export function DatabaseQueryPage({ hash, system }: { hash: string; system: stri
       <Charts
         points={series.data ?? []}
         bucket={bucket}
-        loading={series.loading}
+        loading={pending(series)}
         approximate={isProbeRange(rangeSeconds)}
       />
       <h3 className={styles.section}>Services running this query</h3>

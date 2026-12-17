@@ -9,7 +9,7 @@ import { IconButton, useStyles2, useTheme2 } from '@grafana/ui';
 import { locationService } from '@grafana/runtime';
 import { useApm } from '../ApmContext';
 import { dependencySeriesQuery, mergeSeries, SeriesPoint } from '../contracts/dependencies';
-import { useContract } from '../contracts/useContract';
+import { pending, useContract } from '../contracts/useContract';
 import { dependencyDiscoverUrl } from '../dependencyHandoff';
 import { ApmScope } from '../handoff';
 import { COMPARISONS, comparisonOf, shiftRange } from '../pages/ServicePage';
@@ -78,7 +78,7 @@ export function DependencyCharts({ name, spanName, loadingKey }: Props) {
         timeRange={timeRange}
         bucketMs={bucket * 1000}
         onBrush={onBrush}
-        loading={current.loading}
+        loading={pending(current)}
         note={SOURCE_NOTE}
         actions={
           <IconButton

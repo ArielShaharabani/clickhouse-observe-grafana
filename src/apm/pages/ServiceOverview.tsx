@@ -33,7 +33,7 @@ import {
   transactionGroupsQuery,
   TransactionGroup,
 } from '../contracts/serviceOverview';
-import { useContract } from '../contracts/useContract';
+import { pending, useContract } from '../contracts/useContract';
 import { formatDuration, formatRate, formatThroughput } from '../format';
 import { useApmSettings } from '../settings';
 import { ApmChartKind, ApmScope, discoverSpansUrl, visualizeChartUrl } from '../handoff';
@@ -164,7 +164,7 @@ export function ServiceOverview({ service, transactionType, comparisonSeconds }:
         timeRange={timeRange}
         bucketMs={chartBucket * 1000}
         onBrush={onBrush}
-        loading={series.loading}
+        loading={pending(series)}
         annotations={kind === 'latency' ? deployments : undefined}
         note={[help, sourceNote(series.source)].filter(Boolean).join(' ')}
         actions={<HandoffButtons scope={scope} kind={kind} />}

@@ -10,7 +10,7 @@ import { Combobox, useStyles2, useTheme2 } from '@grafana/ui';
 import { useApm } from '../ApmContext';
 import { APM_URL } from '../constants';
 import { serviceTimeseriesQuery, TimePoint } from '../contracts/serviceOverview';
-import { useContract } from '../contracts/useContract';
+import { pending, useContract } from '../contracts/useContract';
 import { ApmChartKind, ApmScope } from '../handoff';
 import { bucketSeconds, CHART_BUCKETS, rangeSecondsOf } from '../sql/buckets';
 import { SpanSource } from '../sql/source';
@@ -92,7 +92,7 @@ export function TransactionCharts({ service, transactionType, transactionName, c
         timeRange={timeRange}
         bucketMs={chartBucket * 1000}
         onBrush={onBrush}
-        loading={series.loading}
+        loading={pending(series)}
         annotations={kind === 'latency' ? deployments : undefined}
         partialWarning
         note={[help, sourceNote(series.source)].filter(Boolean).join(' ')}

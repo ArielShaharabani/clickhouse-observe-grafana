@@ -130,7 +130,7 @@ export function ApmChart(p: Props) {
               timeRange={{ from: p.timeRange.from.valueOf(), to: p.timeRange.to.valueOf() }}
             />
           ) : (
-            <div className={styles.empty}>{p.loading ? '' : 'No data in this time range'}</div>
+            <div className={styles.empty}>{p.loading ? 'Loading…' : 'No data in this time range'}</div>
           )}
         </div>
       </div>

@@ -35,7 +35,7 @@ import {
   traceScopeConditions,
 } from '../contracts/errors';
 import { dedupeLogErrors, ErrorLogGroup, errorLogGroupsQuery, LOG_ERROR_SEVERITY } from '../contracts/logs';
-import { useContract } from '../contracts/useContract';
+import { pending, useContract } from '../contracts/useContract';
 import { ApmScope, discoverSpansUrl } from '../handoff';
 import { bucketSeconds, CHART_BUCKETS, rangeSecondsOf, SPARKLINE_BUCKETS } from '../sql/buckets';
 import { shiftPoints } from '../comparisonDelta';
@@ -203,7 +203,7 @@ export function ErrorsTab({ service }: { service: string }) {
           timeRange={timeRange}
           bucketMs={bucketSeconds(rangeSeconds, CHART_BUCKETS) * 1000}
           onBrush={onBrush}
-          loading={failed.loading}
+          loading={pending(failed)}
           note={FAILED_HELP}
           actions={discover}
         />
@@ -223,7 +223,7 @@ export function ErrorsTab({ service }: { service: string }) {
           timeRange={timeRange}
           bucketMs={chartBucket * 1000}
           onBrush={onBrush}
-          loading={occurrences.loading}
+          loading={pending(occurrences)}
           note={SOURCE_NOTE}
           actions={discover}
         />

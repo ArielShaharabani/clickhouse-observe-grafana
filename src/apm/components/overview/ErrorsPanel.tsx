@@ -20,7 +20,7 @@ import {
   spanErrorKeysQuery,
 } from '../../contracts/errors';
 import { dedupeLogErrors, errorLogGroupsQuery } from '../../contracts/logs';
-import { useContract } from '../../contracts/useContract';
+import { pending, useContract } from '../../contracts/useContract';
 import { traceSearch } from '../../pages/ErrorsTab';
 import { shiftRange } from '../../pages/ServicePage';
 import { bucketSeconds, rangeSecondsOf, SPARKLINE_BUCKETS } from '../../sql/buckets';
@@ -118,7 +118,7 @@ export function ErrorsPanel({ service, comparisonSeconds = 0 }: { service: strin
   };
   const direction = (key: ErrorSortKey) => (sort.key === key ? sort.direction : undefined);
 
-  const loading = groups.loading || logGroups.loading || spanKeys.loading;
+  const loading = pending(groups) || logGroups.loading || spanKeys.loading;
   const empty = !all ? (loading ? LOADING_TEXT : undefined) : all.length === 0 ? 'No errors found' : undefined;
   return (
     <OverviewPanel

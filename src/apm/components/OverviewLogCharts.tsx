@@ -11,7 +11,7 @@ import { prefixRoute } from '../../utils/utils.routing';
 import { useApm } from '../ApmContext';
 import { APM_ROUTE } from '../constants';
 import { logVolumeQuery } from '../contracts/logs';
-import { useContract } from '../contracts/useContract';
+import { pending, useContract } from '../contracts/useContract';
 import { bucketSeconds, CHART_BUCKETS, rangeSecondsOf } from '../sql/buckets';
 import { useLogsScope } from '../state/useLogsScope';
 import { LogVolumeChart } from './LogVolumeChart';
@@ -38,8 +38,8 @@ export function OverviewLogCharts({ service }: { service: string }) {
   );
   return (
     <div className={styles.row} data-testid="apm-overview-logs">
-      <LogVolumeChart points={volume.data} loading={volume.loading} bucketSeconds={bucket} title="Log rate" actions={open} />
-      <LogVolumeChart points={volume.data} loading={volume.loading} bucketSeconds={bucket} kind="errors" actions={open} />
+      <LogVolumeChart points={volume.data} loading={pending(volume)} bucketSeconds={bucket} title="Log rate" actions={open} />
+      <LogVolumeChart points={volume.data} loading={pending(volume)} bucketSeconds={bucket} kind="errors" actions={open} />
     </div>
   );
 }

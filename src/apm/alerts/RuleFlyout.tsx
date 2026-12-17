@@ -14,7 +14,7 @@ import { useApm } from '../ApmContext';
 import { ApmChart, ApmSeries } from '../components/ApmChart';
 import { bucketSeconds, CHART_BUCKETS } from '../sql/buckets';
 import { environmentLabel } from '../contracts/environments';
-import { ContractQuery, Row, useContract } from '../contracts/useContract';
+import { ContractQuery, pending, Row, useContract } from '../contracts/useContract';
 import { errMsg } from '../../errMsg';
 import { formatDuration } from '../format';
 import { createApmRule, createContactPoint, listContactPoints, RuleContext, updateApmRule } from './api';
@@ -328,7 +328,7 @@ function PreviewChart({ params }: { params: RuleParams }) {
         timeRange={range}
         bucketMs={bucket * 1000}
         onBrush={noBrush}
-        loading={result.loading}
+        loading={pending(result)}
         height={160}
         note={result.error ?? `From ${result.source === 'sm' ? 'spanmetrics' : 'raw spans'}; all groups together.`}
       />

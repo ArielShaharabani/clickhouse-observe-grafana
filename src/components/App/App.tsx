@@ -28,7 +28,7 @@ import { getRememberedView, rememberView, resolveTraceLanding, TraceLanding } fr
 import { TraceViewPickerModal } from '../TraceViewPickerModal';
 import { loadPruneHint, pruneHintKey, savePruneHint } from '../../data/pruneHints';
 import { useRowIdSupport } from '../../data/rowIdSupport';
-import { cleanDefaultTimeRange, DefaultTimeRangeContext } from '../../utils/defaultTimeRange';
+import { cleanDefaultTimeRange, DefaultTimeRangeContext, rememberTimeRange } from '../../utils/defaultTimeRange';
 import { ApmSettings, ApmSettingsContext } from '../../apm/settings';
 import { APM_ROUTE } from '../../apm/constants';
 
@@ -192,7 +192,14 @@ function App(props: AppRootProps<AppJsonData>) {
   const rawSourceConfig: SourceConfig = activeView ?? DEFAULT_SOURCE_CONFIG;
   // APM pages discover their own data view (ApmShell): on /apm the active view's metadata lookups are
   // not theirs, and waiting for them held every APM page back (5-8 s when that datasource is down).
-  const onApm = APM_PATH.test(useLocation().pathname);
+  const location = useLocation();
+  const onApm = APM_PATH.test(location.pathname);
+  // One time range across the app (Kibana): every page writes its range to the URL; the last one is what
+  // the next page opens on when its own URL carries none (APM -> Discover / Visualize via the nav).
+  useEffect(() => {
+    const params = new URLSearchParams(location.search);
+    rememberTimeRange(params.get('from'), params.get('to'));
+  }, [location.search]);
   const discoverySource = useMemo(() => (onApm ? { ...rawSourceConfig, datasourceUid: '' } : rawSourceConfig), [onApm, rawSourceConfig]);
 
   // Stable placeholder — Phase A discovery (system.columns) doesn't filter by time, so this only

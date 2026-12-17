@@ -30,6 +30,15 @@ export interface ContractState<T> {
 }
 
 /**
+ * True until the first answer (data or error): a query that has not started yet (waiting for another one,
+ * or the first render) counts, so a panel says "Loading" rather than "No data". Display only: the shell's
+ * progress chip keeps reading `loading`, which a query that never runs never sets.
+ */
+export function pending(s: Pick<ContractState<unknown>, 'loading' | 'data' | 'error'>): boolean {
+  return s.loading || (s.data === undefined && s.error === undefined);
+}
+
+/**
  * Runs `query` whenever its SQL, the range's raw bounds or the refresh nonce change; null = nothing to run yet. While a new
  * request runs the previous data stays (Observe shows stale data dimmed, never an empty pane).
  */

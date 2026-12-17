@@ -19,7 +19,7 @@ import {
   SeriesPoint,
   serviceDependenciesQuery,
 } from '../../contracts/dependencies';
-import { useContract } from '../../contracts/useContract';
+import { pending, useContract } from '../../contracts/useContract';
 import { formatDuration, formatRate, formatThroughput } from '../../format';
 import { dependencyLink, serviceLink } from '../../pages/dependencyLinks';
 import { shiftRange } from '../../pages/ServicePage';
@@ -148,7 +148,7 @@ export function DependenciesPanel({ service, comparisonSeconds = 0 }: { service:
           search: location.search,
         },
       }}
-      loading={table.loading}
+      loading={pending(table)}
       error={table.error}
       empty={empty}
     >
