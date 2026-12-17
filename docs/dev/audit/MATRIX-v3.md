@@ -56,8 +56,8 @@ Date 2026-12-17. Read-only static re-audit of `C:\Users\Ariel\clickhouse-observe
 | OVR-01 SLOs menu | MISSING | decision P2 | same |
 | SLOs create/list/badges (Licensed) | MISSING | decision P2 | same |
 | Storage explorer | MISSING | decision P6 (on request) | M: new page plus header kebab entry (HeaderMenu.tsx) |
-| ANN-02 / LIC-08 Stored annotations (overview) | MISSING | decision (annotation storage) | M: needs a store; derived markers cover the use case |
-| LIC-08 Stored annotations (licensed) | MISSING | decision (same row twin) | same |
+| ANN-02 / LIC-08 Stored annotations (overview) | DONE (r7, 2e26489) | P7: Grafana annotations API | add, list, edit, delete on the overview; e2e apm-annotations.spec.ts |
+| LIC-08 Stored annotations (licensed) | DONE (r7, 2e26489) | P7 | same |
 | DEPMAP-09 Alert and SLO badges on nodes | PARTIAL | decision P2 | Alert counts done (ServiceMapGraph.tsx:328); SLO half only with P2 |
 | LIC-03 Copy to dashboard | PARTIAL | N/A-like, deliberate | No Grafana equivalent; Copy link covers sharing |
 | GLOBAL-08 Default sort, first click ascending | PARTIAL | deliberate deviation P10 | sortDescFirst (ServicesPage.tsx:274,283) |
@@ -79,3 +79,8 @@ Real gaps: none by static audit. Residual risks, not features:
 1. Runtime verification still owed (S, e2e only): round 5 items (SQL formatter `@p0`, databases Open in Discover returning zero rows, stuck "Loading APM", 30 s stalls), map popover bottom clamp (B9, ServiceMapGraph.tsx openAt), service group map and baseline rule on live data, notification delivery. Commit 537e16d shows the new group bar once failed the whole plugin load, so a fresh e2e pass on feat/apm-r6 is warranted.
 2. Cosmetic: comparison is a select, not a checkbox (S); EventName as a chip (S).
 3. Only if the user reverses: P2 SLOs (L), P6 storage explorer (M), stored annotations (M).
+
+## Update 2026-12-17 (after 0.88.0)
+- Stored annotations (2 rows) built (P7, Grafana annotations API): DONE. Totals now 147 done / 10 partial / 4 missing / 6 N/A.
+- Remaining MISSING (4) are user decisions only: SLOs x3 (P2, recommendation: skip), storage explorer (P6, on request).
+- Runtime verification: full APM e2e on the 0.88.0 build: 88 passed, 0 failed, 1 flaky, 6 skipped.
