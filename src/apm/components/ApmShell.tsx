@@ -66,6 +66,7 @@ function ApmShellBody({ children }: { children: React.ReactNode }) {
   const styles = useStyles2(getStyles);
   const config = useContext(SourceConfigContext);
   const { activeView } = useContext(DataViewContext);
+  const settings = useApmSettings();
   const search = useApmSearch();
   const { timeRange } = search;
   // The Traces list shows an invalid query as its empty state (Kibana), not as an error bar.
@@ -206,7 +207,12 @@ function ApmShellBody({ children }: { children: React.ReactNode }) {
             value={search.environment}
             loading={envs.loading}
             options={(envs.data ?? [search.environment]).map((e) => ({ value: e, label: environmentLabel(e) }))}
-            onChange={(o) => search.setApm({ [APM_URL.environment]: o.value === ENVIRONMENT_ALL ? undefined : o.value })}
+            // With a default environment configured, "All" must be explicit in the URL or the default would win again.
+            onChange={(o) =>
+              search.setApm({
+                [APM_URL.environment]: o.value === ENVIRONMENT_ALL && !settings.defaultEnvironment ? undefined : o.value,
+              })
+            }
           />
         </div>
       </div>

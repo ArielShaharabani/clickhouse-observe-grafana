@@ -21,7 +21,15 @@ export interface ApmSettings {
   logsSeverityNumberColumn?: string;
   /** Show the log rate and error log charts on the service overview (APM-LOGS-12); off by default. */
   logsOverviewCharts?: boolean;
+  /** Environment the APM pages open on when the URL has none (Kibana apmDefaultServiceEnvironment); unset = all. */
+  defaultEnvironment?: string;
+  /** Most services the inventory shows (Kibana apmMaxNumberOfServices); unset = DEFAULT_MAX_SERVICES. */
+  maxServices?: number;
 }
+
+export const DEFAULT_MAX_SERVICES = 1000;
+export const MIN_MAX_SERVICES = 1;
+export const MAX_MAX_SERVICES = 5000;
 
 export interface ResolvedApmSettings {
   tracesView: DataView | null;
@@ -34,6 +42,17 @@ export function logRolesOf(settings: ApmSettings): LogRoles {
     spanId: settings.logsSpanIdColumn?.trim() || DEFAULT_LOG_ROLES.spanId,
     severityNumber: settings.logsSeverityNumberColumn?.trim() || DEFAULT_LOG_ROLES.severityNumber,
   };
+}
+
+/** The inventory row cap: the setting clamped to 1..5000, 1000 when unset or not a number. */
+export function maxServicesOf(settings: ApmSettings): number {
+  const n = Math.floor(Number(settings.maxServices));
+  return Number.isFinite(n) && n > 0 ? Math.min(Math.max(n, MIN_MAX_SERVICES), MAX_MAX_SERVICES) : DEFAULT_MAX_SERVICES;
+}
+
+/** The environment in force: the URL's, else the configured default, else all. */
+export function effectiveEnvironment(urlValue: string | null | undefined, settings: ApmSettings, all: string): string {
+  return urlValue || settings.defaultEnvironment?.trim() || all;
 }
 
 export const ApmSettingsContext = createContext<ApmSettings>({});
