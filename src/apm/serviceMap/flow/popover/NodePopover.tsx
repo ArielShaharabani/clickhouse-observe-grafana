@@ -6,6 +6,7 @@ import { serviceResourcesQuery } from '../../../contracts/mapResources';
 import { metricConditions } from '../../../contracts/metrics';
 import { useContract } from '../../../contracts/useContract';
 import { NodePopoverProps } from '../model';
+import { ServiceSloRow } from '../../../slo/SloBadge';
 import { MiniCharts } from './MiniCharts';
 import { popoverStyles } from './Popover.styles';
 import { nodeSparkScope } from './sparkScope';
@@ -90,6 +91,7 @@ export function NodePopover({
           </a>
         </p>
       )}
+      {node.kind === 'service' && <ServiceSloRow service={node.name} />}
       {!isGroup && approximateNote(scale) && <p className={styles.note}>{approximateNote(scale)}</p>}
       {nodeNotes(node).map((n) => (
         <p key={n} className={styles.note}>

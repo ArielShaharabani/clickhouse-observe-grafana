@@ -9,6 +9,7 @@ import { ApmShell } from '../components/ApmShell';
 import { APM_ROUTE } from '../constants';
 import { DatabasesPage } from './DatabasesPage';
 import { DependenciesPage } from './DependenciesPage';
+import { SloPage } from '../slo/SloPage';
 import { ServiceGroupsPage } from './ServiceGroupsPage';
 import { ServiceMapPage } from './ServiceMapPage';
 import { ServicePage } from './ServicePage';
@@ -28,6 +29,7 @@ export function ApmRoutes() {
         <Route path="dependencies/*" element={<DependenciesPage />} />
         <Route path="databases/*" element={<DatabasesPage />} />
         <Route path="service-groups" element={<ServiceGroupsPage />} />
+        <Route path="slos" element={<SloPage />} />
         <Route path="service-map" element={<ServiceMapPage />} />
         <Route
           path="*"

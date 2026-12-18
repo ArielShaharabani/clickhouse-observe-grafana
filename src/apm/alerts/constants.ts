@@ -59,6 +59,8 @@ export const ALERT_DEFAULTS = {
   errorCount: { threshold: 25, unit: 'errors' },
   /** Baseline deviation: the threshold is a robust z-score (baseline/model.ts), the warning cut by default. */
   baseline: { threshold: DEFAULT_ALERT_SCORE, unit: 'score' },
+  /** SLO burn rate: the multiple of the budget's burn above which it fires (14.4x = a 30-day budget gone in 2 days). */
+  sloBurnRate: { threshold: 14.4, unit: 'x' },
   windowSize: 5,
   windowUnit: 'm',
   intervalMinutes: 1,
@@ -72,6 +74,7 @@ export const ALERT_RULE_TYPE_ID = {
   failedRate: 'apm.transaction_error_rate',
   errorCount: 'apm.error_rate',
   baseline: 'apm.baseline_deviation',
+  sloBurnRate: 'apm.slo_burn_rate',
 } as const;
 
 /** Group-by fields per rule type (Kibana: error count has no transaction type). */

@@ -12,6 +12,7 @@ import { DataView } from '../types';
 import { DEFAULT_LOG_ROLES, LogRoles } from './contracts/logs';
 import type { CustomLink } from './customLinks';
 import type { ServiceGroup } from './serviceGroups';
+import type { Slo } from './slo/model';
 
 export interface ApmSettings {
   /** Data view on the exporter's traces table. Unset = the first view on a table named otel_traces. */
@@ -29,6 +30,8 @@ export interface ApmSettings {
   maxServices?: number;
   /** Saved service groups (Kibana service groups): KQL queries that scope the inventory and map. */
   serviceGroups?: ServiceGroup[];
+  /** Service level objectives (Kibana SLOs): the SLOs page and badges read them; Admin-only editing like groups. */
+  slos?: Slo[];
   /** Custom links for the Investigate menu (Kibana custom links). */
   customLinks?: CustomLink[];
 }

@@ -1,6 +1,8 @@
 import { WindowUnit } from './constants';
 
-export type AlertKind = 'latency' | 'failedRate' | 'errorCount' | 'baseline';
+import type { Slo } from '../slo/model';
+
+export type AlertKind = 'latency' | 'failedRate' | 'errorCount' | 'baseline' | 'sloBurnRate';
 export type LatencyAggregation = 'avg' | 'p95' | 'p99';
 /** Kibana's "Group alerts by" fields. */
 export type GroupByField = 'service.name' | 'service.environment' | 'transaction.type' | 'transaction.name';
@@ -33,8 +35,17 @@ export interface RuleParams {
   tags?: string[];
   /** Markdown runbook shown with the alert (Kibana: investigation guide); kept in the rule's description annotation. */
   guide?: string;
+  /** Burn-rate rules: the SLO (as saved) and the burn windows the rule evaluates. */
+  slo?: SloAlertSpec;
   /** Dashboards related to the rule (Kibana: related dashboards). */
   dashboards?: Array<{ uid: string; title: string }>;
+}
+
+/** What a burn-rate rule evaluates: fires when the burn rate is above `threshold` over both windows. */
+export interface SloAlertSpec {
+  slo: Slo;
+  longMinutes: number;
+  shortMinutes: number;
 }
 
 /** A rule as the Alerts tab shows it. */

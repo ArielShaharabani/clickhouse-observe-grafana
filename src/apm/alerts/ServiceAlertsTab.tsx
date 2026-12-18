@@ -206,7 +206,9 @@ export function ServiceAlertsTab({ service }: { service: string }) {
                 header: '',
                 cell: ({ row }) => (
                   <Stack gap={0.5}>
-                    <IconButton name="pen" tooltip="Edit rule" onClick={() => setEditing(row.original)} />
+                    {row.original.params.kind !== 'sloBurnRate' && (
+                      <IconButton name="pen" tooltip="Edit rule" onClick={() => setEditing(row.original)} />
+                    )}
                     <IconButton
                       name={row.original.paused ? 'play' : 'pause'}
                       tooltip={row.original.paused ? 'Resume rule' : 'Pause rule'}
