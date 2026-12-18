@@ -15,6 +15,7 @@ import { ServicePage } from './ServicePage';
 import { TracePage } from './TracePage';
 import { TracesPage } from './TracesPage';
 import { ServicesPage } from './ServicesPage';
+import { StorageExplorerPage } from './StorageExplorerPage';
 
 export function ApmRoutes() {
   const location = useLocation();
@@ -29,6 +30,7 @@ export function ApmRoutes() {
         <Route path="databases/*" element={<DatabasesPage />} />
         <Route path="service-groups" element={<ServiceGroupsPage />} />
         <Route path="service-map" element={<ServiceMapPage />} />
+        <Route path="storage-explorer" element={<StorageExplorerPage />} />
         <Route
           path="*"
           element={<Navigate to={{ pathname: prefixRoute(`${APM_ROUTE}/services`), search: location.search }} replace />}

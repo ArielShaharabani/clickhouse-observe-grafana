@@ -22,6 +22,8 @@ export const METRICS_HISTOGRAM_TABLE = 'otel_metrics_histogram';
 export const METRICS_GAUGE_TABLE = 'otel_metrics_gauge';
 export const TRACES_TABLE = 'otel_traces';
 export const LOGS_TABLE = 'otel_logs';
+/** Every metrics table of the exporter starts with this (sum, gauge, histogram...). */
+export const METRICS_TABLE_PREFIX = 'otel_metrics_';
 
 /**
  * Enum spellings differ per table: raw spans store the short form, spanmetrics attributes the
