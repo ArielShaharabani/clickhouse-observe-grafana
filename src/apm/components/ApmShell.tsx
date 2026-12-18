@@ -43,6 +43,7 @@ export const APM_TABS = [
   { id: 'dependencies', label: 'Dependencies', icon: 'sitemap' },
   { id: 'databases', label: 'Databases', icon: 'database' },
   { id: 'service-map', label: 'Service map', icon: 'share-alt' },
+  { id: 'slos', label: 'SLOs', icon: 'heart-rate' },
   { id: SERVICE_GROUPS_TAB, label: 'Service groups', icon: 'folder' },
 ] as const;
 

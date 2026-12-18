@@ -25,6 +25,7 @@ import { prefixRoute } from '../../utils/utils.routing';
 import { useApm } from '../ApmContext';
 import { HealthBadge } from '../baseline/HealthBadge';
 import { useBaseline } from '../baseline/useBaseline';
+import { ServiceSloBadges } from '../slo/SloBadge';
 import { ServiceAlertBadge } from '../alerts/ServiceAlertBadge';
 import { useFiringAlerts } from '../alerts/useFiringAlerts';
 import { CellActions } from '../components/CellActions';
@@ -243,6 +244,7 @@ function useServiceColumns(
   const styles = useStyles2(getStyles);
   const theme = useTheme2();
   const { search } = useApm();
+  const hasSlos = (useApmSettings().slos ?? []).length > 0;
   const location = useLocation();
   // Sorting itself is done on the URL state (servicesTable.ts).
   return useMemo(() => {
@@ -282,6 +284,12 @@ function useServiceColumns(
       sortType: 'basic' as const,
       sortDescFirst: true,
       cell: ({ row }: { row: { original: ServiceRow } }) => <HealthBadge health={health.get(row.original.service)} />,
+    };
+    const sloColumn = {
+      id: 'slo',
+      header: 'SLOs',
+      disableSortBy: true as const,
+      cell: ({ row }: { row: { original: ServiceRow } }) => <ServiceSloBadges service={row.original.service} />,
     };
     return [
       {
@@ -384,9 +392,10 @@ function useServiceColumns(
       .concat(health.size > 0 ? [healthColumn] : [])
       .concat(alertCounts.size > 0 || sortedByAlerts ? [alertsColumn] : [])
       .concat([
+        ...(hasSlos ? [sloColumn] : []),
         { ...ROW_ACTIONS_COLUMN, cell: ServiceActionsCell },
       ]);
-  }, [spark, styles, theme, search, location.search, alertCounts, sortedByAlerts, previous, health]);
+  }, [spark, styles, theme, search, location.search, alertCounts, sortedByAlerts, previous, health, hasSlos]);
 }
 
 /**

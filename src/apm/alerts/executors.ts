@@ -25,6 +25,7 @@ import {
 import { environmentCondition } from '../contracts/environments';
 import { firstResourceAttr, RAW_ENVIRONMENT, RAW_TRANSACTION_TYPE } from '../sql/raw';
 import { ALERT_MIN_SM_WINDOW_SECONDS, GROUP_BY_FIELDS } from './constants';
+import { sloBurnRateSql } from '../slo/burnSql';
 import { baselineScoreSql } from './baselineExecutor';
 import { effectiveGroupBy } from './groupBy';
 import { GroupByField, RuleParams } from './types';
@@ -73,6 +74,8 @@ export function executorSql(database: string, params: RuleParams): string {
       return rawErrorCountSql(database, params);
     case 'baseline':
       return baselineScoreSql(database, params, ALERT_LABEL_COLUMNS);
+    case 'sloBurnRate':
+      return sloBurnRateSql(database, params.slo!.slo, params.slo!);
   }
 }
 

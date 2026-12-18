@@ -9,13 +9,14 @@ import { ApmShell } from '../components/ApmShell';
 import { APM_ROUTE } from '../constants';
 import { DatabasesPage } from './DatabasesPage';
 import { DependenciesPage } from './DependenciesPage';
+import { StorageExplorerPage } from './StorageExplorerPage';
+import { SloPage } from '../slo/SloPage';
 import { ServiceGroupsPage } from './ServiceGroupsPage';
 import { ServiceMapPage } from './ServiceMapPage';
 import { ServicePage } from './ServicePage';
 import { TracePage } from './TracePage';
 import { TracesPage } from './TracesPage';
 import { ServicesPage } from './ServicesPage';
-import { StorageExplorerPage } from './StorageExplorerPage';
 
 export function ApmRoutes() {
   const location = useLocation();
@@ -29,8 +30,9 @@ export function ApmRoutes() {
         <Route path="dependencies/*" element={<DependenciesPage />} />
         <Route path="databases/*" element={<DatabasesPage />} />
         <Route path="service-groups" element={<ServiceGroupsPage />} />
-        <Route path="service-map" element={<ServiceMapPage />} />
+        <Route path="slos" element={<SloPage />} />
         <Route path="storage-explorer" element={<StorageExplorerPage />} />
+        <Route path="service-map" element={<ServiceMapPage />} />
         <Route
           path="*"
           element={<Navigate to={{ pathname: prefixRoute(`${APM_ROUTE}/services`), search: location.search }} replace />}

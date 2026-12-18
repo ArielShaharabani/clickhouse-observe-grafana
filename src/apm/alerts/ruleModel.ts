@@ -36,6 +36,7 @@ export const KIND_LABEL: Record<AlertKind, string> = {
   failedRate: 'Failed transaction rate threshold',
   errorCount: 'Error count threshold',
   baseline: 'Baseline deviation',
+  sloBurnRate: 'SLO burn rate',
 };
 
 export const KIND_UNIT: Record<AlertKind, string> = {
@@ -43,6 +44,7 @@ export const KIND_UNIT: Record<AlertKind, string> = {
   failedRate: ALERT_DEFAULTS.failedRate.unit,
   errorCount: ALERT_DEFAULTS.errorCount.unit,
   baseline: ALERT_DEFAULTS.baseline.unit,
+  sloBurnRate: ALERT_DEFAULTS.sloBurnRate.unit,
 };
 
 export function defaultParams(kind: AlertKind, ctx: { service: string; environment: string; transactionType: string }): RuleParams {
@@ -152,6 +154,9 @@ export function buildRule(params: RuleParams, ctx: { datasourceUid: string; data
 
 /** One-line description kept in the rule's summary annotation (and so in notifications). */
 export function summary(p: RuleParams): string {
+  if (p.kind === 'sloBurnRate' && p.slo) {
+    return `SLO ${p.slo.slo.name} of ${p.service} burns its error budget above ${p.threshold}x over the last ${p.slo.longMinutes} min and ${p.slo.shortMinutes} min`;
+  }
   if (p.kind === 'baseline') {
     return `Baseline deviation of ${p.service} is above score ${p.threshold} (same hour of the previous days)`;
   }
